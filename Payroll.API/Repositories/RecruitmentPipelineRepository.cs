@@ -2163,12 +2163,14 @@ CASE WHEN instance.ExitedAtUtc IS NULL
   ELSE instance.ActiveDurationSeconds END ActiveDurationSeconds,
 instance.PausedDurationSeconds+COALESCE((SELECT SUM(TIMESTAMPDIFF(SECOND,pauseRow.PausedAtUtc,UTC_TIMESTAMP())) FROM recruitment_stage_pause_periods pauseRow WHERE pauseRow.StageInstanceId=instance.Id AND pauseRow.ResumedAtUtc IS NULL),0) PausedDurationSeconds,
 CASE WHEN instance.DueAtUtc IS NOT NULL AND COALESCE(instance.ExitedAtUtc,UTC_TIMESTAMP())>instance.DueAtUtc THEN TRUE ELSE FALSE END IsSlaBreached,
-COALESCE((SELECT eventRow.EventDetails FROM recruitment_stage_events eventRow WHERE eventRow.StageInstanceId=instance.Id AND eventRow.EventType='Entered' ORDER BY eventRow.Id DESC LIMIT 1),'') Reason,
+COALESCE((SELECT eventRow.EventDetails FROM recruitment_stage_events eventRow WHERE eventRow.StageInstanceId=instance.Id
+ AND (eventRow.EventType='Entered' OR (instance.OutcomeCode='IMPORTED_OFFER' AND eventRow.EventType='ImportedCompletion'))
+ ORDER BY CASE WHEN instance.OutcomeCode='IMPORTED_OFFER' AND eventRow.EventType='ImportedCompletion' THEN 0 ELSE 1 END,eventRow.Id DESC LIMIT 1),'') Reason,
 COALESCE(actor.DisplayName,actor.Email,'System') ChangedByName
 FROM recruitment_application_stage_instances instance
 JOIN recruitment_candidate_applications applicationRow ON applicationRow.Id=instance.ApplicationId
 JOIN recruitment_pipeline_stages stageRow ON stageRow.Id=instance.PipelineStageId
-LEFT JOIN authusers actor ON actor.Id=instance.EnteredByUserId
+LEFT JOIN authusers actor ON actor.Id=CASE WHEN instance.OutcomeCode='IMPORTED_OFFER' THEN COALESCE(instance.ExitedByUserId,instance.EnteredByUserId) ELSE instance.EnteredByUserId END
 WHERE instance.ApplicationId=@ApplicationId AND (@ClientId IS NULL OR applicationRow.ClientId=@ClientId)
 ORDER BY instance.EnteredAtUtc,instance.Id", new { ApplicationId = applicationId, user.ClientId })).ToList();
         var allowed = await RecruitmentPipelineStageAccess.AllowedStageIdsAsync(db, history.Select(h => h.PipelineStageId), user);

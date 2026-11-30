@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Drawer, Empty, Space, Tag } from 'antd'
 import { ArrowRightOutlined, CheckCircleOutlined, ExclamationCircleOutlined, SafetyCertificateOutlined, StopOutlined } from '@ant-design/icons'
 import type {
   EmployeeImportCandidateEmployee,
   EmployeeImportDecision,
+  EmployeeImportDuplicateGroup,
   EmployeeImportIdentityEvidence,
   EmployeeImportPreflight,
   EmployeeImportReviewChange,
@@ -34,11 +35,12 @@ export default function EmployeeImportReviewModal(p: Props) {
   const [fieldChoices, setFieldChoices] = useState<Record<string, Record<string, FieldChoice>>>({})
   const [selectedRows, setSelectedRows] = useState<string[]>([])
   const [acknowledged, setAcknowledged] = useState(false)
+  const contentRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!p.open) return
-    setDecisions(Object.fromEntries(reviewRows.filter(row => isConflict(row) && !canResolve(row)).map(row => [rowKey(row), 'skip' as DecisionAction])))
-    setTargets(Object.fromEntries(reviewRows.flatMap(row => !isConflict(row) && positiveNumber(row.matchedEmployeeId) ? [[rowKey(row), Number(row.matchedEmployeeId)]] : [])))
+    setDecisions(Object.fromEntries(reviewRows.filter(row => isConflict(row) && !duplicateGroup(row) && !canResolve(row)).map(row => [rowKey(row), 'skip' as DecisionAction])))
+    setTargets(Object.fromEntries(reviewRows.flatMap(row => (!isConflict(row) || duplicateGroup(row)) && positiveNumber(row.matchedEmployeeId) ? [[rowKey(row), Number(row.matchedEmployeeId)]] : [])))
     setFieldChoices({})
     setSelectedRows(reviewRows.map(rowKey))
     setAcknowledged(false)
@@ -52,10 +54,13 @@ export default function EmployeeImportReviewModal(p: Props) {
   const hasRowConflict = rows.some(isConflict)
   const globallyBlocked = p.review?.canImport === false && !hasRowConflict
   const hasImportableRows = accepted > 0 || automaticRows > 0
+  const duplicateChoiceValid = reviewRows.every(row => !duplicateGroup(row)
+    || reviewRows.filter(member => duplicateGroup(member)?.key === duplicateGroup(row)!.key && decisions[rowKey(member)] === 'update').length <= 1)
   const canContinue = Boolean(p.review?.reviewToken)
     && !globallyBlocked
     && !errors.length
     && !pendingRows.length
+    && duplicateChoiceValid
     && acknowledged
     && hasImportableRows
   const selectedReviewRows = reviewRows.filter(row => selectedRows.includes(rowKey(row)))
@@ -66,9 +71,11 @@ export default function EmployeeImportReviewModal(p: Props) {
     if (targetId && decisions[rowKey(row)] !== 'skip') targetOccurrences.set(targetId, (targetOccurrences.get(targetId) ?? 0) + 1)
   }
   const pendingKeys = new Set(pendingRows.map(rowKey))
+  const conflictRows = reviewRows.filter(row => isConflict(row) && (!duplicateGroup(row) || pendingKeys.has(rowKey(row))))
   const selectedPending = selectedReviewRows.filter(row => pendingKeys.has(rowKey(row)))
   const bulkUpdates = p.operation === 'insert' ? [] : selectedPending.filter(row => {
     const key = rowKey(row), targetId = resolvedTargetId(row, targets[key])
+    if (duplicateGroup(row) && decisions[key] !== 'update') return false
     return decisions[key] !== 'insert' && targetOccurrences.get(targetId) === 1 && safeForBulkImportedChoice(row, targetId)
   })
   const bulkKeepRows = selectedReviewRows.filter(row => decisions[rowKey(row)] !== 'skip'
@@ -86,14 +93,35 @@ export default function EmployeeImportReviewModal(p: Props) {
 
   const choose = (row: EmployeeImportReviewRow, action: DecisionAction) => {
     const key = rowKey(row)
+    const group = duplicateGroup(row)
+    if (group && action === 'update') { chooseDuplicate(group, row); return }
     if (isConflict(row) && !canResolve(row) && action !== 'skip') return
     if (action === 'update' && resolvedTargetId(row, targets[key]) <= 0) return
     setDecisions(current => ({ ...current, [key]: action }))
   }
 
+  const chooseDuplicate = (group: EmployeeImportDuplicateGroup, retained: EmployeeImportReviewRow) => {
+    if (p.busy || p.operation === 'insert' || duplicateGroup(retained)?.key !== group.key) return
+    const members = reviewRows.filter(row => duplicateGroup(row)?.key === group.key)
+    if (members.length !== group.rows.length || !members.some(row => rowKey(row) === rowKey(retained))) return
+    setDecisions(current => ({ ...current, ...Object.fromEntries(members.map(row => [rowKey(row), rowKey(row) === rowKey(retained) ? 'update' as const : 'skip' as const])) }))
+    setTargets(current => ({ ...current, [rowKey(retained)]: group.employeeId }))
+    setAcknowledged(false)
+  }
+
+  const jumpToConflict = () => {
+    const target = contentRef.current?.querySelector<HTMLElement>('[data-conflict-target="true"]')
+    const scroller = target?.closest<HTMLElement>('.ant-drawer-body')
+    if (!target || !scroller) return
+    scroller.scrollTo({ top: scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12, behavior: 'smooth' })
+    target.focus({ preventScroll: true })
+  }
+
   const chooseTarget = (row: EmployeeImportReviewRow, employeeId: number) => {
     const key = rowKey(row)
     if (!candidateEmployees(row).some(candidate => candidate.employeeId === employeeId)) return
+    const group = duplicateGroup(row)
+    if (group) { if (employeeId === group.employeeId) chooseDuplicate(group, row); return }
     setTargets(current => ({ ...current, [key]: employeeId }))
     setFieldChoices(current => {
       const next = { ...current }
@@ -212,14 +240,14 @@ export default function EmployeeImportReviewModal(p: Props) {
       </Space>
     </div>}
   >
-    <div className="employee-import-review" data-testid="employee-import-review">
+    <div ref={contentRef} className="employee-import-review" data-testid="employee-import-review">
       <section className="employee-import-review-hero">
         <div className="employee-import-review-icon"><SafetyCertificateOutlined /></div>
         <div><h3>No employee will be silently duplicated</h3><p>Compare uploaded identifiers with HRMS candidates, choose the correct employee, and decide every critical field before importing.</p></div>
         <div className="employee-import-review-summary">
           <span><b>{p.review?.totalRows ?? rows.length}</b>Total rows</span>
           <span><b>{reviewRows.length}</b>Need review</span>
-          <span><b>{rows.filter(isConflict).length}</b>Conflicts</span>
+          <button type="button" data-testid="employee-import-conflicts-tile" aria-label={`Go to conflict rows (${conflictRows.length})`} disabled={!conflictRows.length} onClick={jumpToConflict}><b>{conflictRows.length}</b>Conflicts</button>
         </div>
       </section>
 
@@ -231,8 +259,21 @@ export default function EmployeeImportReviewModal(p: Props) {
       <div className="employee-import-review-list">
         {reviewRows.length ? reviewRows.map(row => {
           const key = rowKey(row)
-          return <ReviewRow
-            key={key}
+          const group = duplicateGroup(row)
+          return <Fragment key={key}>
+            {group && group.rows[0]?.sheet === row.sheet && group.rows[0]?.rowNumber === row.rowNumber && <section className="employee-import-duplicate-group" data-testid="employee-import-duplicate-group" data-conflict-target={group.rows.some(member => pendingKeys.has(`${member.sheet}:${member.rowNumber}`)) ? 'true' : undefined} tabIndex={-1}>
+              <header><div><b>Duplicate rows for {group.employeeName || group.employeeCode}</b><span>{group.employeeCode} · {group.rows.map(member => `Row ${member.rowNumber}`).join(' and ')}</span></div><Tag color="gold">Keep one row</Tag></header>
+              <p>These upload rows identify the same Employee Master record. Choose the row to use; the other rows will be skipped. Amounts are not combined.</p>
+              <div className="employee-import-duplicate-options">{group.rows.map(member => {
+                const memberRow = reviewRows.find(item => item.sheet === member.sheet && item.rowNumber === member.rowNumber)
+                const kept = decisions[`${member.sheet}:${member.rowNumber}`] === 'update'
+                return <Button key={`${member.sheet}:${member.rowNumber}`} data-testid={`employee-import-duplicate-keep-${member.rowNumber}`} type={kept ? 'primary' : 'default'} disabled={p.busy || !memberRow || p.operation === 'insert'} onClick={() => { if (memberRow) chooseDuplicate(group, memberRow) }}>
+                  <b>{kept ? 'Keeping' : 'Keep'} row {member.rowNumber}</b><span>{member.employeeName || member.employeeCode || group.employeeName}</span><small>{kept ? 'Other duplicate rows skipped' : `Skip ${group.rows.filter(other => other !== member).map(other => `row ${other.rowNumber}`).join(', ')}`}</small>
+                </Button>
+              })}</div>
+              <small>Review the retained row's salary and sensitive-field choices below before importing.</small>
+            </section>}
+            <ReviewRow
             row={row}
             operation={p.operation}
             selected={selectedRows.includes(key)}
@@ -243,7 +284,8 @@ export default function EmployeeImportReviewModal(p: Props) {
             onTarget={employeeId => chooseTarget(row, employeeId)}
             onChoose={action => choose(row, action)}
             onFieldChoice={(field, choice) => chooseField(row, field, choice)}
-          />
+            conflictTarget={conflictRows.some(conflict => rowKey(conflict) === key) && !group}
+          /></Fragment>
         }) : <Empty description="No identity or sensitive-field review was returned." />}
       </div>
     </div>
@@ -257,6 +299,7 @@ type ReviewRowProps = {
   targetEmployeeId?: number
   decision?: DecisionAction
   fieldChoices: Record<string, FieldChoice>
+  conflictTarget?: boolean
   onSelected: (checked: boolean) => void
   onTarget: (employeeId: number) => void
   onChoose: (action: DecisionAction) => void
@@ -266,15 +309,16 @@ type ReviewRowProps = {
 function ReviewRow(p: ReviewRowProps) {
   const { row } = p
   const conflict = isConflict(row)
+  const duplicate = duplicateGroup(row)
   const probable = isProbable(row)
   const candidates = candidateEmployees(row)
   const targetId = resolvedTargetId(row, p.targetEmployeeId)
   const target = candidates.find(candidate => candidate.employeeId === targetId)
   const matched = targetId > 0
   const resolvable = conflict && canResolve(row) && candidates.length > 0
-  const canConfirm = !conflict || (resolvable && matched)
+  const canConfirm = Boolean(duplicate) || !conflict || (resolvable && matched)
   const confirmAction: DecisionAction = p.operation === 'insert' && probable ? 'insert' : matched ? 'update' : 'insert'
-  const confirmLabel = confirmAction === 'update' ? 'Use selected employee - Update' : probable ? 'Keep as separate new employee' : 'Confirm new employee'
+  const confirmLabel = duplicate ? 'Keep this row · skip other duplicates' : confirmAction === 'update' ? 'Use selected employee - Update' : probable ? 'Keep as separate new employee' : 'Confirm new employee'
   const reasons = Array.from(new Set([...cleanStrings(row.matchReasons), ...cleanStrings(row.blockingReasons)]))
   const changes = changesFor(row, targetId)
   return <article
@@ -282,6 +326,8 @@ function ReviewRow(p: ReviewRowProps) {
     data-testid="employee-import-review-row"
     data-row-number={row.rowNumber}
     data-match-status={row.matchStatus}
+    data-conflict-target={p.conflictTarget ? 'true' : undefined}
+    tabIndex={-1}
   >
     <header>
       <Checkbox data-testid="employee-import-row-select" checked={p.selected} onChange={event => p.onSelected(event.target.checked)} aria-label={`Select review row ${row.rowNumber}`} />
@@ -296,7 +342,8 @@ function ReviewRow(p: ReviewRowProps) {
     {!!reasons.length && <div className="employee-import-match-reasons">{reasons.map(reason => <Tag key={reason}>{reason}</Tag>)}</div>}
     {!!identityEvidence(row).length && <IdentityEvidence evidence={identityEvidence(row)} selectedTargetId={targetId} />}
 
-    {conflict && !resolvable && <Alert type="error" showIcon message="Conflicting identity - this row cannot be resolved here" description="The identifiers cannot be safely assigned to one employee. This row can only be skipped." />}
+    {duplicate && <Alert type={p.decision === 'update' ? 'success' : 'warning'} showIcon message={p.decision === 'update' ? `Row ${row.rowNumber} will be kept for ${duplicate.employeeName || duplicate.employeeCode}` : p.decision === 'skip' ? `Row ${row.rowNumber} will be skipped` : `Duplicate upload row for ${duplicate.employeeName || duplicate.employeeCode}`} description={`${duplicate.employeeCode} appears in rows ${duplicate.rows.map(member => member.rowNumber).join(', ')}. Use the row selector above to keep exactly one.`} />}
+    {conflict && !duplicate && !resolvable && <Alert type="error" showIcon message="Conflicting identity - this row cannot be resolved here" description="The identifiers cannot be safely assigned to one employee. This row can only be skipped." />}
     {resolvable && <CandidatePicker row={row} candidates={candidates} selectedTargetId={p.targetEmployeeId} onTarget={p.onTarget} />}
     {!conflict && (probable || isIdentifierMatch(row)) && !matched && <Alert type="warning" showIcon message="Select or correct the existing employee" description="This possible duplicate cannot update until one employee target is known." />}
 
@@ -313,7 +360,7 @@ function ReviewRow(p: ReviewRowProps) {
     </div>}
 
     <footer>
-      <div><b>Row decision</b><span>{conflict && !resolvable ? 'Unresolvable conflicts must be skipped.' : conflict && !matched ? 'Choose exactly one target employee first.' : matched ? 'Confirm the target and all critical field choices, or skip.' : 'Confirm the new employee or skip.'}</span></div>
+      <div><b>Row decision</b><span>{duplicate ? 'Keep this source row or skip it. Other rows for this employee cannot be imported together.' : conflict && !resolvable ? 'Unresolvable conflicts must be skipped.' : conflict && !matched ? 'Choose exactly one target employee first.' : matched ? 'Confirm the target and all critical field choices, or skip.' : 'Confirm the new employee or skip.'}</span></div>
       <Space wrap>
         {canConfirm && <Button data-testid="employee-import-decision-confirm" type={p.decision === confirmAction ? 'primary' : 'default'} disabled={conflict && !matched} onClick={() => p.onChoose(confirmAction)}>{confirmLabel}</Button>}
         <Button data-testid="employee-import-decision-skip" danger={p.decision !== 'skip'} type={p.decision === 'skip' ? 'primary' : 'default'} onClick={() => p.onChoose('skip')}>Skip this row</Button>
@@ -378,7 +425,7 @@ function ChangeRow({ change, choice, disabled, importedBlocked, onChoice }: { ch
 
 function normalizeRows(rows: EmployeeImportReviewRow[] | undefined): EmployeeImportReviewRow[] {
   if (!Array.isArray(rows)) return []
-  return rows.map((row, index) => ({
+  const normalized = rows.map((row, index) => ({
     ...row,
     rowNumber: Number(row?.rowNumber || index + 2),
     sheet: stringValue(row?.sheet) || 'Employees',
@@ -401,8 +448,29 @@ function normalizeRows(rows: EmployeeImportReviewRow[] | undefined): EmployeeImp
       sensitive: Boolean(evidence?.sensitive),
       candidates: identityCandidates(evidence).filter(candidate => candidate.employeeId > 0)
     })) : [],
-    canResolveConflict: Boolean(row?.canResolveConflict)
+    canResolveConflict: Boolean(row?.canResolveConflict),
+    duplicateGroup: normalizeDuplicateGroup(row?.duplicateGroup)
   }))
+  return normalized.map(row => {
+    const group = row.duplicateGroup
+    if (!group) return row
+    const valid = !row.blockingReasons.length && row.matchedEmployeeId === group.employeeId
+      && group.rows.some(member => member.sheet === row.sheet && member.rowNumber === row.rowNumber)
+      && group.rows.every(member => normalized.some(other => other.sheet === member.sheet && other.rowNumber === member.rowNumber
+        && !other.blockingReasons.length && other.matchedEmployeeId === group.employeeId && other.duplicateGroup?.key === group.key))
+    return valid ? row : { ...row, duplicateGroup: undefined }
+  })
+}
+
+function normalizeDuplicateGroup(group: EmployeeImportDuplicateGroup | null | undefined): EmployeeImportDuplicateGroup | undefined {
+  if (!group || !stringValue(group.key) || !positiveNumber(group.employeeId) || !Array.isArray(group.rows) || group.rows.length < 2) return undefined
+  const rows = group.rows.map(member => ({ rowNumber: Number(member.rowNumber), sheet: stringValue(member.sheet) || 'Employees', employeeCode: stringValue(member.employeeCode), employeeName: stringValue(member.employeeName) }))
+  if (rows.some(member => !Number.isSafeInteger(member.rowNumber) || member.rowNumber < 2) || new Set(rows.map(member => `${member.sheet}:${member.rowNumber}`)).size !== rows.length) return undefined
+  return { key: stringValue(group.key), employeeId: Number(group.employeeId), employeeCode: stringValue(group.employeeCode), employeeName: stringValue(group.employeeName), rows }
+}
+
+function duplicateGroup(row: EmployeeImportReviewRow) {
+  return row.duplicateGroup
 }
 
 function normalizeChanges(changes: EmployeeImportReviewChange[] | undefined) {
@@ -435,6 +503,7 @@ function identityCandidates(evidence: EmployeeImportIdentityEvidence) {
 }
 
 function changesFor(row: EmployeeImportReviewRow, employeeId: number) {
+  if (duplicateGroup(row)) return row.changes ?? []
   const candidate = candidateEmployees(row).find(item => item.employeeId === employeeId)
   return candidate?.changes?.length ? candidate.changes : row.changes ?? []
 }
@@ -445,13 +514,14 @@ function criticalChanges(row: EmployeeImportReviewRow, employeeId?: number) {
 }
 
 function resolvedTargetId(row: EmployeeImportReviewRow, selectedTargetId?: number) {
+  if (duplicateGroup(row)) return duplicateGroup(row)!.employeeId
   if (positiveNumber(selectedTargetId)) return Number(selectedTargetId)
   return !isConflict(row) && positiveNumber(row.matchedEmployeeId) ? Number(row.matchedEmployeeId) : 0
 }
 
 function isExactSalaryUpdate(row: EmployeeImportReviewRow, targetId: number) {
   if (!safeForBulkImportedChoice(row, targetId)) return false
-  if (!['MatchedByEmployeeCode', 'MatchedByEmployeeId'].includes(row.matchStatus)) return false
+  if (!['MatchedByEmployeeCode', 'MatchedByEmployeeId', 'DuplicateWorkbookRows'].includes(row.matchStatus)) return false
   const code = identityEvidence(row).find(evidence => evidence.field === 'employeeCode')
   if (!code?.uploadedValue.trim() || code.candidates.length !== 1 || code.candidates[0].employeeId !== targetId) return false
   if (code.uploadedValue.trim().toUpperCase() !== stringValue(row.matchedEmployeeCode).toUpperCase()) return false
@@ -465,8 +535,8 @@ function canResolve(row: EmployeeImportReviewRow) {
 }
 
 function safeForBulkImportedChoice(row: EmployeeImportReviewRow, targetId: number) {
-  if (!targetId || targetId !== row.matchedEmployeeId || isConflict(row) || row.canResolveConflict) return false
-  if (!['MatchedByEmployeeCode', 'MatchedByEmployeeId', 'MatchedByIdentifiers'].includes(row.matchStatus)) return false
+  if (!targetId || targetId !== row.matchedEmployeeId || isConflict(row) && !duplicateGroup(row) || row.canResolveConflict) return false
+  if (!['MatchedByEmployeeCode', 'MatchedByEmployeeId', 'MatchedByIdentifiers', 'DuplicateWorkbookRows'].includes(row.matchStatus)) return false
   const candidates = candidateEmployees(row)
   if (candidates.length !== 1 || candidates[0].employeeId !== targetId) return false
   return !identityEvidence(row).some(evidence => evidence.candidates.some(candidate => candidate.employeeId !== targetId))
@@ -483,7 +553,7 @@ function rowIsPending(row: EmployeeImportReviewRow, action: DecisionAction | und
   if (!action) return true
   const targetId = resolvedTargetId(row, selectedTargetId)
   if (action === 'update' && targetId <= 0) return true
-  if (isConflict(row) && (!canResolve(row) || targetId <= 0)) return true
+  if (isConflict(row) && !duplicateGroup(row) && (!canResolve(row) || targetId <= 0)) return true
   if (action === 'update') {
     const critical = criticalChanges(row, targetId)
     if (critical.some(change => !choices?.[change.field])) return true
@@ -501,7 +571,7 @@ function rowNeedsReview(row: EmployeeImportReviewRow) {
 
 function isConflict(row: EmployeeImportReviewRow) {
   const status = normalizedStatus(row.matchStatus)
-  return cleanStrings(row.blockingReasons).length > 0 || ['conflict', 'blocked', 'ambiguous', 'multiple'].some(value => status.includes(value))
+  return Boolean(duplicateGroup(row)) || cleanStrings(row.blockingReasons).length > 0 || ['conflict', 'blocked', 'ambiguous', 'multiple', 'duplicateworkbookrows'].some(value => status.includes(value))
 }
 
 function isProbable(row: EmployeeImportReviewRow) {
@@ -524,6 +594,7 @@ function isExisting(row: EmployeeImportReviewRow) {
 }
 
 function statusLabel(row: EmployeeImportReviewRow) {
+  if (duplicateGroup(row)) return 'Duplicate upload row'
   if (isConflict(row)) return canResolve(row) ? 'Choose employee' : 'Blocked conflict'
   if (isProbable(row)) return 'Probable duplicate'
   if (isExisting(row)) return 'Existing employee'

@@ -23,7 +23,7 @@ public class NotificationSmtpSetting
     public string ImapLastError { get; set; } = "";
 }
 
-public sealed class NotificationIncomingMail
+public sealed partial class NotificationIncomingMail
 {
     public long Id { get; set; }
     public string MessageId { get; set; } = "";

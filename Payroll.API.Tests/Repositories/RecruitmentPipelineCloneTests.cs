@@ -187,7 +187,7 @@ INSERT INTO recruitment_interview_stage_competencies VALUES(131,121,7,100,55,1);
         }
     }
 
-    private const string Schema = """
+    internal const string Schema = """
 CREATE TABLE clients(Id INT PRIMARY KEY,Name VARCHAR(100),IsActive BOOLEAN); INSERT INTO clients VALUES(20,'Fixture source',TRUE),(30,'Fixture target',TRUE);
 CREATE TABLE authusers(Id INT PRIMARY KEY,ClientId INT NULL,Email VARCHAR(190),DisplayName VARCHAR(100),IsActive BOOLEAN); INSERT INTO authusers VALUES(1,NULL,'fixture@example.invalid','Fixture admin',TRUE);
 CREATE TABLE authroles(Code VARCHAR(80),ClientId INT NULL);

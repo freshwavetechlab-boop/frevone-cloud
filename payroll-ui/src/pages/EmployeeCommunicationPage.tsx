@@ -4,10 +4,7 @@ import DOMPurify from 'dompurify'
 import {
   CheckCircleFilled,
   ClockCircleOutlined,
-  DeleteOutlined,
-  DownloadOutlined,
   EyeOutlined,
-  FileOutlined,
   HistoryOutlined,
   InboxOutlined,
   MailOutlined,
@@ -40,10 +37,13 @@ import {
   Tag,
   Tooltip,
   Typography,
-  Upload,
 } from 'antd'
 import type { ColumnsType, TableRowSelection } from 'antd/es/table/interface'
-import CommunicationRichEditor from '../components/CommunicationRichEditor'
+import CommunicationComposeSurface, { CommunicationAttachmentArea, CommunicationRecipientRow } from '../components/CommunicationComposeSurface'
+import CommunicationEmailConversation, { CommunicationMessageAttachments } from '../components/CommunicationEmailConversation'
+import MailWorkspace from '../components/MailWorkspace'
+import { globalMailWorkspaceAdapter } from '../services/mailWorkspaceService'
+import { canUseGlobalMailbox } from '../utils/mailboxAccess'
 import DataTable, { type Column } from '../components/DataTable'
 import { useAuthSession } from '../components/AuthGate'
 import { useToast } from '../components/ToastProvider'
@@ -80,7 +80,6 @@ import type {
   EmployeeCommunicationSelection,
   EmployeeConversation,
   EmployeeConversationDetail,
-  EmployeeConversationMessage,
 } from '../types/employeeCommunication'
 import './EmployeeCommunicationPage.css'
 
@@ -110,7 +109,6 @@ const shortDate = (value?: string | null) => {
     ? date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
     : date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
 }
-const formatBytes = (bytes: number) => bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB'
 
 const campaignStatusColor: Record<CommunicationCampaignStatus, string> = {
   Draft: 'default', Queued: 'blue', Processing: 'processing', Sent: 'success', PartiallySent: 'warning', Failed: 'error',
@@ -125,6 +123,8 @@ export default function EmployeeCommunicationPage() {
   const permissions = session?.user.permissions ?? []
   const canView = permissions.includes('employee.communication.view')
   const canSend = permissions.includes('employee.communication.send')
+  const canOpenMailbox = canUseGlobalMailbox(session?.user)
+  const [mailboxOpen, setMailboxOpen] = useState(false)
   const fixedClientId = Number(session?.user.clientId || 0)
   const [clients, setClients] = useState<Client[]>([])
   const [clientId, setClientId] = useState(fixedClientId)
@@ -296,9 +296,9 @@ export default function EmployeeCommunicationPage() {
 
   const recipientField = (field: RecipientField, label: string) => {
     const value = buckets[field]
-    return <div
-      data-testid={'communication-recipient-' + field}
-      className={'mail-recipient-row ' + (dropField === field ? 'is-drop-target' : '')}
+    return <CommunicationRecipientRow
+      label={label} field={field}
+      className={dropField === field ? 'is-drop-target' : ''}
       onDragOver={event => { if (draggedRecipient?.field !== field) { event.preventDefault(); setDropField(field) } }}
       onDragLeave={() => setDropField(null)}
       onDrop={event => {
@@ -307,7 +307,6 @@ export default function EmployeeCommunicationPage() {
         setDraggedRecipient(null); setDropField(null)
       }}
     >
-      <span className="mail-recipient-label">{label}</span>
       <Select
         mode="multiple"
         bordered={false}
@@ -365,7 +364,7 @@ export default function EmployeeCommunicationPage() {
         <Button type="text" size="small" onClick={() => setShowBcc(current => !current)}>Bcc</Button>
         <Tooltip title="Open employee directory"><Button aria-label="Open employee directory" type="text" size="small" icon={<TeamOutlined />} onClick={() => { setDirectorySelected(selectedIds); setDirectoryOpen(true) }} /></Tooltip>
       </Space>}
-    </div>
+    </CommunicationRecipientRow>
   }
 
   const switchComposeChannel = async (next: string | number) => {
@@ -479,6 +478,10 @@ export default function EmployeeCommunicationPage() {
     { key: 'WhatsApp' as MailFolder, icon: <WhatsAppOutlined />, label: 'WhatsApp', count: null },
   ]
 
+  if (mailboxOpen && canOpenMailbox) return <section className="employee-communication-page communication-global-mail" data-testid="communication-company-mailbox">
+    <MailWorkspace adapter={globalMailWorkspaceAdapter} scopeKey={`company-mailbox:${session?.user.id}`} title="Mailbox" headerActions={<Button onClick={() => setMailboxOpen(false)}>Employee communications</Button>} />
+  </section>
+
   return <section className="employee-communication-page" data-testid="employee-communication-page">
     <header className="communication-toolbar" aria-label="Communication controls">
       <Space wrap>
@@ -492,6 +495,7 @@ export default function EmployeeCommunicationPage() {
           placeholder="Select client"
         />
         <Button data-testid="communication-history-tab" icon={<HistoryOutlined />} onClick={() => { setHistoryOpen(true); void loadCampaigns() }}>Campaigns</Button>
+        {canOpenMailbox && <Button icon={<InboxOutlined />} onClick={() => setMailboxOpen(true)}>Mailbox</Button>}
         <Button data-testid="communication-compose-button" type="primary" icon={<PlusOutlined />} disabled={!canSend || !clientId} onClick={() => void openNewMessage(composeChannelForFolder(folder))}>New message</Button>
       </Space>
     </header>
@@ -565,44 +569,30 @@ export default function EmployeeCommunicationPage() {
         ? <Button type="primary" icon={<SendOutlined />} loading={sending} disabled={!stripHtml(body)} onClick={() => void sendReplyFromDrawer()}>Send reply</Button>
         : <Button data-testid="communication-preview-button" type="primary" icon={<EyeOutlined />} loading={previewLoading} disabled={!selectedIds.length || !stripHtml(body) || (channel === 'Email' && !subject.trim())} onClick={() => void previewMessage()}>Preview & send</Button>}</Space></div>}
     >
-      <div className="compose-mail-surface">
-        <div className="compose-channel-strip" data-testid="communication-channel-control">
-          <Segmented block value={channel} onChange={value => void switchComposeChannel(value)} options={[
-            { value: 'Email', label: <span><MailOutlined /> Email</span> },
-            { value: 'Sms', label: <span><MessageOutlined /> SMS</span> },
-            { value: 'WhatsApp', label: <span><WhatsAppOutlined /> WhatsApp</span> },
-          ]} />
-        </div>
-        <div className="compose-envelope">
-          <div className="mail-from-row"><span>From</span><Avatar size={26}>HR</Avatar><b>{session?.user.displayName || 'HR team'}</b><small>via {channelLabel(channel)}</small></div>
-          {recipientField('to', 'To')}
-          {showCc && recipientField('cc', 'Cc')}
-          {showBcc && recipientField('bcc', 'Bcc')}
-          {channel === 'Email' && <div className="mail-subject-row"><span>Subject</span><Input bordered={false} value={subject} onChange={event => setSubject(event.target.value)} placeholder="Add a clear subject" /></div>}
-        </div>
-        <div className="compose-template-row">
-          <Select allowClear value={templateId || undefined} onChange={applyTemplate} placeholder="Use a saved template" options={templates.map(item => ({ value: item.id, label: item.name }))} />
-          <span>Personalize with {templates.find(item => item.id === templateId)?.variables?.map(item => '{{' + item.variableKey + '}}').join(', ') || '{{employeeName}}'}</span>
-        </div>
-
-        {channel === 'Email' ? <CommunicationRichEditor value={body} onChange={setBody} onFilesPasted={files => files.forEach(file => void uploadFile(file))} placeholder="Write a long email, paste tables or screenshots, and format it exactly as employees should receive it." /> :
-          channel === 'Sms' ? <div className="compose-phone-preview sms"><div className="phone-preview-head"><MessageOutlined /> SMS preview</div><div className="phone-preview-screen"><div className="sms-preview-bubble">{body || 'Your text message will appear here.'}</div></div><Input.TextArea data-testid="communication-message-body" value={body} maxLength={1000} showCount autoSize={{ minRows: 5, maxRows: 10 }} onChange={event => setBody(event.target.value)} placeholder="Write a concise text message…" /></div> :
-          <div className="compose-phone-preview whatsapp"><div className="phone-preview-head"><WhatsAppOutlined /> WhatsApp preview</div><div className="whatsapp-preview-screen"><div className="whatsapp-preview-bubble">{body || 'Your WhatsApp message will appear here.'}<small>{new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} ✓✓</small></div></div><Input.TextArea data-testid="communication-message-body" value={body} maxLength={10000} autoSize={{ minRows: 5, maxRows: 10 }} onChange={event => setBody(event.target.value)} placeholder="Write a WhatsApp message…" /></div>}
-
-        {channel !== 'Sms' && <div className="compose-attachment-zone">
-          <Upload.Dragger
-            multiple
-            showUploadList={false}
-            disabled={!draftId || attachmentUploading}
-            beforeUpload={file => { void uploadFile(file); return Upload.LIST_IGNORE }}
-          >
-            <p className="ant-upload-drag-icon"><PaperClipOutlined /></p>
-            <p className="ant-upload-text">{attachmentUploading ? 'Securing attachment…' : 'Drop files here, paste screenshots, or click to browse'}</p>
-            <p className="ant-upload-hint">PDF, DOCX, JPG and PNG · stored through the active secured attachment server</p>
-          </Upload.Dragger>
-          {!!attachments.length && <div className="compose-file-list">{attachments.map(file => <article key={file.publicId}><FileOutlined /><div><b>{file.originalFileName}</b><span>{formatBytes(file.fileSizeBytes)} · {file.storageServerName}</span></div><Button aria-label={'Preview ' + file.originalFileName} type="text" icon={<EyeOutlined />} onClick={() => void openAttachmentWithTicket(file.publicId, 'Preview')} /><Button aria-label={'Remove ' + file.originalFileName} danger type="text" icon={<DeleteOutlined />} onClick={() => void removeAttachment(file)} /></article>)}</div>}
-        </div>}
-      </div>
+      <CommunicationComposeSurface
+        senderName={session?.user.displayName || 'HR team'} channel={channel}
+        channelControl={<Segmented block value={channel} onChange={value => void switchComposeChannel(value)} options={[
+          { value: 'Email', label: <span><MailOutlined /> Email</span> },
+          { value: 'Sms', label: <span><MessageOutlined /> SMS</span> },
+          { value: 'WhatsApp', label: <span><WhatsAppOutlined /> WhatsApp</span> },
+        ]} />}
+        recipients={<>{recipientField('to', 'To')}{showCc && recipientField('cc', 'Cc')}{showBcc && recipientField('bcc', 'Bcc')}</>}
+        subject={subject} onSubjectChange={setSubject} body={body} onBodyChange={setBody}
+        templateId={templateId} templates={templates} onTemplateChange={applyTemplate}
+        templateHint={<>Personalize with {templates.find(item => item.id === templateId)?.variables?.map(item => '{{' + item.variableKey + '}}').join(', ') || '{{employeeName}}'}</>}
+        onFilesPasted={files => files.forEach(file => void uploadFile(file))}
+        editorPlaceholder="Write a long email, paste tables or screenshots, and format it exactly as employees should receive it."
+        disabled={sending}
+        messageEditor={channel === 'Email' ? undefined : channel === 'Sms'
+          ? <div className="compose-phone-preview sms"><div className="phone-preview-head"><MessageOutlined /> SMS preview</div><div className="phone-preview-screen"><div className="sms-preview-bubble">{body || 'Your text message will appear here.'}</div></div><Input.TextArea data-testid="communication-message-body" value={body} maxLength={1000} showCount disabled={sending} autoSize={{ minRows: 5, maxRows: 10 }} onChange={event => setBody(event.target.value)} placeholder="Write a concise text message…" /></div>
+          : <div className="compose-phone-preview whatsapp"><div className="phone-preview-head"><WhatsAppOutlined /> WhatsApp preview</div><div className="whatsapp-preview-screen"><div className="whatsapp-preview-bubble">{body || 'Your WhatsApp message will appear here.'}<small>{new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} ✓✓</small></div></div><Input.TextArea data-testid="communication-message-body" value={body} maxLength={10000} disabled={sending} autoSize={{ minRows: 5, maxRows: 10 }} onChange={event => setBody(event.target.value)} placeholder="Write a WhatsApp message…" /></div>}
+        attachments={channel !== 'Sms' && <CommunicationAttachmentArea
+          files={attachments.map(file => ({ id: file.publicId, name: file.originalFileName, sizeBytes: file.fileSizeBytes, storageLabel: file.storageServerName }))}
+          disabled={!draftId || sending} uploading={attachmentUploading} onUpload={uploadFile}
+          onPreview={async file => { await openAttachmentWithTicket(file.id, 'Preview') }}
+          onRemove={async file => { const source = attachments.find(item => item.publicId === file.id); if (source) await removeAttachment(source) }}
+        />}
+      />
     </Drawer>
 
     <Modal
@@ -681,7 +671,7 @@ function ConversationView({ detail, senderName, canSend, quickReply, setQuickRep
       <Space><Tag color={detail.channel === 'WhatsApp' ? 'green' : detail.channel === 'Sms' ? 'purple' : 'blue'}>{channelIcon(detail.channel)} {channelLabel(detail.channel)}</Tag><Button icon={<ReloadOutlined />} /></Space>
     </header>
     {detail.channel === 'Email'
-      ? <EmailConversation detail={detail} senderName={senderName} />
+      ? <CommunicationEmailConversation detail={detail} senderName={senderName} />
       : <PhoneConversation detail={detail} senderName={senderName} />}
     {detail.channel === 'Email' ? <div className="email-reply-dock"><Button type="primary" icon={<MailOutlined />} disabled={!canSend} onClick={openReply}>Reply with rich email</Button><Button icon={<PaperClipOutlined />} disabled={!canSend} onClick={openReply}>Reply with attachment</Button></div>
       : <div className={'phone-reply-dock ' + (detail.channel === 'WhatsApp' ? 'whatsapp' : 'sms')}>
@@ -692,18 +682,6 @@ function ConversationView({ detail, senderName, canSend, quickReply, setQuickRep
   </div>
 }
 
-function EmailConversation({ detail, senderName }: { detail: EmployeeConversationDetail; senderName: string }) {
-  return <div className="email-thread">
-    {detail.messages.length ? detail.messages.map(message => <article className={'email-thread-message ' + message.direction.toLowerCase()} key={message.id}>
-      <header><Avatar>{initials(message.direction === 'Inbound' ? detail.employeeName : senderName)}</Avatar><div><h4>{message.direction === 'Inbound' ? detail.employeeName : senderName}</h4><span>{message.subject || 'Employee communication'}</span></div><time>{dateTime(message.receivedAtUtc || message.sentAtUtc || message.createdAtUtc)}</time></header>
-      <div className="email-address-lines"><p><b>From</b>{message.direction === 'Inbound' ? detail.destination : senderName}</p><p><b>To</b>{message.direction === 'Inbound' ? senderName : detail.destination}</p></div>
-      <div className="email-message-body" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message.body) }} />
-      <MessageAttachments message={message} />
-      <footer><Tag color={message.status === 'Failed' ? 'error' : 'success'}>{message.status}</Tag>{message.errorMessage && <span>{message.errorMessage}</span>}</footer>
-    </article>) : <Empty description="No email messages yet." />}
-  </div>
-}
-
 function PhoneConversation({ detail, senderName }: { detail: EmployeeConversationDetail; senderName: string }) {
   const whatsApp = detail.channel === 'WhatsApp'
   return <div className={'phone-thread ' + (whatsApp ? 'whatsapp-thread' : 'sms-thread')}>
@@ -711,15 +689,10 @@ function PhoneConversation({ detail, senderName }: { detail: EmployeeConversatio
     {detail.messages.map(message => <article className={'phone-message ' + message.direction.toLowerCase()} key={message.id}>
       <span>{message.direction === 'Inbound' ? detail.employeeName : senderName}</span>
       <p>{stripHtml(message.body)}</p>
-      <MessageAttachments message={message} compact />
+      <CommunicationMessageAttachments message={message} compact />
       <footer>{shortDate(message.receivedAtUtc || message.sentAtUtc || message.createdAtUtc)} {message.direction === 'Outbound' && (whatsApp ? '✓✓' : message.status)}</footer>
     </article>)}
   </div>
-}
-
-function MessageAttachments({ message, compact = false }: { message: EmployeeConversationMessage; compact?: boolean }) {
-  if (!message.attachments?.length) return null
-  return <div className={'message-attachment-list ' + (compact ? 'compact' : '')}>{message.attachments.map(file => <button type="button" key={file.id} onClick={() => void openAttachmentWithTicket(file.publicId, 'Preview')}><FileOutlined /><span><b>{file.fileName}</b><small>{formatBytes(file.fileSizeBytes)}</small></span><DownloadOutlined /></button>)}</div>
 }
 
 const campaignColumns: Column<EmployeeCommunicationCampaign>[] = [

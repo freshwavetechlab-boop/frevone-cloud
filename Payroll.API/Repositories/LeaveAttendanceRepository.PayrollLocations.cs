@@ -55,7 +55,7 @@ CONCAT(e.FirstName,' ',e.LastName) EmployeeName,e.WorkLocationId,COALESCE(w.Name
 COALESCE((SELECT t.SalaryStructureId FROM employee_it0008_basic_pay t WHERE t.EmployeeId=e.Id
  AND t.EffectiveFrom<=@End AND (t.EffectiveTo IS NULL OR t.EffectiveTo>=@Start)
  ORDER BY t.EffectiveFrom DESC,t.Id DESC LIMIT 1),e.SalaryStructureId) TemplateId,
-a.working_days WorkingDays,a.present_days PresentDays,a.payable_days PayableDays
+a.working_days WorkingDays,a.present_days PresentDays,a.payable_days PayableDays,(a.employee_id IS NOT NULL) HasMonthlyAttendance
 FROM employees e LEFT JOIN worklocations w ON w.Id=e.WorkLocationId AND w.ClientId=e.ClientId
 LEFT JOIN employee_monthly_attendance a ON a.client_id=e.ClientId AND a.employee_id=e.Id AND a.attendance_month=@Month
 WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInMonth("e", "@Month") + @"
@@ -63,14 +63,16 @@ AND EXISTS(SELECT 1 FROM attendance_group_employees m JOIN attendance_groups g O
  WHERE m.employee_id=e.Id AND g.client_id=@ClientId AND g.is_active=TRUE AND g.id IN @GroupIds)
 ORDER BY e.EmployeeCode,e.Id", new { ClientId = clientId, Month = month, Start = start, End = end, GroupIds = groupIds.ToArray() }, tx)).ToList();
         var ids = employees.Select(e => e.EmployeeId).ToArray();
+        var templatePolicies = await EmployeeRepository.ReadTemplatePoliciesAsync(db, clientId, ids, tx);
+        var legacyLocationIds = PayrollLocationAttendanceTemplates.LegacyEmployeeIds(ids, templatePolicies);
         var tables = await PayrollLocationTablesAsync(db, tx);
         var hasAssignments = tables.Contains("employee_payroll_location_assignments") && tables.Contains("employee_payroll_location_allocations");
-        var assignments = hasAssignments ? await ReadLocationAttendanceAssignmentsAsync(db, tx, clientId, ids) : [];
-        var allocations = !hasAssignments || ids.Length == 0 ? [] :
+        var assignments = hasAssignments ? await ReadLocationAttendanceAssignmentsAsync(db, tx, clientId, legacyLocationIds) : [];
+        var allocations = !hasAssignments || legacyLocationIds.Length == 0 ? [] :
             (await db.QueryAsync<LocationAttendanceAllocation>(@"SELECT employee_id EmployeeId,pay_period Period,source_part_key PartKey,
 assignment_id AssignmentId,reference_assignment_id ReferenceAssignmentId,payroll_days PayrollDays,present_days PresentDays,payable_days PayableDays
 FROM employee_payroll_location_allocations WHERE client_id=@ClientId AND employee_id IN @Ids AND pay_period<=@Month
-ORDER BY pay_period DESC,source_part_key", new { ClientId = clientId, Ids = ids, Month = month }, tx)).ToList();
+ORDER BY pay_period DESC,source_part_key", new { ClientId = clientId, Ids = legacyLocationIds, Month = month }, tx)).ToList();
         var priorCorrections = allocations.Where(part => part.Period != month && assignments.Any(assignment => assignment.Id == part.AssignmentId
             && assignment.Status == ReviewedLocationCorrectionOrigins.Status)).ToArray();
         if (priorCorrections.Length > 0)
@@ -93,9 +95,9 @@ ORDER BY pay_period DESC,source_part_key", new { ClientId = clientId, Ids = ids,
                     part.ReferenceAssignmentId = referenceOrigin.PreviousAssignmentId;
         }
         var storage = tables.Contains("payroll_location_attendance_inputs") && tables.Contains("payroll_location_attendance_imports");
-        var inputs = !storage ? [] : (await db.QueryAsync<LocationAttendanceSavedInput>(@"SELECT employee_id EmployeeId,
+        var inputs = !storage || legacyLocationIds.Length == 0 ? [] : (await db.QueryAsync<LocationAttendanceSavedInput>(@"SELECT employee_id EmployeeId,
 part_key PartKey,payroll_days PayrollDays,present_days PresentDays,payable_days PayableDays FROM payroll_location_attendance_inputs
-WHERE client_id=@ClientId AND pay_period=@Month", new { ClientId = clientId, Month = month }, tx)).ToList();
+WHERE client_id=@ClientId AND pay_period=@Month AND employee_id IN @EmployeeIds", new { ClientId = clientId, Month = month, EmployeeIds = legacyLocationIds }, tx)).ToList();
         var locks = ids.Length == 0 ? [] : (await db.QueryAsync<LocationAttendanceLock>(@"SELECT p.EmployeeId,r.Id PayRunId FROM payrunemployees p
 JOIN payruns r ON r.Id=p.PayRunId WHERE r.ClientId=@ClientId AND r.PayPeriod=@Month AND r.RunType='Regular'
 AND r.Status IN ('Draft','Pending Approval','Approved','Partially Paid','Paid','AwaitingProcessing','Queued','Processing')
@@ -106,9 +108,12 @@ AND RunType='Regular' AND Status IN ('AwaitingProcessing','Queued','Processing')
         var setup = JsonNode.Parse(setupJson)!.AsObject();
         var templates = (setup["salaryStructures"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         var masters = (setup["salaryComponents"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        JsonObject? ClientTemplate(string templateId, bool explicitPolicy) => templates.SingleOrDefault(t => t["id"]?.ToString() == templateId
+            && PayrollLocationAttendanceTemplates.MatchesClient(t["clientId"]?.ToString(), clientId, explicitPolicy));
         var usedTemplateIds=new HashSet<string>(StringComparer.Ordinal);
         foreach(var employee in employees)
         {
+            if (PayrollLocationAttendanceTemplates.HasEmployeePolicy(templatePolicies, employee.EmployeeId)) continue;
             var latest=allocations.FirstOrDefault(part=>part.EmployeeId==employee.EmployeeId)?.Period;
             var relevant=allocations.Where(part=>part.EmployeeId==employee.EmployeeId&&part.Period==latest).ToArray();
             foreach(var assignment in relevant.Length>0
@@ -124,12 +129,16 @@ AND RunType='Regular' AND Status IN ('AwaitingProcessing','Queued','Processing')
             GroupIds = groupIds.Order().ToList(), StorageAvailable = storage };
         foreach (var e in employees)
         {
+            var usesEmployeePolicy = PayrollLocationAttendanceTemplates.HasEmployeePolicy(templatePolicies, e.EmployeeId);
             var latestPeriod = allocations.FirstOrDefault(a => a.EmployeeId == e.EmployeeId)?.Period;
             var parts = allocations.Where(a => a.EmployeeId == e.EmployeeId && a.Period == latestPeriod).ToList();
             var assigned = parts.Count > 0 ? parts.Select(p => assignments.SingleOrDefault(a => a.Id == p.AssignmentId)).Where(a => a is not null).Select(a => a!).ToList()
                 : assignments.Where(a => a.EmployeeId == e.EmployeeId && a.Status == "Active").ToList();
-            var monthly = e.WorkingDays > 0 ? (int)Math.Ceiling(e.WorkingDays.Value) : DateTime.DaysInMonth(start.Year, start.Month);
-            if (assigned.Count == 0) Add(null, null);
+            var monthDays = DateTime.DaysInMonth(start.Year, start.Month);
+            var monthlyDays = PayrollLocationAttendanceTemplates.ResolveMonthlyDays(e.HasMonthlyAttendance, monthDays,
+                e.WorkingDays, e.PresentDays, e.PayableDays);
+            var monthly = monthlyDays.PayrollDays;
+            if (usesEmployeePolicy || assigned.Count == 0) Add(null, null);
             else if (parts.Count > 0) foreach (var part in parts) Add(assignments.SingleOrDefault(a => a.Id == part.AssignmentId), part);
             else foreach (var assignment in assigned) Add(assignment, null);
             void Add(LocationAttendanceAssignment? assignment, LocationAttendanceAllocation? sourcePart)
@@ -139,16 +148,20 @@ AND RunType='Regular' AND Status IN ('AwaitingProcessing','Queued','Processing')
                     : "native:" + PayrollLocationAttendancePlan.Hash(assignment!.Id + ":" + (sourcePart?.PartKey ?? assignment.SourceRowId))[..32] : "employee:" + e.EmployeeId;
                 var saved = inputs.SingleOrDefault(i => i.EmployeeId == e.EmployeeId && i.PartKey == key);
                 var currentSource = sourcePart?.Period == month;
+                var templateSelection = PayrollLocationAttendanceTemplates.Resolve(e.TemplateId,
+                    templatePolicies.GetValueOrDefault(e.EmployeeId), assignment?.TemplateId);
+                var employeeTemplate = ClientTemplate(templateSelection.EmployeeTemplateId, usesEmployeePolicy);
                 var row = new PayrollLocationAttendanceRow { Key = key, AssignmentId = assignment?.Id ?? "", ReferenceAssignmentId = sourcePart?.ReferenceAssignmentId,
                     EmployeeId = e.EmployeeId, EmployeeCode = e.EmployeeCode, EmployeeName = e.EmployeeName,
-                    NativePart = native, WorkLocationId = assignment?.WorkLocationId ?? e.WorkLocationId,
-                    WorkLocationName = assignment?.WorkLocationName ?? e.WorkLocationName, TemplateId = assignment?.TemplateId ?? e.TemplateId,
+                    NativePart = native, UsesEmployeeTemplatePolicy = usesEmployeePolicy, WorkLocationId = assignment?.WorkLocationId ?? e.WorkLocationId,
+                    WorkLocationName = assignment?.WorkLocationName ?? e.WorkLocationName, TemplateId = templateSelection.TemplateId,
+                    EmployeeTemplateId = templateSelection.EmployeeTemplateId,
+                    EmployeeTemplateName = employeeTemplate?["name"]?.ToString() ?? templateSelection.EmployeeTemplateId,
                     PayrollDays = !native ? monthly : saved?.PayrollDays ?? (currentSource ? sourcePart!.PayrollDays : monthly), MonthlyPayrollDays = monthly,
-                    PresentDays = !native ? e.PresentDays : saved?.PresentDays ?? (currentSource ? sourcePart!.PresentDays : null),
-                    PayableDays = !native ? e.PayableDays : saved?.PayableDays ?? (currentSource ? sourcePart!.PayableDays : null),
+                    PresentDays = !native ? monthlyDays.PresentDays : saved?.PresentDays ?? (currentSource ? sourcePart!.PresentDays : null),
+                    PayableDays = !native ? monthlyDays.PayableDays : saved?.PayableDays ?? (currentSource ? sourcePart!.PayableDays : null),
                     LockedPayRunId = running ?? locks.FirstOrDefault(l => l.EmployeeId == e.EmployeeId)?.PayRunId };
-                var template = templates.SingleOrDefault(t => t["id"]?.ToString() == row.TemplateId
-                    && (t["clientId"]?.ToString() ?? "").Split([';', ',', '|']).Any(p => p.Split(':')[0].Trim() == clientId.ToString(CultureInfo.InvariantCulture)));
+                var template = ClientTemplate(row.TemplateId, usesEmployeePolicy);
                 if (row.WorkLocationId <= 0 || string.IsNullOrWhiteSpace(row.WorkLocationName)) row.Issue = "Review the employee's client Location Master mapping.";
                 if (template is null || template["active"]?.ToString().Equals("true", StringComparison.OrdinalIgnoreCase) != true)
                     row.Issue = "Review the effective salary template; no template was guessed.";
@@ -177,9 +190,7 @@ AND RunType='Regular' AND Status IN ('AwaitingProcessing','Queued','Processing')
                 result.Rows.Add(row);
             }
         }
-        result.Version = PayrollLocationAttendancePlan.Hash(JsonSerializer.Serialize(new { clientId, month, policyBatchId,
-            result.GroupIds, result.StorageAvailable, rows = result.Rows.Select(row => new { row.Key, row.AssignmentId, row.ReferenceAssignmentId,
-                row.EmployeeId, row.EmployeeCode, row.WorkLocationId, row.TemplateId, row.RulesHash, row.NativePart, row.Issue }) }, LocationAttendanceJson));
+        result.Version = PayrollLocationAttendanceTemplates.ContextVersion(result, templatePolicies);
         return result;
     }
 
@@ -188,11 +199,15 @@ AND RunType='Regular' AND Status IN ('AwaitingProcessing','Queued','Processing')
         PayrollLocationAttendancePlan.ValidateScope(request.ClientId, request.Month, request.GroupIds);
         if (!Guid.TryParseExact(request.RequestId, "N", out _) || string.IsNullOrWhiteSpace(actor))
             throw new InvalidOperationException("Use a reviewed attendance request and signed-in actor.");
+        if (request.Rows is null || request.Rows.Count is < 1 or > 1000 || request.Rows.Any(row => row is null)) throw new InvalidOperationException("Import 1–1000 reviewed attendance rows.");
+        var ids = request.Rows.Select(row => row.EmployeeId).Distinct().Order().ToArray();
         var inputHash = PayrollLocationAttendancePlan.Hash(JsonSerializer.Serialize(request, LocationAttendanceJson));
         await using var db = CreateConnection(); await db.OpenAsync(); await using var tx = await db.BeginTransactionAsync(IsolationLevel.ReadCommitted);
         // Same first lock as Regular Payroll: a queue request cannot race this save.
         if (await db.ExecuteScalarAsync<int?>("SELECT Id FROM clients WHERE Id=@ClientId AND IsActive=TRUE FOR UPDATE", new { request.ClientId }, tx) is null)
             throw new InvalidOperationException("The active client is unavailable.");
+        var templatePolicies = await EmployeeRepository.ReadTemplatePoliciesAsync(db, request.ClientId, ids, tx);
+        PayrollLocationAttendanceTemplates.RequireLocationSave(ids, templatePolicies);
         var tables = await PayrollLocationTablesAsync(db, tx);
         if (!tables.Contains("payroll_location_attendance_inputs") || !tables.Contains("payroll_location_attendance_imports"))
             throw new InvalidOperationException("Apply 20261103_payroll_location_attendance.sql before saving location attendance.");
@@ -204,8 +219,6 @@ CAST(result_json AS CHAR) ResultJson FROM payroll_location_attendance_imports WH
                 throw new InvalidOperationException("This import ID already belongs to different inputs. Refresh before retrying.");
             await tx.RollbackAsync(); return JsonSerializer.Deserialize<PayrollLocationAttendanceResult>(receipt.ResultJson, LocationAttendanceJson)!;
         }
-        if (request.Rows is null || request.Rows.Count is < 1 or > 1000 || request.Rows.Any(row => row is null)) throw new InvalidOperationException("Import 1–1000 reviewed attendance rows.");
-        var ids = request.Rows.Select(row => row.EmployeeId).Distinct().Order().ToArray();
         await db.QueryAsync<int>("SELECT Id FROM employees WHERE ClientId=@ClientId AND Id IN @Ids ORDER BY Id FOR UPDATE", new { request.ClientId, Ids = ids }, tx);
         var context = await ReadPayrollLocationAttendanceAsync(db, tx, request.ClientId, request.Month, request.PolicyBatchId, request.GroupIds);
         var templateIds = context.Rows.Where(r => ids.Contains(r.EmployeeId)).Select(r => r.TemplateId)
@@ -281,6 +294,7 @@ VALUES(@Id,@ClientId,@Month,@InputHash,@RequestJson,@ResultJson,@Actor)", new { 
         public int EmployeeId { get; set; } public string EmployeeCode { get; set; } = ""; public string EmployeeName { get; set; } = "";
         public int WorkLocationId { get; set; } public string WorkLocationName { get; set; } = ""; public string TemplateId { get; set; } = "";
         public decimal? WorkingDays { get; set; } public decimal? PresentDays { get; set; } public decimal? PayableDays { get; set; }
+        public bool HasMonthlyAttendance { get; set; }
     }
     private sealed class LocationAttendanceAssignment
     {

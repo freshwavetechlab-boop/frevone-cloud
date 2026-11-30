@@ -27,6 +27,7 @@ function deletionGuidance(user: AuthUser): Record<string, string> {
       ? 'Only open, unprocessed Basic Pay assignments are editable. Closed, source-reviewed and payroll-used records retain their template. Recheck after pending payroll finishes.'
       : employeeAccess,
     'Location salary assignments': 'Location assignments retain the reviewed salary source. Review the employee and work location for future assignments.',
+    'Location salary rule mappings': 'Remove this template’s component source/scope mappings above, then delete the template. Shared location rates and other templates remain available.',
     'PF policy versions': has('tax.statutory.manage')
       ? 'A draft can be detached here and reassigned in Statutory Setup → PF Policy Versions. Published versions retain their template.'
       : 'Detaching a draft requires statutory management permission. Published PF versions retain their template.',

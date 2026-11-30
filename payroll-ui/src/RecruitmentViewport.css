@@ -85,7 +85,7 @@
 .recruitment-viewport .pipeline-board-column { min-height: 0; height: 100%; }
 .recruitment-viewport .pipeline-results,
 .recruitment-viewport .pipeline-flow-view { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.recruitment-viewport .pipeline-results.is-both { display: grid; flex: 0 0 auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(460px, 55dvh)); gap: 16px; overflow: visible; }
+.recruitment-viewport .pipeline-results.is-both { display: grid; flex: 0 0 auto; grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 16px; overflow: visible; }
 .recruitment-viewport .pipeline-results > .ant-card { margin: 0; overflow: hidden; }
 .recruitment-viewport .pipeline-workspace-toolbar { display: flex; align-items: center; justify-content: space-between; flex: 0 0 auto; gap: 10px; }
 .recruitment-viewport .pipeline-workspace-toolbar .ant-segmented-item-label > span { display: inline-flex; align-items: center; gap: 8px; }
@@ -122,6 +122,13 @@
 .hrms-content:has(.recruitment-pipeline-both) > .hrms-page-body { flex: 0 0 auto; width: 100%; align-self: flex-start; max-height: none; }
 .recruitment-pipeline-both,
 .recruitment-pipeline-both :is(.recruitment-workspace-surface, .recruitment-workspace-content, .unified-pipeline-workspace, [data-testid="recruitment-hiring-pipeline"]) { flex: 0 0 auto; max-height: none; overflow: visible; }
+.recruitment-pipeline-both .pipeline-results.is-both :is(.demand-pipeline-board, .pipeline-board) { flex: 0 0 auto; height: auto; min-height: 460px; max-height: none; }
+.recruitment-pipeline-both .pipeline-results.is-both :is(.demand-pipeline-columns, .pipeline-board-columns) { height: auto; align-items: start; }
+.recruitment-pipeline-both .pipeline-results.is-both :is(.demand-pipeline-lane, .pipeline-board-column) { height: auto; min-height: 460px; }
+.recruitment-pipeline-both .pipeline-results.is-both :is(.demand-pipeline-lane-body, .pipeline-board-column-body) { height: auto; max-height: none; overflow-y: visible; }
+.recruitment-pipeline-both .pipeline-results.is-both > :is(.pipeline-demand-table, .pipeline-table-view) { height: max(520px, 65dvh); }
+/* Off-screen cards retain their actions/state while the browser skips painting them. */
+.recruitment-viewport :is(.demand-card, .journey-candidate-card, .pipeline-card) { content-visibility: auto; contain-intrinsic-size: auto 300px; }
 
 /* Opt-in for primary lists. Drawer tables keep their normal document layout. */
 .ant-smart-table.table-fill-height {

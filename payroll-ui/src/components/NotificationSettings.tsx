@@ -400,7 +400,7 @@ export default function NotificationSettings() {
     },
     {
       key: 'incoming',
-      label: <span><MailOutlined /> Incoming mail</span>,
+      label: <span><MailOutlined /> Mailbox</span>,
       children: <NotificationIncomingMailPanel smtp={smtp} onSynced={() => setSmtp(previous => ({ ...previous, imapLastSyncAt: new Date().toISOString(), imapLastError: '' }))} />
     },
     {
@@ -609,7 +609,7 @@ function ChannelConfiguration(props: {
   testingProviderId: number
 }) {
   return <div className="communication-channel-workspace">
-    <Card id="communication-email-settings" className="communication-config-card communication-email-config" title={<ChannelTitle icon={<MailOutlined />} title="Email / SMTP" description="Existing production email delivery configuration" />} extra={<Tag color={props.smtp.deliveryPaused ? 'gold' : props.smtp.isEnabled ? 'green' : 'default'}>{props.smtp.deliveryPaused ? 'Paused' : props.smtp.isEnabled ? 'Enabled' : 'Disabled'}</Tag>}>
+    <Card id="communication-email-settings" className="communication-config-card communication-email-config" title={<ChannelTitle icon={<MailOutlined />} title="Email / SMTP & IMAP" description="Outgoing and incoming email configuration" />} extra={<Tag color={props.smtp.deliveryPaused ? 'gold' : props.smtp.isEnabled ? 'green' : 'default'}>{props.smtp.deliveryPaused ? 'Paused' : props.smtp.isEnabled ? 'Enabled' : 'Disabled'}</Tag>}>
       <div className="settings-quick-form notification-form">
         <Row gutter={[14, 4]}>
           <Col xs={24} md={6}><Form.Item label="Enable SMTP"><Switch checked={props.smtp.isEnabled} onChange={value => props.setSmtp({ ...props.smtp, isEnabled: value })} /></Form.Item></Col>

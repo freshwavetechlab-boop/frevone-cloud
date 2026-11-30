@@ -19,11 +19,12 @@ const compile = (path, dependencies) => {
 const same = (left, right) => left && right && left.length === right.length && left.every((item, i) => Object.is(item, right[i]))
 const control = name => Object.assign(() => null, { displayName: name })
 const antd = Object.fromEntries(['Alert', 'Badge', 'Button', 'Empty', 'List', 'Popover', 'Progress', 'Space', 'Spin', 'Tag'].map(name => [name, control(name)]))
+const MailViewer = control('IncomingMailNotificationViewer')
 antd.List.Item = control('List.Item')
 antd.Typography = { Text: control('Typography.Text') }
 
 function mount(service, initialUser = {}) {
-  let session = { user: { id: 7, clientId: 10, clientAccessMode: 'Selected', assignedClientIds: [10, 20], permissions: ['employees.manage'], ...initialUser } }
+  let session = { user: { id: 7, isActive: true, mustChangePassword: false, roles: [], clientId: 10, clientAccessMode: 'Selected', assignedClientIds: [10, 20], permissions: ['employees.manage'], ...initialUser } }
   let output, cursor = 0, dirty = false, effects = [], savedCallback
   const state = [], routes = [], calls = [], listeners = new Map(), timers = new Map()
   const hooks = { ...react,
@@ -44,10 +45,13 @@ function mount(service, initialUser = {}) {
     '../services/excelPayslipService': {},
     '../services/recruitmentCaseService': { getRecruitmentMomPings: async () => ok([]) },
     '../utils/clientAccess': { isUnrestrictedClientAdmin: () => false },
-    '../services/recruitmentOfferMailService': { validOfferMailJobs: () => true },
+    '../services/recruitmentOfferMailService': { validOfferMailJobs: () => true, getOfferMailJobs: async () => ok({ items: [] }) },
     '../services/employeeImportJobs': { listEmployeeImportJobs: async () => ok({ items: service.jobs ?? [] }), employeeJobIsRunning: () => false, employeeJobTitle: () => 'Employee import complete' },
     '../services/employeeMasterChanges': { notifyEmployeeMasterSaved() {}, onEmployeeMasterSaved: (client, callback) => { assert.equal(client, 0); savedCallback = callback; return () => { savedCallback = undefined } } },
     '../services/employeeEmailReminders': { employeeEmailReminderKey: row => `${row.clientId}:${row.employeeId}`, getEmployeeEmailReminders: async (offset = 0) => { calls.push(offset); return service.read(offset, session) } },
+    '../services/incomingMailNotifications': { canReadIncomingMailNotices: user => !!user?.isActive && user.permissions.includes('recruitment.offer.issue'), incomingMailNoticeScope: user => JSON.stringify(user),
+      emptyIncomingMailNotices: () => ({ items: [], total: 0, offset: 0, limit: 20 }), getIncomingMailNotices: async (offset = 0) => service.incoming ? service.incoming(offset, session) : ok({ items: [], total: 0, offset, limit: 20 }) },
+    './IncomingMailNotificationViewer': { __esModule: true, default: MailViewer },
   }
   const source = ts.transpileModule(readFileSync(new URL('../src/components/ActionNotifications.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText
   const exported = {}
@@ -74,6 +78,8 @@ function mount(service, initialUser = {}) {
     timer: () => [...timers.values()][0]?.(),
     itemTree: item => find(value => value.type === antd.List)[0].props.renderItem(item),
     refresh: () => find(value => value.props['aria-label'] === 'Refresh pending actions')[0].props.onClick(),
+    incomingChanged: () => listeners.get('hrms:actions-changed')?.(),
+    viewer: () => find(value => value.type === MailViewer)[0],
   }
 }
 
@@ -94,6 +100,47 @@ test('reminders include all authorised assigned clients, stay persistent, and ro
   const before = host.calls.length
   host.user({ permissions: ['employees.manage'] }); await host.settle()
   assert.equal(host.calls.length, before, 'new permission array with identical grants does not re-read')
+})
+
+test('incoming mail appears in the bell, opens the exact shared mailbox and clears after reading', async () => {
+  let unread = true
+  const notice = { id: 41, subject: 'Offer accepted', fromAddress: 'candidate@example.invalid', fromName: 'Candidate', contextType: 'Roster', contextId: 12, clientId: 10 }
+  const host = mount({ read: async () => ok(page([])), incoming: async () => ok({ items: unread ? [notice] : [], total: unread ? 1 : 0, offset: 0, limit: 20 }) }, { permissions: ['recruitment.offer.issue'] })
+  await host.settle(); assert.equal(host.badge(), 1)
+  const item = host.list()[0]; assert.equal(item.title, 'Incoming email'); assert.match(item.detail, /Candidate · Offer accepted/)
+  host.itemTree(item).props.children[0].props.onClick(); host.render()
+  assert.equal(host.viewer().props.notice.id, 41); assert.equal(host.viewer().props.notice.contextId, 12)
+  assert.deepEqual(host.routes, [])
+  unread = false; host.incomingChanged(); await host.settle(); assert.equal(host.badge(), 0)
+  assert.equal(host.viewer().props.notice.id, 41, 'reading the email keeps its open conversation visible')
+  host.user({ permissions: [] }); await host.settle(); assert.equal(host.viewer(), undefined)
+})
+
+test('incoming mail totals paginate without duplicate bell counts and stale scope data cannot reopen a mail', async () => {
+  const notices = Array.from({ length: 23 }, (_, index) => ({ id: index + 1, subject: `Reply ${index + 1}`, fromAddress: 'candidate@example.invalid', contextType: 'Offer', contextId: 9, clientId: 10 }))
+  const pending = deferred(); let delay = false
+  const host = mount({ read: async () => ok(page([])), incoming: async (offset, session) => session.user.clientId === 20
+    ? ok({ items: [], total: 0, offset, limit: 20 }) : offset && delay ? pending.promise : ok({ items: notices.slice(offset, offset + 20), total: notices.length, offset, limit: 20 }) }, { permissions: ['recruitment.offer.issue'] })
+  await host.settle(); assert.equal(host.badge(), 23); assert.equal(host.list().length, 20)
+  host.button('load-more-incoming-mail').props.onClick(); await host.settle()
+  assert.equal(host.list().length, 23); assert.equal(host.badge(), 23)
+  host.timer(); await host.settle(); assert.equal(host.list().length, 23)
+  host.itemTree(host.list()[0]).props.children[0].props.onClick(); host.render(); assert.ok(host.viewer())
+  delay = true; host.refresh(); host.render()
+  host.user({ clientId: 20, assignedClientIds: [20] }); await host.settle()
+  pending.resolve(ok({ items: notices.slice(20), total: notices.length, offset: 20, limit: 20 })); await host.settle()
+  assert.equal(host.badge(), 0); assert.equal(host.viewer(), undefined)
+})
+
+test('incoming notification service rejects malformed pages and never promotes partial scope to a global mailbox', async () => {
+  const notice = { id: 7, subject: 'Reply', fromAddress: 'candidate@example.invalid', fromName: '', receivedAtUtc: '2026-11-29T10:00:00Z', contextType: 'Roster', contextId: 11, clientId: 10 }
+  let response = ok({ items: [notice], total: 1, offset: 0, limit: 20 }), calls = 0
+  const service = compile('../src/services/incomingMailNotifications.ts', { './apiClient': { getJsonResult: async () => { calls++; return response } }, '../utils/mailboxAccess': { canUseGlobalMailbox: () => false } })
+  assert.equal((await service.getIncomingMailNotices()).ok, true)
+  for (const item of [{ ...notice, clientId: null }, { ...notice, contextType: 'Other' }, { ...notice, id: -1 }, { ...notice, receivedAtUtc: 'bad date' }]) {
+    response = ok({ items: [item], total: 1, offset: 0, limit: 20 }); assert.equal((await service.getIncomingMailNotices()).ok, false)
+  }
+  const before = calls; assert.equal((await service.getIncomingMailNotices(-1)).status, 400); assert.equal(calls, before)
 })
 
 test('saving employee email refreshes the bell and clears a resolved reminder without manual dismissal', async () => {

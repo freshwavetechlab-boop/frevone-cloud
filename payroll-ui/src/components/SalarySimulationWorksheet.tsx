@@ -14,12 +14,13 @@ function PayrollDivisorInput({ saved, edit, onEdit }: { saved: number | null | u
     value={edit || (clearing ? '' : fallback)} placeholder={fallback}
     onChange={event => { setClearing(!event.target.value); onEdit(event.target.value) }} onBlur={() => setClearing(false)} />
 }
-export default function SalarySimulationWorksheet({ result, employeeCode, employeeName, defaultPayrollDays, month, clientName, edits, onEdit, onRuleEdit, stale = false, rows, presentOnly = false, onRowSelect, template, components }: {
+export default function SalarySimulationWorksheet({ result, employeeCode, employeeName, defaultPayrollDays, month, clientName, edits, onEdit, onRuleEdit, stale = false, rows, presentOnly = false, onRowSelect, template, components, locationAttendanceManaged = false }: {
   result: SimulationResult; employeeCode?: string; employeeName?: string; month: string; clientName: string;
   defaultPayrollDays?: number | null;
   edits: Record<string, string>; onEdit: (key: string, value: string) => void; onRuleEdit?: (componentId: string, formula: string) => void; stale?: boolean;
   rows?: SalaryWorksheetEmployeeRow[]; presentOnly?: boolean; onRowSelect?: (key: string) => void;
   template?: Structure; components?: Component[];
+  locationAttendanceManaged?: boolean;
 }) {
   const sources: SalaryWorksheetEmployeeRow[] = rows ?? [{ key: String(result.employeeId || 'scenario'), result, employeeCode, employeeName, defaultPayrollDays, edits, onEdit, stale }]
   const models = useMemo(() => sources.map(source => salarySimulationSummary(source.result, { employeeCode: source.employeeCode, employeeName: source.employeeName, month, clientName, template, components })), [rows, result, employeeCode, employeeName, month, clientName, template, components]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -63,6 +64,8 @@ export default function SalarySimulationWorksheet({ result, employeeCode, employ
     <div className="salary-worksheet-attendance" aria-label="Simulation attendance">
       {(model.attendance ?? []).map(item => <label key={item.inputKey || item.label}><span>{item.label}</span>{item.inputKey === 'PAYROLL_DAYS'
         ? <PayrollDivisorInput key={`${source.key}:${month}`} saved={source.defaultPayrollDays} edit={source.edits.PAYROLL_DAYS} onEdit={value => source.onEdit('PAYROLL_DAYS', value)} />
+        : locationAttendanceManaged
+        ? <strong>{display(source.edits[item.inputKey!] ?? item.value) || 'Pending'}<small> · From locations</small></strong>
         : canEdit(item.inputKey)
         ? <Input aria-label={`Simulation ${item.label}`} inputMode="decimal" value={source.edits[item.inputKey!] ?? String(item.value ?? '')} placeholder="Enter days" onChange={event => source.onEdit(item.inputKey!, event.target.value)} />
         : <strong>{display(item.value) || 'Not supplied'}</strong>}</label>)}

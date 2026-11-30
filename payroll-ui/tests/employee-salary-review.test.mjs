@@ -12,7 +12,13 @@ function drawer(rows, extras = {}) {
   const state = [], effects = []
   let cursor, tree, submitted
   const react = {
+    Fragment: jsx.Fragment,
     useMemo: build => build(),
+    useRef: initial => {
+      const slot = cursor++
+      if (!(slot in state)) state[slot] = { current: initial }
+      return state[slot]
+    },
     useState: initial => {
       const slot = cursor++
       if (!(slot in state)) state[slot] = initial
@@ -39,7 +45,16 @@ function drawer(rows, extras = {}) {
     return find(matches, node.props.children ?? []) || find(matches, node.props.title ?? []) || find(matches, node.props.footer ?? [])
   }
   return { render, control: id => find(p => p['data-testid'] === `employee-import-${id}`, tree),
-    row: number => find(p => p.row?.rowNumber === number, tree), result: () => submitted }
+    row: number => find(p => p.row?.rowNumber === number, tree), result: () => submitted,
+    text: () => {
+      const read = node => {
+        if (Array.isArray(node)) return node.map(read).join(' ')
+        if (typeof node === 'string' || typeof node === 'number') return String(node)
+        if (!node?.props) return ''
+        return [read(typeof node.type === 'function' ? node.type(node.props) : node.props.children), read(node.props.title), read(node.props.footer), read(node.props.message), read(node.props.description)].join(' ')
+      }
+      return read(tree)
+    } }
 }
 
 function matched(id, field = 'salaryInput:12') {
@@ -166,4 +181,106 @@ test('bulk confirmation skips uncertain targets, other owners, unselected and in
   for (const id of [2, 3, 4, 5, 6, 7, 8]) assert.equal(d.row(id).decision, undefined)
   assert.equal(d.control('review-confirm').disabled, true)
   assert.equal(drawer(rows, { operation: 'insert' }).control('bulk-import').disabled, true)
+})
+
+function duplicates() {
+  const group = { key: 'employee:42', employeeId: 42, employeeCode: 'SYN042', employeeName: 'Synthetic Person', rows: [
+    { rowNumber: 7, sheet: 'Employees', employeeCode: 'SYN042', employeeName: 'Synthetic Person' },
+    { rowNumber: 8, sheet: 'Employees', employeeCode: 'SYN042', employeeName: 'Synthetic Person · prior-period one day' },
+  ] }
+  return [7, 8].map(rowNumber => ({ ...matched(42), rowNumber, proposedEmployeeCode: 'SYN042', matchedEmployeeCode: 'SYN042',
+    matchedEmployeeName: group.employeeName, matchStatus: 'DuplicateWorkbookRows', blockingReasons: [], duplicateGroup: group,
+    identityEvidence: [{ field: 'employeeCode', uploadedValue: 'SYN042', candidates: [{ employeeId: 42, employeeCode: 'SYN042' }] }] }))
+}
+
+test('duplicate row chooser shows employee identity and source rows, keeps one row and requires its own field review', () => {
+  const source = duplicates(), original = structuredClone(source), d = drawer(source)
+  assert.match(d.text(), /Duplicate rows for\s+Synthetic Person/)
+  assert.match(d.text(), /SYN042/)
+  assert.match(d.text(), /Row 7 and Row 8/)
+  assert.match(d.text(), /prior-period one day/)
+  assert.doesNotMatch(d.text(), /Conflicting identity - this row cannot be resolved here/)
+  assert.equal(d.row(7).decision, undefined)
+  assert.equal(d.row(8).decision, undefined)
+  assert.equal(d.control('bulk-import').disabled, true)
+  d.control('duplicate-keep-7').onClick(); d.render()
+  assert.equal(d.row(7).decision, 'update')
+  assert.equal(d.row(8).decision, 'skip')
+  assert.deepEqual(d.row(7).fieldChoices, {})
+  d.control('review-acknowledge').onChange({ target: { checked: true } }); d.render()
+  assert.equal(d.control('review-confirm').disabled, true)
+  d.row(7).onFieldChoice('salaryInput:12', 'useImported'); d.render()
+  assert.equal(d.control('review-confirm').disabled, false)
+  d.control('review-confirm').onClick()
+  assert.deepEqual(d.result(), [
+    { rowNumber: 7, sheet: 'Employees', action: 'update', employeeId: 42, fieldChoices: { 'salaryInput:12': 'useImported' } },
+    { rowNumber: 8, sheet: 'Employees', action: 'skip' },
+  ])
+  assert.deepEqual(source, original)
+  assert.equal(d.control('conflicts-tile').disabled, true)
+  d.control('duplicate-keep-8').onClick(); d.render()
+  assert.equal(d.row(7).decision, 'skip')
+  assert.equal(d.row(8).decision, 'update')
+  assert.equal(d.control('review-acknowledge').checked, false)
+  assert.equal(d.control('review-confirm').disabled, true)
+})
+
+test('bulk and row-level actions cannot retain both duplicate rows or accept their fields before an explicit choice', () => {
+  const d = drawer([...duplicates(), matched(10)])
+  d.control('bulk-import').onClick(); d.render()
+  assert.equal(d.row(10).decision, 'update')
+  assert.equal(d.row(7).decision, undefined)
+  assert.equal(d.row(8).decision, undefined)
+  d.row(7).onChoose('update'); d.render()
+  assert.equal(d.row(7).decision, 'update')
+  assert.equal(d.row(8).decision, 'skip')
+  d.row(8).onChoose('update'); d.render()
+  assert.equal(d.row(7).decision, 'skip')
+  assert.equal(d.row(8).decision, 'update')
+  assert.equal(drawer(duplicates(), { operation: 'insert' }).control('duplicate-keep-7').disabled, true)
+  const invalid = duplicates()
+  invalid[1].blockingReasons = ['Foreign PAN owner']
+  const blocked = drawer(invalid)
+  assert.equal(blocked.control('duplicate-keep-7'), undefined)
+  assert.equal(blocked.row(7).decision, 'skip')
+  assert.equal(blocked.row(8).decision, 'skip')
+  assert.match(blocked.text(), /Conflicting identity/)
+})
+
+test('retained duplicate reviews later salary and custom changes from the authoritative row even when candidate changes differ', () => {
+  const rows = duplicates()
+  rows.forEach(row => {
+    row.candidateEmployees[0].changes = [{ field: 'firstName', oldValue: 'Old', newValue: 'New' }]
+    row.changes = [{ field: 'salaryInput:12', label: 'Basic amount', payrollImpact: true },
+      { field: 'CUSTOM:0002:PERSONAL:OTHER', label: 'Configured sensitive value', sensitive: true }]
+  })
+  const d = drawer(rows)
+  d.control('duplicate-keep-7').onClick()
+  d.control('review-acknowledge').onChange({ target: { checked: true } }); d.render()
+  assert.equal(d.control('review-confirm').disabled, true)
+  assert.match(d.text(), /Basic amount/)
+  assert.match(d.text(), /Configured sensitive value/)
+  d.row(7).onFieldChoice('salaryInput:12', 'useImported'); d.render()
+  assert.equal(d.control('review-confirm').disabled, true)
+  d.row(7).onFieldChoice('CUSTOM:0002:PERSONAL:OTHER', 'keepExisting'); d.render()
+  assert.equal(d.control('review-confirm').disabled, false)
+  d.control('review-confirm').onClick()
+  assert.deepEqual(d.result()[0].fieldChoices, { 'salaryInput:12': 'useImported', 'CUSTOM:0002:PERSONAL:OTHER': 'keepExisting' })
+})
+
+test('Conflicts tile is an accessible control which scrolls and focuses the target inside its Drawer body', () => {
+  const d = drawer(duplicates()), scrolls = [], focuses = [], selectors = []
+  const scroller = { scrollTop: 100, getBoundingClientRect: () => ({ top: 20 }), scrollTo: position => scrolls.push(position) }
+  const target = { closest: selector => { assert.equal(selector, '.ant-drawer-body'); return scroller },
+    getBoundingClientRect: () => ({ top: 450 }), focus: options => focuses.push(options) }
+  d.control('review').ref.current = { querySelector: selector => { selectors.push(selector); return target } }
+  const tile = d.control('conflicts-tile')
+  assert.equal(tile.type, 'button')
+  assert.equal(tile.disabled, false)
+  assert.equal(tile['aria-label'], 'Go to conflict rows (2)')
+  tile.onClick()
+  assert.deepEqual(selectors, ['[data-conflict-target="true"]'])
+  assert.deepEqual(scrolls, [{ top: 518, behavior: 'smooth' }])
+  assert.deepEqual(focuses, [{ preventScroll: true }])
+  assert.equal(drawer([matched(2)]).control('conflicts-tile').disabled, true)
 })

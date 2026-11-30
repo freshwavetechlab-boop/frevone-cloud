@@ -3,6 +3,7 @@ import { getJsonResult, postJson } from './apiClient'
 export type LocationAttendanceRow = {
   key: string; assignmentId: string; referenceAssignmentId?: string | null; employeeId: number; employeeCode: string; employeeName: string
   workLocationId: number; workLocationName: string; templateId: string; templateName: string; rulesHash: string; inputVersion: string; nativePart: boolean
+  employeeTemplateId?: string; employeeTemplateName?: string; usesEmployeeTemplatePolicy?: boolean
   payrollDays: number; monthlyPayrollDays: number; presentDays: number | null; payableDays: number | null; lockedPayRunId?: number | null; issue: string; recorded: boolean
 }
 export type LocationAttendanceContext = { clientId: number; month: string; policyBatchId: string; groupIds: number[]; version: string; storageAvailable: boolean; rows: LocationAttendanceRow[] }

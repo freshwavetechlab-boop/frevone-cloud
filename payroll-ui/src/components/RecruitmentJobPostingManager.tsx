@@ -1,4 +1,5 @@
 import { clientChoice, clientSelectProps } from './ClientOption'
+import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import DataTable from './DataTable'
 import { useRecruitmentPreference, useRecruitmentView } from '../hooks/useRecruitmentPreferences'
 import RecruitmentHiringProgress from './RecruitmentHiringProgress'
@@ -16,6 +17,7 @@ import {
   Modal, Popconfirm, Row, Select, Space, Spin, Switch, Tag, Tooltip, Typography,
 } from 'antd'
 import { useAuthSession } from './AuthGate'
+import { useRecruitmentAgenticTask } from './agentic/RecruitmentAgenticContext'
 import { useToast, type ToastType } from './ToastProvider'
 import { getClients } from '../services/payrollService'
 import {
@@ -76,6 +78,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
   const [jobFilters, setJobFilters] = useRecruitmentPreference<Record<string, string>>('jobs:jobFilters', {})
   const [sortOrder, setSortOrder] = useRecruitmentPreference<'recent' | 'oldest'>('jobs:sortOrder', 'recent')
   const [loading, setLoading] = useState(false)
+  const [agenticContextReady, setAgenticContextReady] = useState(false)
   const [actionBusy, setActionBusy] = useState(false)
   const [confirmationAction, setConfirmationAction] = useState<ConfirmationAction | null>(null)
   const [confirmationError, setConfirmationError] = useState('')
@@ -159,6 +162,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
   }, [editor?.id, editor?.applicationFormVersionId, automaticApplicationFormVersionId, readOnly])
 
   async function loadClient(scope: number, preferredPostingId = 0) {
+    setAgenticContextReady(false)
     setLoading(true)
     const [lookupRows, postingRows, requests] = await Promise.all([
       getRecruitmentOrchestrationLookups(scope), getRecruitmentJobPostings(scope, true),
@@ -177,7 +181,17 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
       }
     }
     setLoading(false)
+    setAgenticContextReady(true)
   }
+
+  useRecruitmentRefresh(clientId, async stillSafe => {
+    const [lookupRows, postingRows, requests] = await Promise.all([
+      getRecruitmentOrchestrationLookups(clientId), getRecruitmentJobPostings(clientId, true),
+      hasRecruitmentPermission(session?.user, 'recruitment.rfr.view', 'recruitment.rfr.create') ? getRecruitmentRequisitions({ clientId: clientId || undefined }) : Promise.resolve([]),
+    ])
+    if (!stillSafe()) return false
+    setDraftRequests(requests); setLookups(lookupRows); setPostings(postingRows)
+  }, !editor && !actionBusy && !quickPublishTarget && !confirmationAction)
 
   async function loadPositionContext(positionId: number, allPositions = positions) {
     const position = allPositions.find(row => row.id === positionId)
@@ -219,6 +233,36 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
       setEditor(current => current ? { ...current, jobDescriptionVersionId: approved?.id ?? 0 } : current)
     }
   }
+
+  const agenticPublishing = useRecruitmentAgenticTask({
+    id: 'publish-job', clientId, enabled: canPublish, ready: agenticContextReady && !loading && !actionBusy,
+    run: async context => {
+      if (context.clientId !== clientId) return
+      const scopedPostings = currentRecruitmentJobPostings(postings).filter(row => row.clientId === clientId)
+      const scopedPositions = lookups.positions.filter(row => row.clientId === clientId)
+      if (!scopedPostings.length && !scopedPositions.length) {
+        notify('Approve a hiring request and its JD before publishing a job.', 'info')
+        return agenticPublishing.cancel()
+      }
+      const existing = scopedPostings.find(row => row.id === context.jobPostingId)
+      const currentPosition = scopedPositions.find(row => row.id === context.positionId)
+      const choice = existing ? `posting:${existing.id}` : currentPosition ? `position:${currentPosition.id}` : await agenticPublishing.choose({
+        title: 'Which job would you like to review for publishing?',
+        description: 'The existing job editor retains approved JD, application form, parser/AI settings and publication checks.',
+        choices: [
+          ...scopedPostings.map(row => ({ value: `posting:${row.id}`, label: row.publicTitle || row.positionTitle, description: row.status })),
+          ...scopedPositions.filter(row => !scopedPostings.some(posting => posting.positionId === row.id)).map(row => ({ value: `position:${row.id}`, label: row.positionTitle, description: 'Prepare a posting from this vacancy' })),
+        ],
+      })
+      if (choice == null) return agenticPublishing.cancel()
+      const [kind, rawId] = String(choice).split(':')
+      const id = Number(rawId)
+      if (kind === 'posting') {
+        const selected = scopedPostings.find(row => row.id === id)
+        if (selected) await choosePosting(selected)
+      } else if (kind === 'position' && scopedPositions.some(row => row.id === id)) await startNew(id)
+    },
+  })
 
   async function changePosition(positionId: number) {
     const position = positions.find(row => row.id === positionId)
@@ -331,6 +375,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
         setActionFeedback({ type: 'success', message: 'Job is already live.', description: normalizePublicCareerUrl(current.publicUrl, current.publicSlug) })
         notify('Job is already published.', 'success')
         await loadClient(clientId, editor ? current.id : 0)
+        agenticPublishing.complete('Job is already published.', { positionId: current.positionId, jobPostingId: current.id, jobDescriptionId: current.jobDescriptionVersionId })
         return
       }
       const error = saved.error || 'The server could not prepare this job posting.'
@@ -382,6 +427,10 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
     }
     onPublished?.(response.data)
     await loadClient(clientId, editor ? response.data.id : 0)
+    agenticPublishing.complete(publicJob ? 'Job published; public-job response verified.' : 'Job published; review the public-link warning before sharing.', {
+      positionId: response.data.positionId, jobPostingId: response.data.id, jobDescriptionId: response.data.jobDescriptionVersionId,
+    })
+    if (agenticPublishing.active) setEditor(null)
   }
 
   async function confirmClose() {
@@ -504,7 +553,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
         </section>}
 
         {editor && <div className="posting-editor">
-          <Button className="job-back-button" onClick={() => { setEditor(null); setActionFeedback(null) }}>Back to jobs</Button>
+          <Button className="job-back-button" onClick={() => { setEditor(null); setActionFeedback(null); agenticPublishing.cancel() }}>Back to jobs</Button>
           <Card size="small">
             <div className="orchestration-toolbar">
               <Space wrap><PostingStatus status={editor.status} />{editor.applicationCount > 0 && <Badge count={editor.applicationCount} overflowCount={99999} showZero color="#6b4eff" />}</Space>

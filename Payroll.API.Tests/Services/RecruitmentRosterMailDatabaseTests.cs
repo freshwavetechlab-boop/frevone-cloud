@@ -2,9 +2,12 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Security.Cryptography;
 using Dapper;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using MimeKit;
 using MySqlConnector;
@@ -34,6 +37,7 @@ public sealed class RecruitmentRosterMailDatabaseTests
         var location=await db.ExecuteScalarAsync<int>("INSERT INTO worklocations(Name,ClientId,City,State,IsActive) VALUES('Synthetic institute',@Client,'Test city','Test state',TRUE);SELECT LAST_INSERT_ID();",new{Client=client});
         var user=new AuthUser{Id=1,IsActive=true,DisplayName="Synthetic sender",ClientAccessMode="Selected",AssignedClientIds=[client],RecruitmentScopeMode="Client",Permissions=["recruitment.offer.issue","recruitment.offer.manage","employees.manage"]};
         var collections=new RecruitmentDocumentCollectionRepository(config,null!,new EphemeralDataProtectionProvider());await collections.InitializeAsync();
+        await new CommunicationRepository(config,new EphemeralDataProtectionProvider(),[],NullLogger<CommunicationRepository>.Instance).InitializeAsync();
         var documentRequests=(await collections.GetCatalogAsync(client,user)).Select(field=>new RecruitmentRequestedDocument{FieldConfigurationId=field.FieldConfigurationId,Required=true}).ToList();
         var repository=new RecruitmentDocumentRepository(config,null!,new(),collections);await repository.RowsAsync(client,user);
         var layout=new RecruitmentDocumentLayout { Inputs=[new(){Key="joiningDate",Label="Date of joining",Type="date",Required=true}],Sections=Enumerable.Range(0,8).Select(_=>new DocumentSection{Elements=[new(){X=65,Y=150,Width=460,Height=30,Text="{{candidateName}} {{joiningDate.date}} {{offerNumber}}"}]}).ToList() };
@@ -71,16 +75,76 @@ public sealed class RecruitmentRosterMailDatabaseTests
         await using var smtp=new SyntheticSmtp();
         await db.ExecuteAsync("UPDATE notification_smtp_settings SET IsEnabled=TRUE,DeliveryPaused=FALSE,Host='127.0.0.1',Port=@Port,UserName='',Password='',EnableSsl=FALSE,FromEmail='test@example.invalid',FromName='Synthetic sender',ImapEnabled=FALSE WHERE Id=1",new{smtp.Port});
         selection.RequestId=Guid.NewGuid().ToString();selection.ReleaseIds=preview.ToDictionary(item=>item.RosterId.ToString(),item=>item.ReleaseId??0);
+        selection.Compose=new(){Cc=["hr@example.invalid"],Bcc=["audit@example.invalid"],Subject="Offer for {{candidateName}}",Body="<p>Dear {{candidateFirstName}}, your {{positionTitle}} offer is attached.</p>"};
         var job=await repository.SubmitOfferMailAsync(client,selection,user);Assert.Equal(1,job.Queued);Assert.Equal(1,job.MissingEmail);Assert.Equal(1,job.NotReleased);
+        var conversation=await repository.OfferConversationAsync(client,rowId,user);Assert.NotNull(conversation);Assert.Null(conversation.EmployeeId);Assert.Equal(rowId,conversation.RosterId);Assert.Equal(["hr@example.invalid"],Assert.Single(conversation.Messages).CcAddresses);Assert.Equal(job.Items.Single(item=>item.QueueId.HasValue).QueueId,Assert.Single(conversation.Messages).EmailQueueId);
         var restored=await repository.SubmitOfferMailAsync(client,selection,user);Assert.Equal(job.Id,restored.Id);Assert.Equal(job.Items[0].QueueId,restored.Items[0].QueueId);
         Assert.Equal(1,await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_document_mail_deliveries WHERE ClientId=@Client",new{Client=client}));
         await Assert.ThrowsAsync<InvalidOperationException>(()=>repository.DismissOfferMailJobAsync(client,job.Id,user));
         var worker=new NotificationRepository(config,null!,null!,NullLogger<NotificationRepository>.Instance);
         Assert.Equal(1,await worker.ProcessPendingAsync(CancellationToken.None,job.Items.Single(item=>item.QueueId.HasValue).QueueId));
         using var message=await smtp.Message;
+        Assert.Equal("hr@example.invalid",Assert.Single(message.Cc.Mailboxes).Address);
+        Assert.Equal("[\"audit@example.invalid\"]",await db.ExecuteScalarAsync<string>("SELECT CAST(BccJson AS CHAR) FROM notification_queue WHERE Id=@Id",new{Id=job.Items.Single(item=>item.QueueId.HasValue).QueueId}));
         Assert.Contains("https://careers.example.invalid/candidate-documents/",message.HtmlBody);
+        Assert.Contains("Dear Synthetic Person, your Researcher offer",message.HtmlBody);Assert.DoesNotContain("{{",message.HtmlBody);
         var attachment=Assert.IsType<MimePart>(Assert.Single(message.Attachments));using var decoded=new MemoryStream();attachment.Content.DecodeTo(decoded);Assert.Equal(release.Bytes,decoded.ToArray());Assert.Equal("one@example.invalid",Assert.Single(message.To.Mailboxes).Address);
         var completed=Assert.Single(await repository.OwnOfferMailJobsAsync(user,client));Assert.Equal(1,completed.Sent);Assert.Equal(1,completed.AcceptedEmails);Assert.True(completed.IsComplete);Assert.Equal(1,completed.SentCopyUnverifiedEmails);
+        Assert.Equal(release.Bytes,(await repository.ReleasedOfferPdfAsync(client,rowId,selection.ReleaseIds[rowId.ToString()],user)).Bytes);
+        // Migrating an old durable receipt creates only history, with the actual original queue/timestamps.
+        var originalQueue=job.Items.Single(item=>item.QueueId.HasValue).QueueId!.Value;
+        await db.ExecuteAsync("DELETE FROM employee_communication_messages WHERE ConversationId=@Id;DELETE FROM employee_communication_conversations WHERE Id=@Id",new{Id=conversation.Id});
+        var queueCount=await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM notification_queue");
+        await CommunicationRepository.BackfillRecruitmentMailHistoryAsync(db,client,rowId);await CommunicationRepository.BackfillRecruitmentMailHistoryAsync(db,client,rowId);
+        conversation=await repository.OfferConversationAsync(client,rowId,user);Assert.NotNull(conversation);var historical=Assert.Single(conversation.Messages);Assert.Equal(originalQueue,historical.EmailQueueId);Assert.Equal("Sent",historical.Status);Assert.Null(historical.FromAddress);
+        Assert.Equal(queueCount,await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM notification_queue"));
+        // TA drafts are actor/client-bound. The same reply click queues exactly once and consumes its draft.
+        var draft=await repository.CreateOfferMailDraftAsync(client,user);Assert.True(draft.AttachmentFieldConfigurationId>0);
+        var temporaryFiles=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"frevo-offer-mail-"+token));Directory.CreateDirectory(temporaryFiles);
+        var frozenBytes=Encoding.ASCII.GetBytes("%PDF-1.7\nFrozen extra attachment, original bytes.");
+        var frozenPath=Path.Combine(temporaryFiles,"frozen.pdf");await File.WriteAllBytesAsync(frozenPath,frozenBytes);
+        var storageId=await db.ExecuteScalarAsync<long>("INSERT INTO attachment_storage_servers(server_code,server_name,storage_type,base_path,is_read_enabled,is_write_enabled,is_active) VALUES(@Code,'Synthetic local storage','MountedFileSystem',@Path,TRUE,TRUE,TRUE);SELECT LAST_INSERT_ID();",new{Code="MAIL_TEST_"+token,Path=temporaryFiles});
+        var frozenPublicId=Guid.NewGuid();
+        var frozenId=await db.ExecuteScalarAsync<long>(@"INSERT INTO entity_attachments(public_id,client_id,attachment_attribute_id,field_configuration_id,storage_server_id,entity_type,entity_id,original_file_name,stored_file_name,storage_key,file_extension,detected_mime_type,file_size_bytes,sha256_hash,uploaded_by_user_id)
+SELECT @PublicId,@Client,attachment_attribute_id,id,@Storage,'EMPLOYEE_COMMUNICATION_DRAFT',@Draft,'frozen.pdf','frozen.pdf','frozen.pdf','pdf','application/pdf',@Length,@Hash,1 FROM attachment_field_configurations WHERE id=@Field;SELECT LAST_INSERT_ID();",new{PublicId=frozenPublicId.ToString(),Client=client,Storage=storageId,Draft=draft.Id,Length=frozenBytes.Length,Hash=Convert.ToHexString(SHA256.HashData(frozenBytes)).ToLowerInvariant(),Field=draft.AttachmentFieldConfigurationId});
+        var environment=new SyntheticEnvironment{ContentRootPath=temporaryFiles};var storage=new AttachmentStorageService(null!,environment,config,null!);
+        var attachmentRepository=new AttachmentRepository(config,environment,new PortableIntegrationCredentialProtector(config,new EphemeralDataProtectionProvider(),NullLogger<PortableIntegrationCredentialProtector>.Instance),storage,null!,NullLogger<AttachmentRepository>.Instance);
+        await using(var wrongOwnerTx=await db.BeginTransactionAsync())
+        {await Assert.ThrowsAsync<InvalidOperationException>(()=>CommunicationRepository.ResolveOfferDraftAttachmentsAsync(db,wrongOwnerTx,draft.Id,client,9999));}
+        var replyRequest=new CommunicationConversationReplyRequest{Subject="Offer clarification",Body="<p>Please confirm receipt.</p>",Cc=["hr@example.invalid"],DraftId=draft.Id,IdempotencyKey=Guid.NewGuid().ToString("N")};
+        var replied=await repository.ReplyOfferConversationAsync(client,rowId,replyRequest,user);var replyQueue=replied.Messages.Last().EmailQueueId!.Value;
+        await db.ExecuteAsync("UPDATE entity_attachments SET is_current=FALSE WHERE id=@Id",new{Id=frozenId});
+        Assert.Equal(frozenPublicId,Assert.Single((await repository.OfferConversationAsync(client,rowId,user))!.Messages.Last().Attachments).PublicId);
+        Assert.NotNull((await attachmentRepository.GetForContentAsync(frozenPublicId,user,"PREVIEW","local","test")).Attachment);
+        var wrongClient=new AuthUser{Id=1,IsActive=true,ClientAccessMode="Selected",AssignedClientIds=[client+10000],Permissions=["recruitment.offer.issue"]};
+        Assert.Null((await attachmentRepository.GetForContentAsync(frozenPublicId,wrongClient,"PREVIEW","local","test")).Attachment);
+        var wrongLocation=new AuthUser{Id=1,IsActive=true,ClientAccessMode="Selected",AssignedClientIds=[client],RecruitmentScopeMode="SelectedLocations",RecruitmentLocationIds=[],Permissions=["recruitment.offer.issue"]};
+        Assert.Null((await attachmentRepository.GetForContentAsync(frozenPublicId,wrongLocation,"PREVIEW","local","test")).Attachment);
+        Assert.Equal(2,replied.Messages.Count);Assert.Equal(2,(await repository.ReplyOfferConversationAsync(client,rowId,replyRequest,user)).Messages.Count);
+        replyRequest.Cc=["different@example.invalid"];await Assert.ThrowsAsync<InvalidOperationException>(()=>repository.ReplyOfferConversationAsync(client,rowId,replyRequest,user));replyRequest.Cc=["hr@example.invalid"];
+        await using(var consumedTx=await db.BeginTransactionAsync())
+        {await Assert.ThrowsAsync<InvalidOperationException>(()=>CommunicationRepository.ResolveOfferDraftAttachmentsAsync(db,consumedTx,draft.Id,client,user.Id));}
+        await using(var replySmtp=new SyntheticSmtp())
+        {
+            await db.ExecuteAsync("UPDATE notification_smtp_settings SET Port=@Port WHERE Id=1",new{replySmtp.Port});
+            var attachmentWorker=new NotificationRepository(config,attachmentRepository,null!,NullLogger<NotificationRepository>.Instance);
+            Assert.Equal(1,await attachmentWorker.ProcessPendingAsync(CancellationToken.None,replyQueue));using var replyMessage=await replySmtp.Message;
+            Assert.Equal(message.MessageId,replyMessage.InReplyTo);Assert.Contains(message.MessageId,replyMessage.References);
+            var frozenPart=Assert.IsType<MimePart>(Assert.Single(replyMessage.Attachments));using var frozenDecoded=new MemoryStream();frozenPart.Content.DecodeTo(frozenDecoded);Assert.Equal(frozenBytes,frozenDecoded.ToArray());
+        }
+        await db.ExecuteAsync("UPDATE entity_attachments SET is_deleted=TRUE WHERE id=@Id",new{Id=frozenId});
+        Assert.Null((await attachmentRepository.GetForContentAsync(frozenPublicId,user,"PREVIEW","local","test")).Attachment);
+        Assert.Null((await attachmentRepository.OpenForSystemDeliveryAsync(frozenId,CancellationToken.None,replyQueue)).Handle);
+        File.Delete(frozenPath);Directory.Delete(temporaryFiles);
+        // Only senders frozen on the referenced outbound message join this exact conversation.
+        await using(var inboundTx=await db.BeginTransactionAsync())
+        {
+            await CommunicationRepository.RecordRecruitmentInboundAsync(db,inboundTx,originalQueue,"inbound-synthetic","outside@example.invalid","Re: offer","unrelated",DateTime.UtcNow);
+            await CommunicationRepository.RecordRecruitmentInboundAsync(db,inboundTx,originalQueue,"inbound-synthetic","hr@example.invalid","Re: offer","Confirmed",DateTime.UtcNow);
+            await CommunicationRepository.RecordRecruitmentInboundAsync(db,inboundTx,originalQueue,"inbound-synthetic","hr@example.invalid","Re: offer","Confirmed",DateTime.UtcNow);
+            await inboundTx.CommitAsync();
+        }
+        Assert.Equal("hr@example.invalid",Assert.Single((await repository.OfferConversationAsync(client,rowId,user))!.Messages.Where(item=>item.Direction=="Inbound")).FromAddress);
         Assert.Equal("Skipped",(await repository.PreviewOfferMailAsync(client,new(){Ids=[rowId],RetryFailed=true},user)).Single().Status);
         var other=new AuthUser{Id=2,IsActive=true,ClientAccessMode="Selected",AssignedClientIds=[client],Permissions=["recruitment.offer.issue"]};Assert.Empty(await repository.OwnOfferMailJobsAsync(other,client));
         await repository.DismissOfferMailJobAsync(client,job.Id,user);Assert.NotNull(Assert.Single(await repository.OwnOfferMailJobsAsync(user,client)).DismissedAtUtc);
@@ -153,7 +217,7 @@ SELECT (SELECT COUNT(*) FROM recruitment_document_roster_releases WHERE ClientId
         Assert.False(missingSignature.CanRelease);Assert.Contains("signature",Assert.Single(missingSignature.Issues));Assert.Equal(beforeMissingSignature,await State());
     }
 
-    private sealed class SyntheticSmtp : IAsyncDisposable
+    internal sealed class SyntheticSmtp : IAsyncDisposable
     {
         private readonly TcpListener listener=new(IPAddress.Loopback,0);
         private readonly CancellationTokenSource stop=new(TimeSpan.FromSeconds(45));
@@ -179,5 +243,12 @@ SELECT (SELECT COUNT(*) FROM recruitment_document_roster_releases WHERE ClientId
             return result??throw new InvalidOperationException("No synthetic email received.");
         }
         public ValueTask DisposeAsync(){stop.Cancel();listener.Stop();stop.Dispose();return ValueTask.CompletedTask;}
+    }
+
+    internal sealed class SyntheticEnvironment:IWebHostEnvironment
+    {
+        public string ApplicationName{get;set;}="Offer mail synthetic tests";public string EnvironmentName{get;set;}="Testing";
+        public string ContentRootPath{get;set;}="";public string WebRootPath{get;set;}="";
+        public IFileProvider ContentRootFileProvider{get;set;}=new NullFileProvider();public IFileProvider WebRootFileProvider{get;set;}=new NullFileProvider();
     }
 }

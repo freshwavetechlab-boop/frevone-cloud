@@ -1,0 +1,44 @@
+.manual-location-grid { min-height:0; min-width:0; display:flex; flex-direction:column; gap:10px; }
+.payroll-attendance-page > .manual-location-grid { overflow:auto!important; }
+.manual-location-grid .table-fill-height { min-height:0; flex:1; }
+.manual-location-grid .location-grid-range { display:flex; gap:8px; align-items:center; flex-wrap:wrap; flex:none; }
+.manual-location-grid .location-grid-range > label { display:flex; gap:5px; align-items:center; font-size:11px; }
+.manual-location-grid .location-grid-range > label .ant-input { width:64px; }
+.manual-location-grid .location-calendar-move { flex:none; border:1px solid #e3e7f0; border-radius:8px; background:#fbfcff; }
+.manual-location-grid .location-calendar-move > summary { cursor:pointer; padding:7px 10px; font-size:11px; font-weight:600; color:#475569; }
+.manual-location-grid .location-calendar-move > .location-grid-range { padding:4px 10px 10px; }
+.manual-location-grid .location-grid-cell { width:62px; min-height:30px; border:1px solid #d9e1ee; border-radius:5px; background:#fff; color:#223653; font:inherit; font-size:11px; }
+.manual-location-grid .location-grid-pending { color:#9a6700; background:#fffbeb; }
+.manual-location-grid .location-grid-na { color:#79869a; background:#f2f4f7; }
+.manual-location-grid .location-grid-P { background:#eefaf4; color:#15803d; }
+.manual-location-grid .location-grid-HD { background:#fff6dd; }
+.manual-location-grid .location-grid-A { background:#fff1f0; color:#bd2d29; }
+.manual-location-grid .location-grid-policy { display:block; color:#075b94; background:#eef6ff; padding:3px 5px; border-radius:4px; font-size:11px; }
+.manual-location-grid .location-grid-policy small { display:block; font-size:10px; }
+.manual-location-grid .location-grid-error { color:#b42318; }
+.manual-location-grid td small { display:block; font-size:11px; color:#7a8599; }
+.manual-location-grid .location-calendar-actions { display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; flex:none; }
+.manual-location-grid .location-calendar-actions .attendance-action-field { display:grid; gap:4px; min-width:160px; }
+.manual-location-grid .location-calendar-actions .attendance-action-field > span { font-size:11px; font-weight:600; color:#475569; }
+.manual-location-grid .location-calendar-actions .ant-select { width:100%; min-width:0; }
+.manual-location-grid .location-calendar-actions > .ant-input { width:154px; }
+.manual-location-grid .location-calendar-filters { display:flex; gap:8px; flex-wrap:wrap; flex:none; }
+.manual-location-grid .location-calendar-filters > .ant-input-affix-wrapper { flex:1; min-width:170px; }
+.manual-location-grid .location-calendar-filters > .ant-select { width:180px; }
+.manual-location-grid .attendance-table-head { flex:none; margin:0; }
+.manual-location-grid .attendance-table-head > div { display:grid; gap:3px; }
+.payroll-attendance-page .manual-location-grid .attendance-table-head span { font-size:11px; color:#64748b; white-space:normal!important; overflow:visible!important; text-overflow:clip!important; }
+.payroll-attendance-page .manual-location-grid .shared-attendance-calendar { flex:1 0 150px; min-height:150px!important; max-height:none!important; }
+.manual-location-grid .shared-attendance-calendar .location-calendar-identity { min-width:0; gap:4px!important; }
+.manual-location-grid .shared-attendance-calendar .location-calendar-identity strong,
+.manual-location-grid .shared-attendance-calendar .location-calendar-identity small,
+.manual-location-grid .shared-attendance-calendar .location-calendar-name { overflow:visible!important; text-overflow:clip!important; white-space:normal!important; overflow-wrap:anywhere; }
+.manual-location-grid .location-calendar-name { display:block; font-size:11px; color:#475569; }
+.manual-location-grid .location-calendar-divisor { display:flex; align-items:center; gap:6px; font-size:10px; color:#64748b; white-space:normal; }
+.manual-location-grid .location-calendar-divisor .ant-input { width:58px; height:26px; font-size:11px; padding:2px 5px; }
+.manual-location-grid .shared-attendance-calendar .employee-attendance-line { gap:4px; }
+.manual-location-grid .shared-attendance-calendar .employee-attendance-line .row-apply { width:auto!important; display:inline-flex!important; height:auto!important; min-height:22px; white-space:normal; }
+.manual-location-grid .location-grid-add-fields { display:grid; gap:12px; }
+.manual-location-grid .location-grid-add-fields > label { display:grid; gap:5px; }
+@media (max-width:700px) { .manual-location-grid .location-grid-range > .ant-select:first-child { flex-basis:100%; min-width:0 !important; } }
+@media(max-width:700px) { .manual-location-grid .location-calendar-actions .attendance-action-field { flex:1; min-width:140px; } .manual-location-grid .location-calendar-filters > .ant-select { flex:1; min-width:140px; } }

@@ -1,4 +1,4 @@
-import { clientSearchText } from './ClientOption'
+import { clientChoice, clientSelectProps } from './ClientOption'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Alert, Button, Checkbox, Drawer, Select, Space, Spin, Tag } from 'antd'
@@ -23,7 +23,6 @@ import BulkMailProgress from './BulkMailProgress'
 import { usePayslipRegisterMail } from '../hooks/usePayslipRegisterMail'
 import { registerMailFilter, validRegisterMailSubmission } from '../utils/payslipRegisterMail'
 import { payslipSentCopyLabel } from '../utils/excelPayslipDelivery'
-import ExcelPayslipClientOption from './ExcelPayslipClientOption'
 
 export default function PayslipRegister() {
   const session = useAuthSession()
@@ -227,7 +226,7 @@ export default function PayslipRegister() {
 
   return <section className="payslip-register recruitment-viewport">
     {linkedReference && <Alert type="info" showIcon message={`Employee Master reference: ${rows[0]?.employeeCode || `Employee #${linkedEmployeeId}`}`} description="Showing the linked employee in this approved pay run, regardless of the saved email-status filter." action={<Button size="small" onClick={() => { const next = new URLSearchParams(searchParams); ['source', 'employeeLink', 'employeeId', 'payRunId'].forEach(key => next.delete(key)); setSearchParams(next, { replace: true }) }}>Clear reference</Button>} />}
-    {!clientScoped && <PageHeaderPortal slot="payslips-client-controls"><Select aria-label="Payslip register client" className="app-search-select" showSearch optionFilterProp="searchText" optionLabelProp="label" value={clientId || undefined} loading={!runsReady} disabled={sending || pdfBusy} placeholder="Select client" onChange={value => { closePreview(); setClientId(Number(value)) }} style={{ width: 260, maxWidth: '100%' }}>{clients.map(client => <Select.Option key={client.id} value={client.id} label={client.name} searchText={clientSearchText(client.name, client.code)} className={clientsWithPayslips.has(client.id) ? 'excel-payslip-client-has-batches' : 'excel-payslip-client-no-batches'}><ExcelPayslipClientOption name={client.name} code={client.code} hasSavedBatch={clientsWithPayslips.has(client.id)} badgeLabel="Approved payroll" /></Select.Option>)}</Select></PageHeaderPortal>}
+    {!clientScoped && <PageHeaderPortal slot="payslips-client-controls"><Select aria-label="Payslip register client" className="app-search-select" {...clientSelectProps(clients.map(client => ({ ...clientChoice(client), available: clientsWithPayslips.has(client.id), hint: clientsWithPayslips.has(client.id) ? 'Approved payroll' : undefined })))} value={clientId || undefined} loading={!runsReady} disabled={sending || pdfBusy} placeholder="Select client" onChange={value => { closePreview(); setClientId(Number(value)) }} style={{ width: 260, maxWidth: '100%' }} /></PageHeaderPortal>}
     <PageHeaderPortal slot="payslips-page-controls"><Space wrap className="payslip-toolbar">
       <label className="payslip-period-control"><span>Pay period</span><SearchSelect value={runId} disabled={sending || pdfBusy} onChange={value => { closePreview(); setRunId(Number(value)) }} options={selectOptions(clientRuns.map(item => ({ value: item.id, label: `${item.payPeriod} - ${item.status}` })), 'Select approved pay run', 0)} /></label>
       <Select aria-label="Payslip email status" className="payslip-email-filter" value={mailFilter} disabled={sending} onChange={setMailFilter} options={['All', 'Not sent', 'Sent', 'Queued', 'Email missing', 'Needs attention'].map(value => ({ value, label: `${value} (${rows.filter(row => registerMailFilter(mailStatuses.get(row.employeeId)?.status || 'Checking', value)).length})` }))} />

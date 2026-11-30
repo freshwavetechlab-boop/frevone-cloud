@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Typography } from 'antd'
 import { getJsonResult, postJson } from '../services/apiClient'
 import { getRecruitmentApplicationTransitions, transitionRecruitmentApplicationSilently } from '../services/recruitmentOrchestrationService'
@@ -11,7 +11,7 @@ type Terms = {
   approvalStatus?: string; reviewComment?: string
 }
 
-export default function RecruitmentNegotiationAction({ applicationId, onSaved }: { applicationId: number; onSaved: () => void | Promise<void> }) {
+export default function RecruitmentNegotiationAction({ applicationId, onSaved, openRequest = 0, onClose, hideTrigger = false }: { applicationId: number; onSaved: (outcome?: 'saved' | 'confirmed' | 'rejected') => void | Promise<void>; openRequest?: number; onClose?: () => void; hideTrigger?: boolean }) {
   const session = useAuthSession()
   const [terms, setTerms] = useState<Terms | null>(null)
   const [busy, setBusy] = useState(false)
@@ -23,22 +23,24 @@ export default function RecruitmentNegotiationAction({ applicationId, onSaved }:
   const canReject = session?.user.permissions.some(code => ['settings.manage', 'recruitment.manage'].includes(code))
   const allowed = session?.user.permissions.some(code => ['settings.manage', 'recruitment.manage', 'recruitment.offer.manage', 'recruitment.proposal.manage'].includes(code))
     || session?.user.roles.includes('super_admin')
-  if (!allowed) return null
   const url = `/api/recruitment/applications/${applicationId}/negotiation`
-  const open = async () => {
+  const open = useCallback(async () => {
     setBusy(true); setError(''); setRejecting(false); setReason('')
     try {
       const response = await getJsonResult<Terms | null>(url, null)
       if (response.ok && response.data) setTerms({ ...response.data, agreedCtc: response.data.agreedCtc ?? response.data.expectedCtc })
+      else setError(response.error || 'Candidate terms could not be loaded. Retry after reviewing the current application stage.')
     } finally { setBusy(false) }
-  }
+  }, [url])
+  useEffect(() => { if (allowed && openRequest > 0) void open() }, [allowed, openRequest, open])
+  if (!allowed) return null
   const save = async (confirmTerms: boolean) => {
     if (!terms) return
     setBusy(true); setError('')
     try {
       const response = await postJson(url, { negotiationOverride: terms.negotiationOverride, agreedCtc: terms.agreedCtc, confirmTerms }, null as Terms | null, { toast: 'error-only' })
       if (!response.ok) { setError(response.error); return }
-      await onSaved(); setTerms(null)
+      await onSaved(confirmTerms ? 'confirmed' : 'saved'); setTerms(null); onClose?.()
     } finally { setBusy(false) }
   }
   const reject = async () => {
@@ -47,7 +49,7 @@ export default function RecruitmentNegotiationAction({ applicationId, onSaved }:
     try {
       const response = await transitionRecruitmentApplicationSilently(applicationId, rejectRoute, reason.trim())
       if (!response.ok) { setError(response.error || 'Candidate could not be rejected.'); return }
-      await onSaved(); setTerms(null)
+      await onSaved('rejected'); setTerms(null); onClose?.()
     } finally { setBusy(false) }
   }
   const openRejection = async () => {
@@ -58,15 +60,16 @@ export default function RecruitmentNegotiationAction({ applicationId, onSaved }:
       if (!routes.length) setError('No rejection route is configured from this candidate’s current stage. Configure it in the candidate pipeline.')
     } finally { setBusy(false) }
   }
-  return <><Button size="small" loading={busy && !terms} onClick={event => { event.stopPropagation(); void open() }}>Negotiation</Button>
-    <Modal title={rejecting ? 'Reject candidate' : 'Candidate negotiation & agreed terms'} open={!!terms} onCancel={() => !busy && setTerms(null)} footer={<Space wrap>
-      <Button disabled={busy} onClick={() => setTerms(null)}>Cancel</Button>
+  return <>{!hideTrigger && <Button size="small" loading={busy && !terms} onClick={event => { event.stopPropagation(); void open() }}>Negotiation</Button>}
+    <Modal title={rejecting ? 'Reject candidate' : 'Candidate negotiation & agreed terms'} open={!!terms || hideTrigger && !!error} onCancel={() => { if (!busy) { setTerms(null); onClose?.() } }} footer={<Space wrap>
+      <Button disabled={busy} onClick={() => { setTerms(null); onClose?.() }}>Cancel</Button>
       {rejecting ? <><Button disabled={busy} onClick={() => { setRejecting(false); setError('') }}>Back to negotiation</Button><Button danger type="primary" loading={busy} disabled={!rejectRoute || !reason.trim()} onClick={() => void reject()}>Confirm rejection</Button></> : <>
-      {canReject && <Button danger disabled={busy} onClick={() => void openRejection()}>Reject candidate</Button>}
-      <Button loading={busy} onClick={() => void save(false)}>Save</Button>
+      {canReject && <Button danger disabled={busy || !terms} onClick={() => void openRejection()}>Reject candidate</Button>}
+      <Button loading={busy} disabled={!terms} onClick={() => void save(false)}>Save</Button>
       <Button type="primary" loading={busy} disabled={!terms?.agreedCtc} onClick={() => void save(true)}>Confirm terms</Button>
       </>}
     </Space>}>
+      {!terms && error && <Alert type="error" showIcon message={error} action={<Button loading={busy} onClick={() => void open()}>Retry</Button>} />}
       {terms && <Form layout="vertical" disabled={busy}>
         {rejecting ? <><Alert showIcon type="warning" message="This rejects the candidate’s application for this job." description="The reason and pipeline history are retained. Other job applications are unaffected." />
           {rejectRoutes.length > 1 && <Form.Item label="Rejection route" required><Select value={rejectRoute} options={rejectRoutes.map(row => ({ value: row.id, label: row.actionLabel }))} onChange={setRejectRoute} /></Form.Item>}

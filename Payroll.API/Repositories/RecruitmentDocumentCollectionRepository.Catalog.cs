@@ -30,7 +30,8 @@ public sealed partial class RecruitmentDocumentCollectionRepository
         var fields = await LoadConfigurationsAsync(db, null, clientId);
         return fields.Select(field => new RecruitmentDocumentRequestField
         {
-            FieldConfigurationId = field.Id, Label = AttachmentRepository.JoiningDocumentDisplayLabel(field), IsRequired = field.IsRequired
+            FieldConfigurationId = field.Id, Label = AttachmentRepository.JoiningDocumentDisplayLabel(field), IsRequired = field.IsRequired,
+            DefaultRequired = AttachmentRepository.JoiningDocumentKind(field) != "RESUME"
         }).ToArray();
     }
 

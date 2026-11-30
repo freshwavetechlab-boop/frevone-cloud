@@ -1,4 +1,6 @@
 import { clientChoice, clientSelectProps } from './ClientOption'
+import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
+import { apiUtcDate, apiUtcDateTimeInput, localDateTimeToApiUtc } from '../utils/apiDateTime'
 import RecruitmentJourneyPath from './RecruitmentJourneyPath'
 import { recruitmentDuration, recruitmentJobSla } from '../utils/recruitmentSla'
 import RecruitmentMomSignature from './RecruitmentMomSignature'
@@ -13,6 +15,8 @@ import { Alert, Button, Card, Divider, Drawer, Empty, Form, Input, Modal, Popcon
 import { ArrowLeftOutlined, ArrowRightOutlined, ClockCircleOutlined, DeleteOutlined, FileProtectOutlined, HistoryOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useAuthSession } from './AuthGate'
+import { useRecruitmentAgenticTask } from './agentic/RecruitmentAgenticContext'
+import { hasRecruitmentPermission } from '../utils/requisitionAccess'
 import EntityAttachmentPanel from './EntityAttachmentPanel'
 import { getClients } from '../services/payrollService'
 import { getRecruitmentPipelineVersions, getRecruitmentPipelines } from '../services/recruitmentOrchestrationService'
@@ -29,8 +33,8 @@ import './RecruitmentWorkOrderWorkspace.css'
 type WorkOrderDraft = SaveRecruitmentWorkOrder
 type PublishedPipelineSla = { id: number; pipelineName: string; versionNumber: number; slaMode: string; overallSlaMinutes: number }
 
-const blankWorkOrder = (clientId = 0): WorkOrderDraft => ({ id: 0, clientId, workOrderNumber: '', receivedAtUtc: new Date().toISOString().slice(0, 16), receivedFrom: '', subject: '', remarks: '', status: 'Active', overallSlaMinutes: 0, lines: [] })
-const dateTimeText = (value?: string | null) => value ? new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Not set'
+const blankWorkOrder = (clientId = 0): WorkOrderDraft => ({ id: 0, clientId, workOrderNumber: '', receivedAtUtc: apiUtcDateTimeInput(new Date()), receivedFrom: '', subject: '', remarks: '', status: 'Active', overallSlaMinutes: 0, lines: [] })
+const dateTimeText = (value?: string | null) => value ? apiUtcDate(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Not set'
 const durationText = (minutes?: number | null) => minutes == null ? 'No target' : minutes === 0 ? 'Day 0' : `${(minutes / 1440).toFixed(minutes % 1440 ? 1 : 0)} days`
 const formatStageDuration = recruitmentDuration
 const remainingDuration = (job: RecruitmentHiringCase, now: number, syncedAt = now) => recruitmentJobSla(job, now, syncedAt).text
@@ -44,6 +48,7 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
   const [clients, setClients] = useState<Client[]>([])
   const [clientId, setClientId] = useState(initialClientId)
   const [workOrders, setWorkOrders] = useState<RecruitmentWorkOrder[]>([])
+  const [agenticContextReady, setAgenticContextReady] = useState(false)
   const [cases, setCases] = useState<RecruitmentHiringCase[]>([])
   const [casesSyncedAt, setCasesSyncedAt] = useState(Date.now())
   const [draft, setDraft] = useState<WorkOrderDraft>(() => blankWorkOrder(initialClientId))
@@ -63,6 +68,7 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
   const [profileBatches, setProfileBatches] = useState<RecruitmentProfileSubmissionBatch[]>([])
   const [selectedApplicationIds, setSelectedApplicationIds] = useState<number[]>([])
   const [batchSaving, setBatchSaving] = useState(false)
+  const batchInFlight = useRef(false)
   const [editingCandidate, setEditingCandidate] = useState<RecruitmentProfileSubmissionBatchItem | null>(null)
   const canUpdateCandidate = Boolean(session?.user.permissions.some(permission => ['recruitment.manage', 'settings.manage'].includes(permission)))
   const [caseActionBusy, setCaseActionBusy] = useState(false)
@@ -78,10 +84,14 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
   const requestedHiringCaseId = Number(queryParams.get('hiringCaseId') || 0)
   const requestedStageLog = queryParams.get('stageLog') === '1'
 
-  const load = async () => {
+  const load = async (stillSafe: () => boolean = () => true) => {
+    setAgenticContextReady(false)
     const [orders, hiringCases] = await Promise.all([getRecruitmentWorkOrders(clientId), getRecruitmentHiringCases(clientId, true)])
+    if (!stillSafe()) return false
     setWorkOrders(orders); setCases(hiringCases); setCasesSyncedAt(Date.now())
+    setAgenticContextReady(true)
   }
+  useRecruitmentRefresh(clientId, stillSafe => load(stillSafe), !editorOpen && !saving && !documentSaving && !batchSaving && !caseActionBusy && !selectedCase)
   useEffect(() => { void getClients(true).then(setClients) }, [])
   useEffect(() => { setClientId(initialClientId) }, [initialClientId])
   useEffect(() => { void load() }, [clientId])
@@ -126,24 +136,47 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
   const openEdit = async (row: RecruitmentWorkOrder) => {
     const detail = await getRecruitmentWorkOrder(row.id)
     if (!detail) return message.error('Unable to load this work order.')
-    setDraft({ ...detail, receivedAtUtc: new Date(detail.receivedAtUtc).toISOString().slice(0, 16), overallSlaMinutes: 0, lines: detail.lines.map(line => ({ ...line })) })
+    setDraft({ ...detail, receivedAtUtc: apiUtcDateTimeInput(detail.receivedAtUtc), overallSlaMinutes: 0, lines: detail.lines.map(line => ({ ...line })) })
     setEditorOpen(true)
   }
   const patchDraft = (patch: Partial<WorkOrderDraft>) => setDraft(current => ({ ...current, ...patch }))
+
+  const agenticWorkOrder = useRecruitmentAgenticTask({
+    id: 'work-order', clientId,
+    enabled: !postInterview && hasRecruitmentPermission(session?.user, 'recruitment.work-order.manage'),
+    ready: agenticContextReady && !saving && clients.some(row => row.id === clientId),
+    run: async context => {
+      if (context.clientId !== clientId) return
+      const scoped = workOrders.filter(row => row.clientId === clientId)
+      const existing = scoped.find(row => row.id === context.workOrderId)
+      const choice = existing?.id ?? (scoped.length ? await agenticWorkOrder.choose({
+        title: 'Which work order would you like to prepare?',
+        description: 'Review and save it in the existing work-order editor.',
+        choices: [{ value: 'new', label: 'Create a new work order' }, ...scoped.map(row => ({ value: row.id, label: row.workOrderNumber, description: row.status }))],
+        initialValue: 'new',
+      }) : 'new')
+      if (choice == null) return agenticWorkOrder.cancel()
+      const selected = scoped.find(row => row.id === Number(choice))
+      if (selected) await openEdit(selected)
+      else if (choice === 'new') openNew()
+    },
+  })
 
   const save = async () => {
     if (!draft.clientId) return message.warning('Select the client that issued this work order.')
     if (!draft.workOrderNumber.trim() || !draft.receivedAtUtc) return message.warning('Work order number and received time are required.')
     setSaving(true)
     const clientName = clients.find(row => row.id === draft.clientId)?.name || draft.receivedFrom
-    const response = await saveRecruitmentWorkOrder({ ...draft, receivedFrom: clientName, subject: '', receivedAtUtc: new Date(draft.receivedAtUtc).toISOString(), overallSlaMinutes: 0 })
+    const response = await saveRecruitmentWorkOrder({ ...draft, receivedFrom: clientName, subject: '', receivedAtUtc: localDateTimeToApiUtc(draft.receivedAtUtc), overallSlaMinutes: 0 })
     setSaving(false)
     if (!response.ok || !response.data) return
     if (response.data.slaLaunchMessage) {
       if (/started/i.test(response.data.slaLaunchMessage)) message.success(response.data.slaLaunchMessage)
       else message.warning(response.data.slaLaunchMessage)
     }
-    setEditorOpen(false); await load(); setSelectedWorkOrder(response.data)
+    setEditorOpen(false); await load()
+    if (agenticWorkOrder.active) agenticWorkOrder.complete('Work order saved.', { workOrderId: response.data.id })
+    else setSelectedWorkOrder(response.data)
   }
 
   const viewWorkOrder = async (row: RecruitmentWorkOrder) => setSelectedWorkOrder(await getRecruitmentWorkOrder(row.id))
@@ -164,6 +197,38 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
     if (!detail) setCaseActionError('This hiring journey could not be loaded. Refresh the page and try again.')
     setSelectedCase(detail); setCaseSyncedAt(Date.now()); setProcessDocuments(documents); setProfileBatches(batches); setCandidateApplications(applications); setSelectedApplicationIds([]); setCaseTransitions(transitions); setSelectedCaseOutcome(transitions[0]?.outcomeCode ?? 'ADVANCE')
   }
+  const agenticJourney = useRecruitmentAgenticTask({
+    id: 'hiring-journey', clientId,
+    enabled: hasRecruitmentPermission(session?.user, 'recruitment.hiring-case.manage'),
+    ready: agenticContextReady && !caseActionBusy,
+    run: async context => {
+      if (context.clientId !== clientId) return
+      const eligible = currentCases.filter(row => row.clientId === clientId && !['Cancelled', 'Completed'].includes(row.status))
+      const matches = eligible.filter(row => context.positionId ? row.positionId === context.positionId
+        : context.requisitionId ? row.requisitionId === context.requisitionId
+        : context.workOrderId ? row.workOrderId === context.workOrderId : false)
+      const selectedId = matches.length === 1 ? matches[0].id : await agenticJourney.choose({
+        title: 'Which hiring journey would you like to review?',
+        description: 'Review stage documents, MoM/signatures and the existing Move action. Its evidence and approval checks remain in force.',
+        choices: eligible.map(row => ({ value: row.id, label: `${row.positionName} · ${row.workOrderNumber}`, description: `${row.currentStageName} · ${row.status}` })),
+      })
+      if (selectedId == null) return agenticJourney.cancel()
+      const selected = eligible.find(row => row.id === Number(selectedId))
+      if (selected) await viewCase(selected)
+    },
+  })
+  const profileBatchTask = useRecruitmentAgenticTask({ id: 'profile-batches', clientId, enabled: hasRecruitmentPermission(session?.user, 'recruitment.hiring-case.manage'), ready: agenticContextReady && !batchSaving,
+    run: async context => {
+      const available = currentCases.filter(row => row.clientId === clientId && !['Cancelled', 'Completed', 'Superseded'].includes(row.status))
+      const selectedId = await profileBatchTask.choose({ title: 'Which job’s candidate profiles should we work on in bulk?', description: 'Select the applications in the existing review. You can create a batch, review it, approve it or forward an approved batch.',
+        choices: available.map(row => ({ value: row.id, label: `${row.positionName} · ${row.workOrderNumber}` })),
+        initialValue: available.find(row => context.positionId && row.positionId === context.positionId)?.id,
+      })
+      const selected = available.find(row => row.id === Number(selectedId))
+      if (!selected) return profileBatchTask.cancel()
+      await viewCase(selected)
+    },
+  })
   useEffect(() => {
     const key = requestedHiringCaseId ? `case-${requestedHiringCaseId}-${requestedStageLog}` : requestedWorkOrderId ? `order-${requestedWorkOrderId}` : ''
     if (!key || deepLinkOpened.current === key) return
@@ -275,29 +340,50 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
     setCaseActionDialog(null); setSelectedCase(response.data); setCaseTransitions(transitions); setSelectedCaseOutcome(transitions[0]?.outcomeCode ?? 'ADVANCE'); setCaseSyncedAt(Date.now()); await load()
     if (response.data.advanceStatus === 'Pending Approval') message.info(response.data.advanceMessage || 'Stage movement is pending in My Tasks.')
     else message.success(response.data.advanceMessage || 'Hiring case moved in the pipeline.')
+    if (agenticJourney.active) {
+      agenticJourney.complete(response.data.advanceStatus === 'Pending Approval'
+        ? 'Stage movement submitted; it is pending the configured workflow approval.'
+        : `Hiring journey moved to ${response.data.currentStageName || response.data.status}.`, {
+        workOrderId: response.data.workOrderId,
+        ...(response.data.requisitionId ? { requisitionId: response.data.requisitionId } : {}),
+        ...(response.data.positionId ? { positionId: response.data.positionId } : {}),
+      }, { suggestNext: response.data.advanceStatus !== 'Pending Approval' })
+      setSelectedCase(null)
+    }
   }
 
   const reloadProfileBatches = async () => {
     if (selectedCase) setProfileBatches(await getRecruitmentProfileBatches(selectedCase.id))
   }
+  const profileBatchContext = () => ({ workOrderId: selectedCase?.workOrderId || 0, requisitionId: selectedCase?.requisitionId || 0, positionId: selectedCase?.positionId || 0,
+    candidateId: 0, applicationId: 0, interviewId: 0, offerId: 0, rosterId: 0 })
   const createProfileBatch = async () => {
+    if (batchInFlight.current) return
     if (!selectedCase || !selectedApplicationIds.length) return message.warning('Select at least one candidate application.')
-    setBatchSaving(true)
-    const response = await createRecruitmentProfileBatch(selectedCase.id, selectedApplicationIds)
-    setBatchSaving(false)
-    if (response.ok) { setSelectedApplicationIds([]); await reloadProfileBatches() }
+    batchInFlight.current = true; setBatchSaving(true)
+    try {
+      const response = await createRecruitmentProfileBatch(selectedCase.id, selectedApplicationIds)
+      if (response.ok) {
+        setSelectedApplicationIds([]); await reloadProfileBatches()
+        if (profileBatchTask.active) { profileBatchTask.complete('Candidate profile batch created. Its approval and forwarding remain separate actions.', profileBatchContext(), { suggestNext: false }); setSelectedCase(null) }
+      }
+    } finally { batchInFlight.current = false; setBatchSaving(false) }
   }
   const approveProfileBatch = async (id: number) => {
-    setBatchSaving(true)
-    const response = await approveRecruitmentProfileBatch(id)
-    setBatchSaving(false)
-    if (response.ok) await reloadProfileBatches()
+    if (batchInFlight.current) return
+    batchInFlight.current = true; setBatchSaving(true)
+    try {
+      const response = await approveRecruitmentProfileBatch(id)
+      if (response.ok) { await reloadProfileBatches(); if (profileBatchTask.active) { profileBatchTask.complete('Candidate profile batch approved. Forwarding remains a separate action.', profileBatchContext(), { suggestNext: false }); setSelectedCase(null) } }
+    } finally { batchInFlight.current = false; setBatchSaving(false) }
   }
   const forwardProfileBatch = async (id: number) => {
-    setBatchSaving(true)
-    const response = await forwardRecruitmentProfileBatch(id)
-    setBatchSaving(false)
-    if (response.ok) await reloadProfileBatches()
+    if (batchInFlight.current) return
+    batchInFlight.current = true; setBatchSaving(true)
+    try {
+      const response = await forwardRecruitmentProfileBatch(id)
+      if (response.ok) { await reloadProfileBatches(); if (profileBatchTask.active) { profileBatchTask.complete('Candidate profile batch forwarded through the existing client submission flow.', profileBatchContext(), { suggestNext: false }); setSelectedCase(null) } }
+    } finally { batchInFlight.current = false; setBatchSaving(false) }
   }
 
   const activeStage = selectedCase?.stages.find(stage => stage.status === 'Active')
@@ -390,7 +476,7 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
         actions={row => <Button onClick={() => void viewCase(row)}>View history</Button>} /> }] : []),
     ]} /></>}
 
-    <Drawer width={860} title={draft.id ? `Edit ${draft.workOrderNumber}` : 'New client work order'} open={editorOpen} onClose={() => setEditorOpen(false)} extra={<Button data-testid="work-order-save" type="primary" loading={saving} onClick={() => void save()}>Save work order</Button>}>
+    <Drawer width={860} title={draft.id ? `Edit ${draft.workOrderNumber}` : 'New client work order'} open={editorOpen} onClose={() => { if (!saving) { setEditorOpen(false); agenticWorkOrder.cancel() } }} extra={<Button data-testid="work-order-save" type="primary" loading={saving} onClick={() => void save()}>Save work order</Button>}>
       <Alert showIcon type="info" message="Pipeline-driven SLA" description="Record the approved work order here. When a role journey starts, its cumulative SLA and stage targets are applied automatically from the published client pipeline." />
       <div className="work-order-derived-sla" data-testid="work-order-derived-sla">
         <div><span>Overall SLA</span><small>Read-only · from published client pipeline</small></div>
@@ -418,7 +504,7 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
       </>}
     </Drawer>
 
-    <Drawer rootClassName="hiring-journey-drawer" width="min(1180px, 96vw)" title={selectedCase ? `${selectedCase.positionName} · ${selectedCase.workOrderNumber}` : 'Hiring journey'} open={!!selectedCase} onClose={() => { setSelectedCase(null); setStageLogOpen(false); setProcessDocuments([]); setProfileBatches([]); setCandidateApplications([]); setSelectedApplicationIds([]); setCaseActionError(''); setCaseActionDialog(null); setCaseDialogError('') }} extra={selectedCase && <Space wrap><Button data-testid="hiring-case-time-log" icon={<HistoryOutlined />} onClick={() => setStageLogOpen(true)}>Stage time log</Button>{(selectedCase.status === 'Active' || canDelete) && <>{activeStage?.isPaused ? <Button data-testid="hiring-case-resume" loading={caseActionBusy} icon={<PlayCircleOutlined />} onClick={() => void resume()}>Resume SLA</Button> : <Tooltip title={pauseBlockedReason}><span><Button data-testid="hiring-case-pause" loading={caseActionBusy} disabled={Boolean(pauseBlockedReason)} icon={<PauseCircleOutlined />} onClick={pause}>Pause SLA</Button></span></Tooltip>}<Tooltip title={moveBlockedReason}><span><Button data-testid="hiring-case-move" type="primary" loading={caseActionBusy} disabled={Boolean(moveBlockedReason)} onClick={advance}>{selectedCase.advanceStatus === 'Pending Approval' ? 'Approval pending' : activeStage?.isTerminal ? 'Complete journey' : <><ArrowLeftOutlined /> Move <ArrowRightOutlined /></>}</Button></span></Tooltip></>}{canDelete && <Popconfirm title="Delete this hiring case?" description="Its SLA history and generated process records will be removed. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => void removeHiringCase(selectedCase)}><Button danger icon={<DeleteOutlined />}>Delete</Button></Popconfirm>}</Space>}>
+    <Drawer rootClassName="hiring-journey-drawer" width="min(1180px, 96vw)" title={selectedCase ? `${selectedCase.positionName} · ${selectedCase.workOrderNumber}` : 'Hiring journey'} open={!!selectedCase} onClose={() => { setSelectedCase(null); setStageLogOpen(false); setProcessDocuments([]); setProfileBatches([]); setCandidateApplications([]); setSelectedApplicationIds([]); setCaseActionError(''); setCaseActionDialog(null); setCaseDialogError(''); agenticJourney.cancel(); profileBatchTask.cancel() }} extra={selectedCase && <Space wrap><Button data-testid="hiring-case-time-log" icon={<HistoryOutlined />} onClick={() => setStageLogOpen(true)}>Stage time log</Button>{(selectedCase.status === 'Active' || canDelete) && <>{activeStage?.isPaused ? <Button data-testid="hiring-case-resume" loading={caseActionBusy} icon={<PlayCircleOutlined />} onClick={() => void resume()}>Resume SLA</Button> : <Tooltip title={pauseBlockedReason}><span><Button data-testid="hiring-case-pause" loading={caseActionBusy} disabled={Boolean(pauseBlockedReason)} icon={<PauseCircleOutlined />} onClick={pause}>Pause SLA</Button></span></Tooltip>}<Tooltip title={moveBlockedReason}><span><Button data-testid="hiring-case-move" type="primary" loading={caseActionBusy} disabled={Boolean(moveBlockedReason)} onClick={advance}>{selectedCase.advanceStatus === 'Pending Approval' ? 'Approval pending' : activeStage?.isTerminal ? 'Complete journey' : <><ArrowLeftOutlined /> Move <ArrowRightOutlined /></>}</Button></span></Tooltip></>}{canDelete && <Popconfirm title="Delete this hiring case?" description="Its SLA history and generated process records will be removed. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => void removeHiringCase(selectedCase)}><Button danger icon={<DeleteOutlined />}>Delete</Button></Popconfirm>}</Space>}>
       {selectedCase && <><div className="case-hero"><div><span>{selectedCase.pipelineName}</span><h2>{selectedCase.currentStageName || 'Pipeline complete'}</h2><p>SLA anchored at {dateTimeText(selectedCase.slaAnchorAtUtc)} · overall due {dateTimeText(selectedCase.overallDueAtUtc)}</p></div><Tag color={statusColor(selectedCase.status)}>{selectedCase.status}</Tag></div>
         {caseActionError && <Alert data-testid="hiring-case-action-error" showIcon closable type="error" message="Action could not be completed" description={caseActionError} onClose={() => setCaseActionError('')} />}
         {moveBlockedReason && selectedCase.advanceStatus !== 'Pending Approval' && <Alert data-testid="hiring-case-action-guidance" showIcon type="warning" message="Next action needed" description={moveBlockedReason} />}

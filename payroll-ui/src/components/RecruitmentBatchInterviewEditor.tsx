@@ -11,7 +11,7 @@ type Props = {
   applications: RecruitmentCandidateApplication[]
   panelUsers: WorkflowApprover[]
   onClose: () => void
-  onSaved: () => void | Promise<void>
+  onSaved: (result?: { scheduled: number; invited: number; failed: number }) => void | Promise<void>
 }
 
 type BatchRow = { application: RecruitmentCandidateApplication; start: Dayjs; destination: string; panelUserIds?: number[]; decisionApproverUserId?: number; durationMinutes?: number; roundCode?: string; interviewType?: string }
@@ -107,7 +107,7 @@ export default function RecruitmentBatchInterviewEditor({ open, applications, pa
     }
     setSaving(false)
     setFailures(nextFailures)
-    await onSaved()
+    await onSaved({ scheduled, invited, failed: nextFailures.length })
     if (scheduled) message.success(`${scheduled} interview${scheduled === 1 ? '' : 's'} scheduled${sendInvites ? `; ${invited} invite${invited === 1 ? '' : 's'} sent` : ''}.`)
     if (!nextFailures.length) onClose()
   }

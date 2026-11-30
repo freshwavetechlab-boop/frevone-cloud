@@ -1,0 +1,10 @@
+{
+  "syntheticOnly": true,
+  "allInline": true,
+  "checks": [
+    "native numeric questions reject letters/empty/negative/fractional-count/out-of-range values and disable Send even after blur; decimal SLA1.5 and valid count2 work without invalid mutation",
+    "predefined stage name uses its suggested reference and native purpose without requiring manual typing",
+    "Other/custom stage name remains supported in the same chat and receives an editable suggested reference"
+  ],
+  "errors": []
+}

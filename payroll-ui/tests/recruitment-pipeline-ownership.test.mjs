@@ -20,3 +20,22 @@ test('responsibility has one consistent color in the designer, hiring flow and c
   }
   assert.equal(new Set(exports.pipelineOwnershipLegend.map(row=>row.color)).size,4)
 })
+
+test('ownership display uses a neutral default and keeps the persisted ownership codes unchanged', () => {
+  assert.deepEqual(exports.pipelineOwnershipLegend.map(row=>row.ownerType), ['GAD', 'Client', 'Shared', 'Unassigned'])
+  assert.equal(exports.pipelineStageOwnership({accessPolicy:{ownerType:'GAD'}}).label, 'Organization team')
+  assert.doesNotMatch(exports.pipelineOwnershipLegend.map(row=>`${row.label} ${row.description}`).join(' '), /\bGAD\b/)
+  assert.equal(exports.getPipelineOwnershipLegend(' \t '), exports.pipelineOwnershipLegend)
+})
+
+test('configured organization branding is shared by the legend and stage labels without changing access grants', () => {
+  const policy={ownerType:'GAD',departmentLabel:'Recruitment',restricted:true,allowedRoleCodes:['recruiter'],allowedUserIds:[21]}
+  const before=structuredClone(policy)
+  const legend=exports.getPipelineOwnershipLegend('  Frevo   Services ')
+  const owner=exports.pipelineStageOwnership({accessPolicy:policy}, '  Frevo   Services ')
+  assert.equal(legend[0].label, 'Frevo Services team')
+  assert.equal(owner.label, 'Frevo Services team · Recruitment')
+  assert.equal(owner.color, exports.pipelineOwnershipLegend[0].color)
+  assert.deepEqual(policy, before)
+  assert.equal(exports.pipelineOwnershipLegend[0].label, 'Organization team')
+})

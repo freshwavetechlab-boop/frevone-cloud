@@ -12,7 +12,7 @@ const functions = source.slice(source.indexOf('  function reportSaveFailure('), 
 
 function harness(overrides = {}) {
   let values = { id: 123, clientId: 55, positionTitle: 'Synthetic role', sourceParsedJson: 'PRIVATE_SOURCE_SENTINEL', workOrderReview: { clientId: 55, receivedAtUtc: '2026-11-23T10:00:00Z', workOrderNumber: 'SYNTHETIC-WO' } }
-  const state = { dialog: true }, calls = { save: 0, upload: 0, submit: 0, snapshots: [], changed: [] }
+  const state = { dialog: true }, calls = { save: 0, upload: 0, submit: 0, snapshots: [], changed: [], hiringCompletions: [], jdCompletions: [] }
   const record = { ...values, workOrderReview: undefined, rfrNumber: 'RFR-SYN-2026-00065', isReplacement: false, budgetAvailable: false, status: 'Draft' }
   const setters = ['SaveError', 'SaveFailure', 'Saving', 'ActiveRequest', 'WatchedForm', 'ReviewDraft', 'JdOpen', 'EmbeddedJdRefreshKey', 'SourceUploadProgress', 'SourceFile', 'AttachmentRefresh', 'DialogOpen']
   const context = vm.createContext({
@@ -31,6 +31,8 @@ function harness(overrides = {}) {
     submitRecruitmentRequisition: async () => { calls.submit++; return { ok: true, data: { ...record, status: 'Pending Approval' }, status: 200 } },
     onChanged: row => calls.changed.push(row), refreshRows: async () => ({ ok: true, data: [], status: 200 }), applyDraft: next => { values = { ...values, ...next } },
     clearBrowserDraft() {}, submissionSuccess: () => 'Submitted',
+    agenticHiring: { active: false, complete: (...args) => calls.hiringCompletions.push(args) },
+    agenticJd: { active: false, complete: (...args) => calls.jdCompletions.push(args) },
     ...Object.fromEntries(setters.map(name => ['set' + name, value => { state[name] = typeof value === 'function' ? value(state[name]) : value }])),
     ...overrides,
   })
@@ -109,4 +111,67 @@ test('a second Save click cannot start another mutation while the first is waiti
   finish({ ok: true, data: h.record, status: 200 })
   await first
   assert.equal(h.context.saveInFlight.current, false)
+})
+
+test('guided hiring completes only the explicit confirmed save and reports Draft without implying approval', async () => {
+  const h = harness()
+  h.context.agenticHiring.active = true
+  assert.equal(h.calls.hiringCompletions.length, 0)
+  await h.context.saveRequest(false)
+  assert.equal(h.calls.save, 1)
+  assert.equal(h.calls.hiringCompletions.length, 1)
+  assert.match(h.calls.hiringCompletions[0][0], /saved \(Draft\)/)
+  assert.equal(h.calls.hiringCompletions[0][1].requisitionId, 123)
+  assert.equal(h.state.DialogOpen, false)
+  assert.equal(h.calls.submit, 0)
+  assert.equal(h.state.SaveFailure, null)
+})
+
+test('guided JD waits for the same linked-JD saver, then carries its confirmed ID after explicit review/save', async () => {
+  let finish
+  const linked = new Promise(resolve => { finish = resolve })
+  const h = harness({ embeddedJdRef: { current: {
+    saveDraftIfNeeded: () => linked,
+    getLastSaveFailure: () => null,
+    getCurrentDescription: () => ({ id: 402, requisitionId: 123, status: 'Draft' }),
+  } } })
+  h.context.agenticJd.active = true
+  const pending = h.context.saveRequest(false)
+  await Promise.resolve(); await Promise.resolve()
+  assert.equal(h.calls.save, 0)
+  assert.equal(h.calls.jdCompletions.length, 0)
+  finish(true)
+  await pending
+  assert.equal(h.calls.save, 1)
+  assert.equal(h.calls.jdCompletions.length, 1)
+  assert.equal(h.calls.jdCompletions[0][1].jobDescriptionId, 402)
+  assert.match(h.calls.jdCompletions[0][0], /Draft.*approval controls/)
+  assert.equal(h.calls.hiringCompletions.length, 0)
+  assert.equal(h.state.SaveFailure, null)
+})
+
+test('guided save keeps the pending step when native source storage or JD save fails', async () => {
+  for (const linkedFailure of [false, true]) {
+    const h = harness(linkedFailure
+      ? { embeddedJdRef: { current: { saveDraftIfNeeded: async () => false, getLastSaveFailure: () => ({ error: 'Source document is pending.' }) } } }
+      : { uploadEntityAttachment: async () => ({ ok: false, status: 400, error: 'Source upload failed.' }) })
+    h.context.agenticJd.active = true
+    h.context.sourceFileRef.current = { name: 'synthetic.pdf' }
+    await h.context.saveRequest(false)
+    assert.equal(h.calls.jdCompletions.length, 0)
+    assert.equal(h.calls.hiringCompletions.length, 0)
+    assert.ok(h.state.SaveFailure)
+    assert.equal(h.state.DialogOpen, undefined)
+  }
+})
+
+test('guided submission keeps the native approval wait and never reports the request as approved', async () => {
+  const h = harness()
+  h.context.agenticHiring.active = true
+  await h.context.saveRequest(true)
+  assert.equal(h.calls.submit, 1)
+  assert.equal(h.calls.hiringCompletions.length, 1)
+  assert.match(h.calls.hiringCompletions[0][0], /Pending Approval.*configured approver/)
+  assert.equal(h.calls.hiringCompletions[0][2].suggestNext, false)
+  assert.equal(h.state.SaveFailure, null)
 })

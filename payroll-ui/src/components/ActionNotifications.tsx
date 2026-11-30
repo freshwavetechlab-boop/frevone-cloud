@@ -14,8 +14,10 @@ import type { BulkMailJob } from './BulkMailProgress'
 import { dismissEmployeeImportJob, employeeJobIsRunning, employeeJobTitle, listEmployeeImportJobs, type EmployeeImportJob } from '../services/employeeImportJobs'
 import { notifyEmployeeMasterSaved, onEmployeeMasterSaved } from '../services/employeeMasterChanges'
 import { employeeEmailReminderKey, getEmployeeEmailReminders, type EmployeeEmailReminderPage } from '../services/employeeEmailReminders'
+import { canReadIncomingMailNotices, emptyIncomingMailNotices, getIncomingMailNotices, incomingMailNoticeScope, type IncomingMailNotice, type IncomingMailNoticePage } from '../services/incomingMailNotifications'
+import IncomingMailNotificationViewer from './IncomingMailNotificationViewer'
 
-type ActionItem = { key: string; title: string; detail: string; route: string; mailJob?: ExcelPayslipMailJob; offerJob?: OfferMailJob; employeeJob?: EmployeeImportJob }
+type ActionItem = { key: string; title: string; detail: string; route: string; mailJob?: ExcelPayslipMailJob; offerJob?: OfferMailJob; employeeJob?: EmployeeImportJob; incomingMail?: IncomingMailNotice }
 type PendingTask = { id: number; stageName: string; resourceType: string; resourceId: string }
 type EmailReminderFeed = EmployeeEmailReminderPage & { scope: string }
 const emptyEmailReminders = (scope: string): EmailReminderFeed => ({ scope, items: [], total: 0, offset: 0, limit: 100 })
@@ -34,6 +36,11 @@ export default function ActionNotifications() {
   const [emailReminders, setEmailReminders] = useState<EmailReminderFeed>(() => emptyEmailReminders(''))
   const lastEmailReminders = useRef(emailReminders)
   const [loadingMoreEmails, setLoadingMoreEmails] = useState(false)
+  const [incomingFeed, setIncomingFeed] = useState<IncomingMailNoticePage & { scope: string }>({ ...emptyIncomingMailNotices(), scope: '' })
+  const [incomingSelection, setIncomingSelection] = useState<{ scope: string; notice: IncomingMailNotice } | null>(null)
+  const [loadingMoreIncoming, setLoadingMoreIncoming] = useState(false)
+  const incomingPageRequest = useRef(false)
+  const lastIncomingFeed = useRef(incomingFeed)
   const emailPageRequest = useRef(false)
   const [dismissing, setDismissing] = useState('')
   const [error, setError] = useState('')
@@ -51,15 +58,22 @@ export default function ActionNotifications() {
   const employeeScope = `${session?.user.id}:${session?.user.clientId}:${session?.user.clientAccessMode}:${session?.user.assignedClientIds?.join(',')}:${canSeeEmployeeJobs}`
   const currentEmployeeScope = useRef(employeeScope)
   currentEmployeeScope.current = employeeScope
+  const canSeeIncoming = canReadIncomingMailNotices(session?.user)
+  const incomingScope = incomingMailNoticeScope(session?.user)
+  const currentIncomingScope = useRef(incomingScope)
+  currentIncomingScope.current = incomingScope
   const refresh = useCallback(async () => {
     const attempt = ++generation.current
     emailPageRequest.current = false
     setLoadingMoreEmails(false)
+    incomingPageRequest.current = false
+    setLoadingMoreIncoming(false)
     if (!session) { setItems([]); setJobFeed({ scope: jobScope, items: [] }); setOfferFeed({ scope: offerScope, items: [] }); lastEmailReminders.current = emptyEmailReminders(employeeScope); setEmailReminders(lastEmailReminders.current); setLoading(false); return }
     setLoading(true)
     const canConfigure = session.user.permissions.some(p => ['settings.manage', 'client.settings.manage', 'attendance.manage', 'workflow.manage', 'employees.manage'].includes(p))
     const emailPages = lastEmailReminders.current.scope === employeeScope ? Math.max(1, Math.ceil(lastEmailReminders.current.items.length / 100)) : 1
-    const [tasks, interviews, configuration, mailJobs, momPings, offerJobs, employeeJobs, reminderPages] = await Promise.all([
+    const incomingPages = lastIncomingFeed.current.scope === incomingScope ? Math.max(1, Math.ceil(lastIncomingFeed.current.items.length / 20)) : 1
+    const [tasks, interviews, configuration, mailJobs, momPings, offerJobs, employeeJobs, reminderPages, incomingResults] = await Promise.all([
       getJsonResult<PendingTask[]>('/api/workflows/tasks/pending', [], { loader: false, toast: false }),
       getJsonResult<RecruitmentInterview[]>('/api/recruitment/interviews', [], { loader: false, toast: false }),
       canConfigure ? getAttendanceGaps(session.user.clientId || undefined) : Promise.resolve(null),
@@ -68,8 +82,9 @@ export default function ActionNotifications() {
       canSeeOfferJobs ? getOfferMailJobs() : Promise.resolve(null),
       canSeeEmployeeJobs ? listEmployeeImportJobs() : Promise.resolve(null),
       canSeeEmployeeJobs ? Promise.all(Array.from({ length: emailPages }, (_, page) => getEmployeeEmailReminders(page * 100))) : Promise.resolve(null),
+      canSeeIncoming ? Promise.all(Array.from({ length: incomingPages }, (_, page) => getIncomingMailNotices(page * 20))) : Promise.resolve(null),
     ])
-    if (attempt !== generation.current || currentEmployeeScope.current !== employeeScope) return
+    if (attempt !== generation.current || currentEmployeeScope.current !== employeeScope || currentIncomingScope.current !== incomingScope) return
     const next: ActionItem[] = (tasks.data || []).map(task => ({ key: `approval:${task.id}`, title: task.stageName || 'Approval required', detail: `${task.resourceType} · ${task.resourceId}`, route: '/tasks' }))
     for (const ping of momPings.data || []) next.push({ key: `mom-ping:${ping.id}`, title: ping.title, detail: ping.detail, route: ping.route })
     const gaps = (configuration?.data || []).filter(gap => (!session.user.clientId || gap.clientId === session.user.clientId) && gap.requiredPermissions?.some(p => session.user.permissions.includes(p)))
@@ -121,12 +136,24 @@ export default function ActionNotifications() {
       ? { ...firstReminderPage.data, scope: employeeScope, items: remindersValid ? mergedReminders : firstReminderPage.data.items }
       : emptyEmailReminders(employeeScope)
     setEmailReminders(lastEmailReminders.current)
-    setError(!tasks.ok || !momPings.ok || (interviews && !interviews.ok) || (configuration && !configuration.ok) || (mailJobs && !jobsValid) || (offerJobs && !offersValid) || (employeeJobs && !employeeJobsValid) || (reminderPages && !remindersValid) ? 'Some notifications could not be refreshed. Retry to see the latest progress.' : '')
+    const firstIncomingPage = incomingResults?.[0]
+    const mergedIncoming = incomingResults?.flatMap(page => page.data.items) ?? []
+    const incomingValid = Boolean(firstIncomingPage?.ok && incomingResults?.every(page => page.ok && page.data.total === firstIncomingPage.data.total)
+      && new Set(mergedIncoming.map(item => item.id)).size === mergedIncoming.length)
+    lastIncomingFeed.current = firstIncomingPage?.ok
+      ? { ...firstIncomingPage.data, scope: incomingScope, items: incomingValid ? mergedIncoming : firstIncomingPage.data.items }
+      : { ...emptyIncomingMailNotices(), scope: incomingScope }
+    setIncomingFeed(lastIncomingFeed.current)
+    setError(!tasks.ok || !momPings.ok || (interviews && !interviews.ok) || (configuration && !configuration.ok) || (mailJobs && !jobsValid) || (offerJobs && !offersValid) || (employeeJobs && !employeeJobsValid) || (reminderPages && !remindersValid) || (incomingResults && !incomingValid) ? 'Some notifications could not be refreshed. Retry to see the latest progress.' : '')
     setLoading(false)
-  }, [session?.user.id, session?.user.clientId, session?.user.permissions.join('|'), offerScope, employeeScope])
+  }, [session?.user.id, session?.user.clientId, session?.user.permissions.join('|'), offerScope, employeeScope, incomingScope, canSeeIncoming])
 
   const visibleEmailReminders = canSeeEmployeeJobs && emailReminders.scope === employeeScope ? emailReminders : emptyEmailReminders(employeeScope)
-  const notifications: ActionItem[] = [...visibleEmailReminders.items.map(reminder => ({
+  const visibleIncoming = canSeeIncoming && incomingFeed.scope === incomingScope ? incomingFeed : emptyIncomingMailNotices()
+  const notifications: ActionItem[] = [...visibleIncoming.items.map(notice => ({
+    key: `incoming-mail:${notice.id}`, title: 'Incoming email', detail: `${notice.fromName || notice.fromAddress} · ${notice.subject || '(No subject)'}`,
+    route: '', incomingMail: notice,
+  })), ...visibleEmailReminders.items.map(reminder => ({
     key: `employee-email:${employeeEmailReminderKey(reminder)}`, title: reminder.emailIssue === 'Missing' ? 'Email missing — please update email' : 'Email invalid — please update email',
     detail: `${reminder.employeeName || 'Employee'} · ${reminder.employeeCode || `#${reminder.employeeId}`} · ${reminder.clientName || `Client #${reminder.clientId}`}`,
     route: `/employees/master?clientId=${reminder.clientId}&employeeId=${reminder.employeeId}&edit=0001`,
@@ -138,7 +165,21 @@ export default function ActionNotifications() {
     .filter(job => !job.dismissedAtUtc && (!session?.user.clientId || job.clientId === session.user.clientId))
     .map(job => ({ key: `excel-mail:${job.id}`, title: job.status === 'Completed' ? 'Excel payslip email complete' : job.status === 'Needs attention' ? 'Excel payslip email needs attention' : 'Excel payslip email in progress', detail: `${job.clientName} · ${job.month}`, route: `/reports/payroll-reports?report=excel-payslips&clientId=${job.clientId}&batchId=${encodeURIComponent(job.batchId)}&mailJobId=${encodeURIComponent(job.id)}`, mailJob: job })),
     ...(canSeeOfferJobs && offerFeed.scope === offerScope ? offerFeed.items : []).filter(job => !job.dismissedAtUtc).map(job => ({ key: `offer-mail:${job.id}`, title: job.status === 'Completed' ? 'Offer email complete' : job.status === 'Needs attention' ? 'Offer email needs attention' : 'Offer email in progress', detail: `${job.clientName} · ${job.total} offer letters`, route: `/recruitment/offers-and-pre-onboarding?clientId=${job.clientId}&mailJobId=${encodeURIComponent(job.id)}`, offerJob: job }))]
-  const notificationCount = notifications.length + Math.max(0, visibleEmailReminders.total - visibleEmailReminders.items.length)
+  const notificationCount = notifications.length + Math.max(0, visibleEmailReminders.total - visibleEmailReminders.items.length) + Math.max(0, visibleIncoming.total - visibleIncoming.items.length)
+
+  const loadMoreIncoming = async () => {
+    if (!canSeeIncoming || loading || incomingPageRequest.current || visibleIncoming.items.length >= visibleIncoming.total) return
+    const requestedScope = incomingScope, attempt = generation.current, previous = visibleIncoming
+    incomingPageRequest.current = true; setLoadingMoreIncoming(true)
+    const result = await getIncomingMailNotices(previous.items.length)
+    if (attempt !== generation.current || currentIncomingScope.current !== requestedScope) return
+    incomingPageRequest.current = false; setLoadingMoreIncoming(false)
+    if (!result.ok) { lastIncomingFeed.current = { ...emptyIncomingMailNotices(), scope: requestedScope }; setIncomingFeed(lastIncomingFeed.current); setError(result.error || 'Incoming email notifications could not be refreshed.'); return }
+    const ids = new Set(previous.items.map(item => item.id))
+    if (result.data.total !== previous.total || result.data.items.some(item => ids.has(item.id))) { void refresh(); return }
+    lastIncomingFeed.current = { ...previous, scope: requestedScope, items: [...previous.items, ...result.data.items] }
+    setIncomingFeed(lastIncomingFeed.current)
+  }
 
   const loadMoreEmailReminders = async () => {
     if (!canSeeEmployeeJobs || loading || emailPageRequest.current || visibleEmailReminders.items.length >= visibleEmailReminders.total) return
@@ -205,11 +246,11 @@ export default function ActionNotifications() {
     return () => { generation.current++; stopEmployeeRefresh(); window.clearInterval(timer); window.removeEventListener('focus', tick); window.removeEventListener('hrms:actions-changed', tick) }
   }, [refresh])
 
-  return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={value => { setOpen(value); if (value) void refresh() }} title={<Space><span>Notifications</span><Button size="small" type="text" aria-label="Refresh pending actions" icon={<ReloadOutlined />} onClick={() => void refresh()} /></Space>} content={
+  return <><Popover trigger="click" placement="bottomRight" open={open} onOpenChange={value => { setOpen(value); if (value) void refresh() }} title={<Space><span>Notifications</span><Button size="small" type="text" aria-label="Refresh pending actions" icon={<ReloadOutlined />} onClick={() => void refresh()} /></Space>} content={
     <div style={{ width: 'min(400px, 80vw)', maxHeight: '65vh', overflowY: 'auto' }}>
       {error && <Alert type="warning" showIcon message={error} />}
       {loading && !notifications.length ? <Spin /> : <List dataSource={notifications} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No notifications" /> }} renderItem={item => <List.Item style={{ display: 'block' }}>
-        <Button type="text" style={{ height: 'auto', width: '100%', whiteSpace: 'normal', textAlign: 'left', display: 'block', overflowWrap: 'anywhere' }} onClick={() => { setOpen(false); navigate(item.route) }}>
+        <Button type="text" style={{ height: 'auto', width: '100%', whiteSpace: 'normal', textAlign: 'left', display: 'block', overflowWrap: 'anywhere' }} onClick={() => { setOpen(false); if (item.incomingMail) setIncomingSelection({ scope: incomingScope, notice: item.incomingMail }); else navigate(item.route) }}>
           <Typography.Text strong>{item.title}</Typography.Text><br /><Typography.Text type="secondary">{item.detail}</Typography.Text>
           {item.mailJob && <MailJobProgress job={item.mailJob} />}
           {item.offerJob && <MailJobProgress job={item.offerJob} documentLabel="letters" />}
@@ -219,12 +260,18 @@ export default function ActionNotifications() {
         {item.offerJob?.isComplete && <Button type="link" size="small" loading={dismissing === item.offerJob.id} disabled={Boolean(dismissing)} aria-label="Dismiss offer email notification" onClick={() => void dismissOfferJob(item.offerJob!)}>Dismiss</Button>}
         {item.employeeJob && !employeeJobIsRunning(item.employeeJob) && <Button type="link" size="small" loading={dismissing === item.employeeJob.jobId} disabled={Boolean(dismissing)} aria-label={`Dismiss ${item.title} notification`} onClick={() => void dismissEmployeeJob(item.employeeJob!)}>Dismiss</Button>}
       </List.Item>} />}
+      {visibleIncoming.total > 0 && <div style={{ paddingTop: 8 }}>
+        <Typography.Text type="secondary">Unread incoming mail · {visibleIncoming.items.length} of {visibleIncoming.total}</Typography.Text>
+        {visibleIncoming.items.length < visibleIncoming.total && <Button data-testid="load-more-incoming-mail" type="link" loading={loadingMoreIncoming} disabled={loading || loadingMoreIncoming} onClick={() => void loadMoreIncoming()}>Load more incoming mail</Button>}
+      </div>}
       {visibleEmailReminders.total > 0 && <div style={{ paddingTop: 8 }}>
         <Typography.Text type="secondary">Email reminders · {visibleEmailReminders.items.length} of {visibleEmailReminders.total}</Typography.Text>
         {visibleEmailReminders.items.length < visibleEmailReminders.total && <Button data-testid="load-more-email-reminders" type="link" loading={loadingMoreEmails} disabled={loading || loadingMoreEmails} onClick={() => void loadMoreEmailReminders()}>Load more email reminders</Button>}
       </div>}
     </div>
   }><Badge count={notificationCount} overflowCount={99}><Button className="topbar-icon-btn" icon={<BellOutlined />} aria-label="Notifications" /></Badge></Popover>
+    {canSeeIncoming && incomingSelection?.scope === incomingScope && <IncomingMailNotificationViewer key={`${incomingScope}:${incomingSelection.notice.id}`} scopeKey={`mail-notification:${session?.user.id}:${incomingSelection.notice.clientId || 0}:${incomingSelection.notice.contextType || 'Company'}:${incomingSelection.notice.contextId || 0}`} notice={incomingSelection.notice} onClose={() => setIncomingSelection(null)} />}
+  </>
 }
 
 function validMailJobs(value: unknown): value is ExcelPayslipMailJob[] {

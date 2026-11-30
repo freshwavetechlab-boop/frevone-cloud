@@ -1,0 +1,10 @@
+.recruitment-imported-journeys .ant-drawer-body{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:hidden}
+.recruitment-imported-journeys .ant-alert{flex:0 0 auto}
+.recruitment-imported-journeys .ant-drawer-footer{text-align:right}
+.imported-journey-counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;flex:0 0 auto}
+.imported-journey-counts button{display:grid;gap:3px;padding:10px;border:1px solid #e4e0f6;border-radius:9px;background:#fff;color:#667085;text-align:left;cursor:pointer;font:inherit}
+.imported-journey-counts button[aria-pressed=true]{border-color:#7658eb;background:#f5f2ff;color:#5436c6}
+.imported-journey-counts b{font-size:19px;color:inherit}
+.imported-journey-counts span{font-size:12px}
+.recruitment-imported-journeys td small{display:block;color:#667085}
+@media(max-width:600px){.imported-journey-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.recruitment-imported-journeys .ant-drawer-footer .ant-space{justify-content:flex-end}}

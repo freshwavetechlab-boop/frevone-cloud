@@ -38,6 +38,8 @@ public static class PayrollValueCatalogue
     public static IReadOnlyList<PayrollValueDefinition> Build(PayrollCatalogueRequest request)
     {
         if (request.Components is null || request.Components.Count > 2000 || request.Components.Any(c => c is null || string.IsNullOrWhiteSpace(c.Id) || c.Id.Length > 40 || c.Name is null || c.Name.Length > 200 || !Regex.IsMatch(c.Code ?? "", @"^[A-Za-z][A-Za-z0-9_]{0,79}$"))) throw new InvalidOperationException("Provide valid component names and codes (maximum 2000).");
+        if (request.Components.Any(c => LocationSalaryRules.IsReservedOperandToken(c.Code)))
+            throw new InvalidOperationException("LOCATION_<component>_RATE and LOCATION_<component>_VALUE are reserved for server-configured salary operands and cannot be supplied as component codes.");
         var rows = new List<PayrollValueDefinition>(SystemValues);
         foreach (var c in request.Components.Where(c => c.Active && c.Id != request.ExcludeComponentId).DistinctBy(c => c.Code.ToUpperInvariant()))
         {

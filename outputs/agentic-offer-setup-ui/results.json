@@ -1,0 +1,11 @@
+{
+  "syntheticOnly": true,
+  "checks": [
+    "1366x768: one-question flow, custom name, editable openings, skip AI draft, fixed footer and one final save",
+    "768x1024: one-question flow, custom name, editable openings, skip AI draft, fixed footer and one final save",
+    "390x844: one-question flow, custom name, editable openings, skip AI draft, fixed footer and one final save",
+    "setup service failure: explicit profiles-only save continues without any hiring write",
+    "30 groups: three questions total with an existing journey, frozen late-AI defaults, final group reachable and save footer fixed"
+  ],
+  "errors": []
+}

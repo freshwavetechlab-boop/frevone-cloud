@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url), ts = require('typescript'), react = require('react'), jsx = require('react/jsx-runtime')
 const node = name => Object.assign(() => null, { displayName: name })
-const antd = Object.fromEntries(['Alert', 'Button', 'Card', 'Checkbox', 'Input', 'Modal', 'Select', 'Space', 'Tag'].map(name => [name, node(name)]))
+const antd = Object.fromEntries(['Alert', 'Button', 'Card', 'Checkbox', 'Input', 'Modal', 'Segmented', 'Select', 'Space', 'Tag'].map(name => [name, node(name)]))
 antd.Input.Password = node('Password')
 const DataTable = node('DataTable'), SearchSelect = node('SearchSelect')
+const PayrollScopeSelect = node('PayrollScopeSelect')
 const same = (a, b) => a && b && a.length === b.length && a.every((value, i) => Object.is(value, b[i]))
 const source = ts.transpileModule(readFileSync(new URL('../src/components/SecurityPanel.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
@@ -31,6 +32,11 @@ function mount(overrides = {}, initialQuery = 'clientId=42') {
     if (name === '@ant-design/icons') return new Proxy({}, { get: (_, key) => node(String(key)) })
     if (name === './DataTable') return { __esModule: true, default: DataTable }
     if (name === './SearchSelect') return { __esModule: true, default: SearchSelect }
+    if (name === './PayrollScopeSelect') return { __esModule: true, default: PayrollScopeSelect }
+    if (name === './ClientOption') return { clientChoice: client => ({ value: client.id, label: client.name }), clientSelectProps: options => ({ options }) }
+    if (name === './layout/AppPageHeader') return { PageHeaderPortal: node('PageHeaderPortal') }
+    if (name === '../hooks/useRecruitmentPreferences') return { useSessionPreference: (_key, fallback) => hooks.useState(fallback) }
+    if (name === './NavigationVisibilityGrid') return { __esModule: true, default: node('NavigationVisibilityGrid') }
     if (name === './AuthGate') return { useAuthSession: () => ({ user: { id: 17, clientId: null, clientAccessMode: 'Legacy', permissions: ['security.manage'] } }) }
     if (name === '../services/securityService') return services
     if (name === '../utils/employeeOnboardingSelection') return { readOnboardingSelection: () => null, clearOnboardingSelection() {}, createdEmployeeCredentials: response => response.results.filter(row => row.status === 'Created') }
@@ -48,7 +54,7 @@ function mount(overrides = {}, initialQuery = 'clientId=42') {
   const button = text => { const found = buttons(text); assert.ok(found.length, text); return found[0] }
   const modal = () => find(value => value.type === antd.Modal && value.props.title === 'Create ESS logins')[0]
   const table = () => find(value => value.type === DataTable && value.props.exportFileName === 'employee-login-provision-preview')[0]
-  const selectClient = id => { const select = find(value => value.type === SearchSelect)[0]; assert.ok(select); select.props.onChange(String(id)); render() }
+  const selectClient = id => { const select = find(value => value.type === PayrollScopeSelect && value.props.ariaLabel === 'Security client')[0]; assert.ok(select); select.props.onChange(String(id)); render() }
   const settle = async () => { for (let i = 0; i < 5; i++) { await new Promise(resolve => setImmediate(resolve)); render() } }
   render()
   return { render, settle, button, modal, table, selectClient, params: () => params, route: query => { setParams(query); render() }, resultTables: () => find(value => value.type === DataTable && value.props.exportFileName === 'employee-login-import-result') }

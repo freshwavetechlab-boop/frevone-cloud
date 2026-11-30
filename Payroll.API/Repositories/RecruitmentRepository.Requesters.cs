@@ -35,8 +35,15 @@ JOIN authrolepermissions rp ON rp.RoleId=r.Id
 JOIN authpermissions p ON p.Id=rp.PermissionId
 WHERE u.IsActive=TRUE
 AND ((u.ClientAccessMode='Selected' AND EXISTS (SELECT 1 FROM authuser_clients uc WHERE uc.UserId=u.Id AND uc.ClientId=@ClientId))
- OR ((u.ClientAccessMode IS NULL OR u.ClientAccessMode='Legacy') AND u.ClientId=@ClientId))
-AND p.Code IN ('recruitment.rfr.create','recruitment.manage','settings.manage','recruitment.rfr.view','workflow.approve')", new { ClientId = clientId });
+ OR ((u.ClientAccessMode IS NULL OR u.ClientAccessMode='Legacy') AND u.ClientId=@ClientId)
+ OR (u.Id=@ActorUserId AND @ActorCanRequest=TRUE AND u.ClientId IS NULL AND (u.ClientAccessMode IS NULL OR u.ClientAccessMode='Legacy')))
+AND p.Code IN ('recruitment.rfr.create','recruitment.manage','settings.manage','recruitment.rfr.view','workflow.approve')", new
+        {
+            ClientId = clientId,
+            ActorUserId = actor.Id,
+            ActorCanRequest = actor.IsActive && !actor.MustChangePassword && RecruitmentPermissions.CanCreateRequisitions(actor)
+                && SelectedClientAccess.Allows(actor, clientId)
+        });
         var canManage = actor.Permissions.Contains("recruitment.manage", StringComparer.OrdinalIgnoreCase)
             || actor.Permissions.Contains("settings.manage", StringComparer.OrdinalIgnoreCase);
         return grants.GroupBy(row => row.UserId).Where(group =>

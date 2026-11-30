@@ -300,7 +300,10 @@ public class EmployeeCommunicationConversation
 {
     public long Id { get; set; }
     public int ClientId { get; set; }
-    public int EmployeeId { get; set; }
+    public int? EmployeeId { get; set; }
+    public long? CandidateId { get; set; }
+    public long? RosterId { get; set; }
+    public long? OfferId { get; set; }
     public string EmployeeCode { get; set; } = string.Empty;
     public string EmployeeName { get; set; } = string.Empty;
     public string Channel { get; set; } = CommunicationChannels.Email;
@@ -338,7 +341,18 @@ public class EmployeeCommunicationMessage
     public DateTime? ReceivedAtUtc { get; set; }
     public DateTime CreatedAtUtc { get; set; }
     public List<CommunicationMessageAttachment> Attachments { get; set; } = [];
+    public string? FromAddress { get; set; }
+    public List<string> ToAddresses { get; set; } = [];
+    public List<string> CcAddresses { get; set; } = [];
+    public List<string> BccAddresses { get; set; } = [];
+    [JsonIgnore] public string? ToJson { get; set; }
+    [JsonIgnore] public string? CcJson { get; set; }
+    [JsonIgnore] public string? BccJson { get; set; }
+    public long? ReleaseId { get; set; }
+    public RecruitmentConversationRelease? ReleasedOffer { get; set; }
 }
+
+public sealed record RecruitmentConversationRelease(long ReleaseId,long RosterId,string FileName,long FileSizeBytes);
 
 public class CommunicationConversationReplyRequest
 {
@@ -347,10 +361,13 @@ public class CommunicationConversationReplyRequest
     public long? TemplateId { get; set; }
     public long? DraftId { get; set; }
     public string IdempotencyKey { get; set; } = string.Empty;
+    public List<string> Cc { get; set; } = [];
+    public List<string> Bcc { get; set; } = [];
 }
 
 public class EmployeeCommunicationDraft
 {
+    public long? AttachmentFieldConfigurationId { get; set; }
     public long Id { get; set; }
     public int ClientId { get; set; }
     public string Channel { get; set; } = CommunicationChannels.Email;

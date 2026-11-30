@@ -1,4 +1,5 @@
 import { clientChoice, clientSelectProps } from './ClientOption'
+import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDownOutlined, ArrowRightOutlined, ArrowUpOutlined, AuditOutlined, DeleteOutlined, FileAddOutlined,
@@ -37,16 +38,19 @@ type Props = {
   clientScopeManaged?: boolean
   initialRequisitionId?: number
   onSaved?: (description: RecruitmentJobDescriptionVersion) => void
+  onApprovalChanged?: (description: RecruitmentJobDescriptionVersion) => void
   onNavigationStateChange?: (state: { dirty: boolean; busy: boolean }) => void
   onWeightChange?: (weight: number) => void
   embedded?: boolean
   historyOnly?: boolean
   onDeleted?: () => void
+  requireSourceAttachment?: boolean
 }
 
 export type RecruitmentJobDescriptionManagerHandle = {
   saveDraftIfNeeded: () => Promise<boolean>
   getLastSaveFailure: () => RequisitionRequestFailure | null
+  getCurrentDescription: () => RecruitmentJobDescriptionVersion | null
 }
 
 const emptyLookups: RecruitmentOrchestrationLookups = {
@@ -57,7 +61,7 @@ const editableStatuses = new Set(['Draft', 'Sent Back'])
 type EditorStep = 'role' | 'screening'
 type EditorSection = 'role' | 'responsibilities' | 'skills' | 'qualifications' | 'additional'
 
-const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionManagerHandle, Props>(function RecruitmentJobDescriptionManager({ initialClientId = 0, clientScopeManaged = false, initialRequisitionId = 0, onSaved, onNavigationStateChange, onWeightChange, embedded = false, historyOnly = false, onDeleted }, ref) {
+const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionManagerHandle, Props>(function RecruitmentJobDescriptionManager({ initialClientId = 0, clientScopeManaged = false, initialRequisitionId = 0, onSaved, onApprovalChanged, onNavigationStateChange, onWeightChange, embedded = false, historyOnly = false, onDeleted, requireSourceAttachment = false }, ref) {
   const session = useAuthSession()
   const navigate = useNavigate()
   const canDelete = Boolean(session?.user.permissions.includes('settings.manage'))
@@ -97,6 +101,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
   const scopeLoad = useRef(0)
   const versionLoad = useRef(0)
   const sourceLoad = useRef(0)
+  const savedDescription = useRef<RecruitmentJobDescriptionVersion | null>(null)
   const embeddedAutoSaveTimer = useRef<number | null>(null)
   const embeddedAutoSaveAttempt = useRef('')
 
@@ -182,6 +187,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
       return hasUnsavedChanges ? await saveDraft() : true
     },
     getLastSaveFailure: () => lastSaveFailure.current,
+    getCurrentDescription: () => savedDescription.current || draft,
   }))
   useEffect(() => {
     onNavigationStateChange?.({ dirty: hasUserEdits, busy: saving || sourceParsing })
@@ -236,6 +242,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
 
   function setDraftSnapshot(value: RecruitmentJobDescriptionVersion | null) {
     const prepared = value && editableStatuses.has(value.status) ? applyEditableJdDefaults(value) : value
+    savedDescription.current = prepared
     draftBaseline.current = prepared ? descriptionSnapshot(prepared) : ''
     lastSaveFailure.current = null
     setDraft(prepared)
@@ -281,6 +288,21 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
       selectStep('role')
     })
   }
+
+  useRecruitmentRefresh(clientId, async stillSafe => {
+    const [requestRows, lookupRows, versionRows] = await Promise.all([
+      getRecruitmentRequisitions({ clientId }),
+      historyOnly ? Promise.resolve(emptyLookups) : getRecruitmentOrchestrationLookups(clientId),
+      requisitionId ? getRecruitmentJobDescriptions(requisitionId) : Promise.resolve([]),
+    ])
+    const full = !historyOnly && draft?.id && versionRows.some(row => row.id === draft.id) ? await getRecruitmentJobDescription(draft.id) : null
+    if (!stillSafe()) return false
+    const eligible = requestRows.filter(row => canDelete || ['Draft', 'Sent Back', 'Approved'].includes(row.status))
+    setRequisitions(eligible); requisitionsRef.current = eligible; setLookups(lookupRows); setVersions(versionRows)
+    if (historyOnly) setDraftSnapshot(null)
+    else if (full) setDraftSnapshot(full)
+    setAttachmentRefresh(value => value + 1)
+  }, !hasUnsavedChanges && !saving && !sourceParsing && !approvalOpen)
 
   async function loadVersions(requestId: number, preferredId = 0, requestRows = requisitionsRef.current, createDraft = true) {
     const sequence = ++versionLoad.current
@@ -472,7 +494,11 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
       }
       setDraftSnapshot(response.data)
       onSaved?.(response.data)
-      await storeSourceDocument()
+      const sourceAttached = await storeSourceDocument()
+      if (!sourceAttached && requireSourceAttachment) {
+        lastSaveFailure.current = { error: 'The JD is saved, but its source attachment is still pending. Retry the source upload before continuing.', requestSent: true }
+        return false
+      }
       if (!silent) await loadVersions(response.data.requisitionId, response.data.id)
       return true
     } catch (cause) {
@@ -502,6 +528,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
     setApprovalOpen(false)
     setWorkflowId(undefined)
     await loadVersions(draft.requisitionId, draft.id)
+    onApprovalChanged?.(response.data)
   }
 
   const versionHistory = <>
@@ -780,7 +807,7 @@ function formatProgressDate(value: string) {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString('en-IN')
 }
 
-function blankDescription(request: RecruitmentRequisition): RecruitmentJobDescriptionVersion {
+export function blankDescription(request: RecruitmentRequisition): RecruitmentJobDescriptionVersion {
   const parsed = parsedSource(request.sourceParsedJson)
   const required = parsed.requiredSkills.length ? parsed.requiredSkills : splitTerms(request.requiredSkills)
   const preferred = parsed.preferredSkills.length ? parsed.preferredSkills : splitTerms(request.preferredSkills)
@@ -850,7 +877,7 @@ function descriptionSnapshot(value: RecruitmentJobDescriptionVersion) {
     skills, qualifications, certifications, languages, benefits })
 }
 
-function descriptionSuggestions(request: RecruitmentRequisition, result: RecruitmentRequestDocumentParseResult, certificationProofConfigurationId?: number) {
+export function descriptionSuggestions(request: RecruitmentRequisition, result: RecruitmentRequestDocumentParseResult, certificationProofConfigurationId?: number) {
   const detected = new Set(result.detectedFields)
   const text = (key: keyof RecruitmentRequestDocumentParseResult['draft']) => detected.has(key) ? String(result.draft[key] || '') : ''
   const mapped = blankDescription({
@@ -887,7 +914,7 @@ function descriptionSuggestions(request: RecruitmentRequisition, result: Recruit
 }
 
 /** Retain existing rows and their scoring/proof settings; append newly detected requirements. */
-function mergeDescriptionSuggestions(current: RecruitmentJobDescriptionVersion, values: Partial<RecruitmentJobDescriptionVersion>): RecruitmentJobDescriptionVersion {
+export function mergeDescriptionSuggestions(current: RecruitmentJobDescriptionVersion, values: Partial<RecruitmentJobDescriptionVersion>): RecruitmentJobDescriptionVersion {
   const merge = <T extends OrderedRow>(existing: T[], suggested: T[] | undefined, name: (row: T) => string): T[] => {
     if (!suggested?.length) return existing
     const rows = existing.filter(row => name(row).trim())
@@ -911,7 +938,7 @@ function mergeDescriptionSuggestions(current: RecruitmentJobDescriptionVersion, 
   }
 }
 
-function cloneDescription(source: RecruitmentJobDescriptionVersion): RecruitmentJobDescriptionVersion {
+export function cloneDescription(source: RecruitmentJobDescriptionVersion): RecruitmentJobDescriptionVersion {
   const reset = <T extends { id: number; jobDescriptionVersionId: number; displayOrder: number }>(rows: T[]) => rows.map((row, index) => ({ ...row, id: localId(), jobDescriptionVersionId: 0, displayOrder: index + 1 }))
   return {
     ...source, id: 0, versionNumber: source.versionNumber + 1, status: 'Draft', workflowInstanceId: null,
@@ -921,7 +948,7 @@ function cloneDescription(source: RecruitmentJobDescriptionVersion): Recruitment
   }
 }
 
-function normalizeDescription(source: RecruitmentJobDescriptionVersion) {
+export function normalizeDescription(source: RecruitmentJobDescriptionVersion) {
   const order = <T extends { displayOrder: number }>(rows: T[]) => rows.map((row, index) => ({ ...row, displayOrder: index + 1 }))
   return {
     id: source.id, requisitionId: source.requisitionId, title: source.title.trim(), summary: source.summary.trim(), rolePurpose: source.rolePurpose.trim(),
@@ -1022,7 +1049,7 @@ function lengthFeedback(field: JdTextField, value: string) {
   return { validateStatus: state.error ? 'error' as const : undefined, help: state.error || undefined, extra: state.counter }
 }
 
-function validateDescription(row: RecruitmentJobDescriptionVersion) {
+export function validateDescription(row: RecruitmentJobDescriptionVersion) {
   if (!row.title.trim()) return 'Enter the job title.'
   if (!row.summary.trim()) return 'Enter a candidate-facing role summary.'
   if (!row.responsibilities.some(item => item.responsibilityText.trim())) return 'Add at least one responsibility.'

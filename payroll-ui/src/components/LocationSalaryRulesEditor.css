@@ -1,0 +1,36 @@
+.location-salary-rules-editor { display: flex; flex-direction: column; width:100%; min-width: 0; gap: 12px; }
+.location-salary-rules-editor > header, .location-salary-rules-editor > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.location-salary-rules-editor > header > div, .location-salary-rules-editor > footer > div { display: grid; gap: 4px; min-width: 0; }
+.location-salary-rules-editor > header span, .location-salary-rules-editor > footer span { color: #69778d; font-size: 11px; }
+.location-salary-column-picker { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; min-width: 0; }
+.location-salary-column-picker > span { font-size: 12px; font-weight: 600; }
+.location-salary-column-picker > .ant-select { width: 100%; }
+.location-salary-selectors { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; min-width:0; }
+.location-salary-column-picker > span { display:flex; align-items:center; gap:5px; }
+.location-salary-column-picker > span .anticon { color:#754cff; }
+.location-salary-column-picker .ant-select-selection-overflow { min-width:0; }
+.location-salary-picker-popup .ant-select-item-option-content { white-space:normal; overflow-wrap:anywhere; line-height:1.4; }
+.location-salary-rule-table-scroll { min-width: 0; max-height: 56vh; overflow: auto; border: 1px solid #e8eaf2; border-radius: 8px; }
+.location-salary-rule-table { width: 100%; border-spacing: 0; font-size: 12px; text-align: left; }
+.location-salary-rule-table th, .location-salary-rule-table td { border-bottom: 1px solid #e8eaf2; border-right: 1px solid #e8eaf2; padding: 10px; vertical-align: top; min-width: 185px; }
+.location-salary-rule-table th { font-weight: 500; background: #f8f9fc; }
+.location-salary-rule-table thead th { position: sticky; top: 0; z-index: 2; }
+.location-salary-rule-table th:first-child { position: sticky; left: 0; z-index: 1; }
+.location-salary-rule-table thead th:first-child { z-index: 3; }
+.location-salary-rule-table th strong, .location-salary-rule-table th small { display: block; overflow-wrap: anywhere; }
+.location-salary-rule-table th small { margin-top: 4px; font-size: 10px; font-weight: 400; color: #69778d; }
+.location-salary-rule-table td > .ant-select { width: 150px; }
+.location-salary-rule-table .is-current > th { background: #f1edff; }
+.location-salary-rule-cell { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; min-width: 210px; max-width: 300px; }
+.location-salary-rule-cell > .salary-formula-field { width: 100%; min-width: 0; }
+.location-salary-rule-cell > .ant-btn { justify-self: start; height: auto; padding: 0; font-size: 11px; }
+.location-salary-legacy-hint { color: #936c31; }
+.location-salary-main-formula { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.location-salary-category-setup { display: grid; gap: 8px; margin-bottom: 12px; }
+.location-salary-category-setup > label { display: grid; grid-template-columns: minmax(0,1fr) 150px; gap: 8px; align-items: center; min-width: 0; }
+.location-salary-category-setup .ant-select { width: 100%; min-width: 0; }
+.location-salary-rule-cell > small { font-size: 10px; color: #69778d; overflow-wrap: anywhere; }
+.location-salary-rules-empty { padding: 18px 8px; color: #69778d; text-align: center; }
+.location-salary-rules-editor > footer { position: sticky; bottom: 0; padding-block: 12px; background: #fff; border-top: 1px solid #e8eaf2; z-index: 4; }
+.location-salary-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 600px) { .location-salary-selectors { grid-template-columns:minmax(0,1fr); } .location-salary-rules-editor > footer { position: static; align-items: stretch; } .location-salary-rules-editor > footer > .ant-btn { width: 100%; } .location-salary-rule-table th, .location-salary-rule-table td { padding: 8px; min-width: 155px; } }

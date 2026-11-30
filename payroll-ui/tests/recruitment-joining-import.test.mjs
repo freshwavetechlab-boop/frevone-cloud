@@ -166,3 +166,26 @@ test('current released letters import directly without an acceptance write and c
   host.button('Create ESS logins for these employees').props.onClick()
   assert.deepEqual(host.navigation, ['/security/users?clientId=42&provision=1'])
 })
+
+test('agent launch reuses the native import review with exact roster selection and returns a saved employee receipt', async () => {
+  const requests = [], receipts = []
+  const host = mount({ getRecruitmentJoiningCandidates: async () => ({ ok: true, data: structuredClone(rows) }), importRecruitmentJoiningCandidates: async selection => {
+    requests.push(selection)
+    return { ok: true, data: { imported: 1, alreadyImported: 0, review: 0, items: [{ rowKey: 'roster:92', sourceType: 'Roster', sourceId: 92, rosterRowId: 92, offerId: 0, status: 'Imported', employeeId: 992, employeeCode: 'SYN-992', message: 'Imported' }] } }
+  } }, { launch: { request: 1, rowKeys: ['roster:92'] }, showLauncher: false, onImportResult: result => receipts.push(result) })
+  await host.settle()
+  assert.equal(host.modal().props.open, true)
+  assert.deepEqual(host.table().props.rowSelection.selectedRowKeys, ['roster:92'])
+  assert.equal(requests.length, 0, 'opening the native review does not import')
+  host.button('Import selected (1)').props.onClick(); await host.settle()
+  assert.deepEqual(requests, [{ clientId: 42, importReleasedForEss: true, offerIds: [], rosterRowIds: [92] }])
+  assert.equal(receipts.length, 1); assert.equal(receipts[0].items[0].employeeId, 992)
+})
+
+test('agent import cancellation and failed transport never emit a completion receipt', async () => {
+  const receipts = [], cancelled = []
+  const host = mount({ getRecruitmentJoiningCandidates: async () => ({ ok: true, data: structuredClone(rows) }), importRecruitmentJoiningCandidates: async () => ({ ok: false, error: 'Synthetic unavailable' }) }, { launch: { request: 1, rowKeys: ['offer:2'] }, showLauncher: false, onClosed: () => cancelled.push(true), onImportResult: result => receipts.push(result) })
+  await host.settle(); host.button('Import selected (1)').props.onClick(); await host.settle()
+  assert.equal(host.modal().props.open, true); assert.equal(receipts.length, 0)
+  host.modal().props.onCancel(); host.render(); assert.equal(host.modal().props.open, false); assert.equal(cancelled.length, 1)
+})

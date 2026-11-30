@@ -1,0 +1,35 @@
+.ess-login .ess-activation-entry-actions { display: grid; gap: 8px; border-top: 1px solid #edf1f6; padding-top: 14px; }
+.ess-login .ess-activation-entry-actions button { height: auto; min-height: 40px; width: 100%; padding: 9px 12px; border: 1px solid #d9d1f4; border-radius: 9px; background: #f8f6ff; color: #5d3fc3; box-shadow: none; font-size: .76rem; font-weight: 750; cursor: pointer; }
+.ess-login .ess-activation-entry-actions button:last-child { min-height: 28px; padding: 3px; border-color: transparent; background: transparent; color: #64748b; font-weight: 600; }
+.ess-login .ess-activation-entry-actions button:disabled { opacity: .6; cursor: not-allowed; }
+.ess-email-activation { display: grid; gap: 16px; min-width: 0; }
+.ess-login .ess-email-activation input { min-width: 0; }
+.ess-login .ess-activation-entry-actions button:focus-visible, .ess-login .ess-activation-links button:focus-visible { outline: 2px solid #7354e1; outline-offset: 3px; }
+.ess-activation-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ess-activation-steps li { display: flex; gap: 6px; align-items: center; min-width: 0; border-bottom: 2px solid #e7eaf0; padding-bottom: 9px; color: #7b8496; font-size: .7rem; }
+.ess-activation-steps b { display: grid; place-items: center; width: 21px; height: 21px; flex: 0 0 auto; border-radius: 50%; background: #f0f2f6; font-size: .68rem; }
+.ess-activation-steps .is-active { color: #6240d4; border-color: #7354e1; font-weight: 750; }
+.ess-activation-steps .is-active b { color: #fff; background: #7354e1; }
+.ess-activation-steps .is-complete { color: #16845b; border-color: #b8dfce; }
+.ess-activation-steps .is-complete b { color: #16845b; background: #eaf7f0; }
+.ess-login .ess-email-activation .ess-activation-help { color: #788397 !important; font-size: .71rem !important; line-height: 1.5 !important; }
+.ess-activation-email-reference { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #e8e5f3; border-radius: 9px; background: #faf9ff; font-size: .75rem; }
+.ess-activation-email-reference > span { color: #788397; font-size: .68rem; }
+.ess-activation-email-reference strong { overflow-wrap: anywhere; color: #4e3a8b; }
+.ess-login .ess-email-activation .ess-activation-code { letter-spacing: .24em; font-variant-numeric: tabular-nums; }
+.ess-login .ess-email-activation .ess-activation-code::placeholder { letter-spacing: normal; }
+.ess-login .ess-email-activation select { min-width: 0; width: 100%; height: 40px; padding: 0 10px; border: 1px solid #d9e0ea; border-radius: 10px; color: #172136; background: #fff; font: inherit; font-weight: 500; }
+.ess-login .ess-email-activation .ess-activation-links { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.ess-login .ess-email-activation .ess-activation-links > button { min-height: 28px; border: 0; padding: 0; border-radius: 4px; background: transparent; color: #6546d5; box-shadow: none; font-size: .72rem; font-weight: 650; cursor: pointer; }
+.ess-login .ess-email-activation .ess-activation-links > button:disabled { color: #98a2b3; cursor: not-allowed; }
+.ess-login .ess-email-activation .ess-activation-notice { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid #cde5db; border-radius: 9px; background: #f2faf6; color: #27664e; font-size: .73rem; line-height: 1.5; overflow-wrap: anywhere; }
+.ess-login .ess-email-activation .ess-activation-notice strong { font-size: .85rem; letter-spacing: .035em; }
+.ess-login .ess-email-activation .ess-activation-error { color: #b42318 !important; }
+.ess-login .ess-activation-success { padding: 10px 12px; border: 1px solid #cde5db; border-radius: 9px; background: #f2faf6; color: #27664e !important; font-size: .75rem !important; }
+.ess-login.is-activating .login-panel { overflow-x: hidden !important; overflow-y: auto !important; }
+@media(min-width: 981px) {
+  /* Keep the full sign-in card reachable, including activation and install controls. */
+  .ess-login .login-panel { overflow-x: hidden !important; overflow-y: auto !important; align-content: start !important; }
+  @supports (align-content: safe center) { .ess-login .login-panel { align-content: safe center !important; } }
+}
+@media(max-width: 480px) { .ess-activation-steps { gap: 4px; } .ess-activation-steps li { gap: 4px; font-size: .65rem; } }

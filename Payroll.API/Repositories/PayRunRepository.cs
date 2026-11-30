@@ -264,7 +264,7 @@ SELECT * FROM payrunemployees WHERE PayRunId = @Id ORDER BY EmployeeName;", new 
                 await transaction.RollbackAsync();
                 throw new PayRunAttemptConflictException(running.Id, running.Status);
             }
-            var employees = (await connection.QueryAsync<PayRunSourceEmployee>("SELECT e.Id FROM employees e WHERE " + EmployeeEmploymentRules.EligibleInMonth("e", "@PayPeriod") + " AND e.ClientId=@ClientId ORDER BY e.FirstName,e.LastName FOR UPDATE", new { request.ClientId, request.PayPeriod }, transaction)).ToList();
+            var employees = (await connection.QueryAsync<PayRunSourceEmployee>("SELECT e.Id FROM employees e WHERE " + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@PayPeriod") + " AND e.ClientId=@ClientId ORDER BY e.FirstName,e.LastName FOR UPDATE", new { request.ClientId, request.PayPeriod }, transaction)).ToList();
             var scopedEmployeeIds = await NormalizeRegularEmployeeScopeAsync(connection, transaction, request, employees);
             await AttendanceApprovalStore.RequireApprovedAsync(connection, transaction, request.ClientId, request.PayPeriod, scopedEmployeeIds);
             if (scopedEmployeeIds.Count == 0)
@@ -370,7 +370,8 @@ AND IS_FREE_LOCK(CONCAT('payroll:',MD5(DATABASE()),':',Id))=1", new { Minutes = 
         var runName = string.IsNullOrWhiteSpace(request.RunName) ? (runType == "Regular" ? "Regular payroll" : "Off-cycle payroll") : request.RunName.Trim();
 
         var setupJson = await PayrollDataTableStore.GetSetupJsonAsync(connection, transaction);
-        var employees = (await connection.QueryAsync<PayRunSourceEmployee>("SELECT e.*, c.Name AS ClientName, COALESCE(w.State,'') AS WorkState FROM employees e LEFT JOIN clients c ON c.Id = e.ClientId LEFT JOIN worklocations w ON w.Id = e.WorkLocationId WHERE " + EmployeeEmploymentRules.EligibleInMonth("e", "@PayPeriod") + " AND e.ClientId=@ClientId ORDER BY e.FirstName,e.LastName FOR UPDATE", new { request.ClientId, request.PayPeriod }, transaction)).ToList();
+        var employmentEligibility = runType == "Regular" ? EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@PayPeriod") : EmployeeEmploymentRules.EligibleInMonth("e", "@PayPeriod");
+        var employees = (await connection.QueryAsync<PayRunSourceEmployee>("SELECT e.*, c.Name AS ClientName, COALESCE(w.State,'') AS WorkState FROM employees e LEFT JOIN clients c ON c.Id = e.ClientId LEFT JOIN worklocations w ON w.Id = e.WorkLocationId WHERE " + employmentEligibility + " AND e.ClientId=@ClientId ORDER BY e.FirstName,e.LastName FOR UPDATE", new { request.ClientId, request.PayPeriod }, transaction)).ToList();
         var attendance = (await GetPayRunAttendanceAsync(connection, transaction, request.ClientId, request.PayPeriod)).ToDictionary(row => row.EmployeeId);
         foreach(var employee in employees)
             if(attendance.TryGetValue(employee.Id,out var input))employee.PayableOnlyAttendance=input.PayableOnlyEvidence;
@@ -519,10 +520,12 @@ SELECT LAST_INSERT_ID();", new { request.ClientId, ClientName = client.Name, req
     {
         await using var connection = CreateConnection();
         await connection.OpenAsync();
-        await using var transaction = preserveQueuedEvidence && request.AdjustmentIds.Count>0
+        var failedRetry = await HasFailedRetryProofAsync(connection, payRunId);
+        await using var transaction = failedRetry || preserveQueuedEvidence && request.AdjustmentIds.Count>0
             ? await connection.BeginTransactionAsync(System.Data.IsolationLevel.Serializable) : await connection.BeginTransactionAsync();
         var payRun = await connection.QueryFirstOrDefaultAsync<PayRun>("SELECT * FROM payruns WHERE Id=@PayRunId AND Status='Processing' FOR UPDATE", new { PayRunId = payRunId }, transaction);
         if (payRun is null) return null;
+        if (failedRetry) await RequireFailedRetryScopeAsync(connection, transaction, payRun, request);
         // Explicitly queued draft/failed attempts can calculate a new snapshot. Approved and paid runs cannot enter this path.
         if (!preserveQueuedEvidence)
             await connection.ExecuteAsync("DELETE FROM tax_computation_snapshots WHERE pay_run_id=@PayRunId", new { PayRunId = payRunId }, transaction);
@@ -537,7 +540,8 @@ SELECT LAST_INSERT_ID();", new { request.ClientId, ClientName = client.Name, req
 
         var runType = string.Equals(request.RunType, "Off Cycle", StringComparison.OrdinalIgnoreCase) ? "Off Cycle" : "Regular";
         var setupJson = await PayrollDataTableStore.GetSetupJsonAsync(connection, transaction);
-        var employees = (await connection.QueryAsync<PayRunSourceEmployee>("SELECT e.*, c.Name AS ClientName, COALESCE(w.State,'') AS WorkState FROM employees e LEFT JOIN clients c ON c.Id = e.ClientId LEFT JOIN worklocations w ON w.Id = e.WorkLocationId WHERE " + EmployeeEmploymentRules.EligibleInMonth("e", "@PayPeriod") + " AND e.ClientId=@ClientId ORDER BY e.FirstName,e.LastName FOR UPDATE", new { request.ClientId, request.PayPeriod }, transaction)).ToList();
+        var employmentEligibility = runType == "Regular" ? EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@PayPeriod") : EmployeeEmploymentRules.EligibleInMonth("e", "@PayPeriod");
+        var employees = (await connection.QueryAsync<PayRunSourceEmployee>("SELECT e.*, c.Name AS ClientName, COALESCE(w.State,'') AS WorkState FROM employees e LEFT JOIN clients c ON c.Id = e.ClientId LEFT JOIN worklocations w ON w.Id = e.WorkLocationId WHERE " + employmentEligibility + " AND e.ClientId=@ClientId ORDER BY e.FirstName,e.LastName FOR UPDATE", new { request.ClientId, request.PayPeriod }, transaction)).ToList();
         var attendance = (await GetPayRunAttendanceAsync(connection, transaction, request.ClientId, request.PayPeriod)).ToDictionary(row => row.EmployeeId);
         foreach(var employee in employees)
             if(attendance.TryGetValue(employee.Id,out var input))employee.PayableOnlyAttendance=input.PayableOnlyEvidence;
@@ -864,6 +868,15 @@ AND NOT EXISTS (
         var replaceTds = manualTds >= 0;
         var salaryDeductionCodes = salary.Where(row => IsDeductionCategory(row.Component.Category) && (row.EarnedOverride ?? row.Monthly) > 0).Select(row => row.Component.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var salaryDeductionStatutoryTypes = salary.Where(row => IsDeductionCategory(row.Component.Category) && (row.EarnedOverride ?? row.Monthly) > 0 && !string.IsNullOrWhiteSpace(row.Component.StatutoryType)).Select(row => row.Component.StatutoryType).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (employee.SalaryInputTemplateId is not null)
+            foreach (var line in salary.Where(row => IsDeductionCategory(row.Component.Category)))
+            {
+                // Current template lines own explicit zero as well as positive
+                // deductions; legacy personal defaults cannot restore old pay.
+                salaryDeductionCodes.Add(line.Component.Code);
+                if (!string.IsNullOrWhiteSpace(line.Component.StatutoryType) && !line.Component.StatutoryType.Equals("None", StringComparison.OrdinalIgnoreCase))
+                    salaryDeductionStatutoryTypes.Add(line.Component.StatutoryType);
+            }
         var combinedLevy = AuthoritativeCombinedLevy(employee,salary);
         var factor = totalWorkingDays == 0 || isSkipped ? 0 : (decimal)payableDays / totalWorkingDays;
         var lines = new List<object>();
@@ -1027,12 +1040,15 @@ AND NOT EXISTS (
     private static List<CalculatedPayrollComponent> CalculateConfiguredSalary(PayRunSourceEmployee employee, PayrollSetupData setup, int payrollDays, decimal? presentDays, decimal payableDays, List<PayrollSimulationLine>? trace = null)
     {
         ValidateTemplatePolicyLocations(employee);
+        if (employee.ManagedLocationContext is not null)
+            employee.LocationParts = BuildManagedLocationParts(employee, setup, payrollDays, presentDays, payableDays);
         if (employee.ReviewedProfessionalTax is not null && employee.LocationParts is not null)
             throw new InvalidOperationException("Reviewed period PT cannot replace effective location allocations.");
         if (!presentDays.HasValue) ValidatePayableOnlyCalculation(employee, setup, payrollDays, payableDays);
         ValidateSourcePayableTemplate(employee, setup);
         if (employee.LocationParts is not null)
             return CalculateLocationPartSalary(employee, setup, payrollDays, presentDays!.Value, payableDays, trace);
+        if (employee.LocationFormulas.Count > 0) setup = ManagedFormulaSetup(setup, employee.SalaryStructureId, employee.LocationFormulas);
         var salaryJson = employee.SalaryComponents.Count > 0 ? new Dictionary<string, decimal>(employee.SalaryComponents, StringComparer.OrdinalIgnoreCase) : JsonSerializer.Deserialize<Dictionary<string, decimal>>(employee.SalaryJson, new JsonSerializerOptions { NumberHandling = JsonNumberHandling.AllowReadingFromString }) ?? [];
         if (employee.ReviewedProfessionalTax is not null && (employee.LocationParts is not null || string.IsNullOrWhiteSpace(employee.SalaryStructureId)))
             throw new InvalidOperationException("Reviewed period PT requires one explicit ordinary salary assignment; effective location allocations cannot be replaced.");
@@ -1086,7 +1102,8 @@ AND NOT EXISTS (
             // stored, exposed, or permitted to resolve a PRESENT_DAYS formula.
             return CalculateStructureLines(setup.Components, structure, monthlyTarget, payrollDays, presentDays.GetValueOrDefault(), payableDays, employee.PfPolicyPeriod, overrides, trace: trace,
                 reviewedExtraDutyUnits: employee.PayableOnlyAttendance?.ReviewedExtraDutyUnits == true, reviewedProfessionalTax: employee.ReviewedProfessionalTax?.Amount, namedInputs: employee.NamedInputs,
-                reviewedSourceZeroCodes: employee.ReviewedProfessionalTax is { Version: 2, SourceZeroStatutoryColumns: { } zeros } ? zeros.Keys.ToHashSet(StringComparer.Ordinal) : null);
+                reviewedSourceZeroCodes: employee.ReviewedProfessionalTax is { Version: 2, SourceZeroStatutoryColumns: { } zeros } ? zeros.Keys.ToHashSet(StringComparer.Ordinal) : null, locationOperands: employee.LocationOperands,
+                locationFormulaIds: employee.LocationFormulas.Keys.ToHashSet(StringComparer.Ordinal));
         }
         if (employee.PfPolicyPeriod is not null)
             throw new InvalidOperationException("The published PF policy requires its salary template and a positive monthly salary base.");
@@ -1169,10 +1186,18 @@ AND NOT EXISTS (
                 r.DailyRate is decimal rate ? decimal.Round(rate * payableDays, 2) : r.Component.ProRata ? decimal.Round(r.Monthly * payableDays / payrollDays, 2) : r.Monthly)).ToList();
     }
 
-    private static List<CalculatedPayrollComponent> CalculateStructureLines(List<PayrollComponent> components, SalaryStructureSetup structure, decimal monthlyTarget, int payrollDays, decimal presentDays, decimal payableDays, PfPolicyPeriod? pfPeriod = null, Dictionary<string, decimal>? overrides = null, Dictionary<string, decimal>? storedAmounts = null, Dictionary<string, decimal>? inferredOverrides = null, List<PayrollSimulationLine>? trace = null, bool reviewedExtraDutyUnits = false, decimal? reviewedProfessionalTax = null, NamedFormulaInputContext? namedInputs = null, IReadOnlySet<string>? reviewedSourceZeroCodes = null)
+    private static List<CalculatedPayrollComponent> CalculateStructureLines(List<PayrollComponent> components, SalaryStructureSetup structure, decimal monthlyTarget, int payrollDays, decimal presentDays, decimal payableDays, PfPolicyPeriod? pfPeriod = null, Dictionary<string, decimal>? overrides = null, Dictionary<string, decimal>? storedAmounts = null, Dictionary<string, decimal>? inferredOverrides = null, List<PayrollSimulationLine>? trace = null, bool reviewedExtraDutyUnits = false, decimal? reviewedProfessionalTax = null, NamedFormulaInputContext? namedInputs = null, IReadOnlySet<string>? reviewedSourceZeroCodes = null, IReadOnlyDictionary<string, decimal>? locationOperands = null, IReadOnlySet<string>? locationFormulaIds = null)
     {
         var componentById = components.ToDictionary(component => component.Id);
         var values = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        if (locationOperands is not null)
+            foreach (var input in locationOperands)
+            {
+                if (!Regex.IsMatch(input.Key, @"\ALOCATION_[A-Z0-9_]+_(RATE|VALUE)\z") || input.Value < 0 || input.Value > 1_000_000_000m
+                    || components.Any(c => c.Code.Equals(input.Key, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("A location operand has an invalid or conflicting numeric definition.");
+                values.Add(input.Key, input.Value);
+            }
         if(namedInputs is not null)
         {
             if (ReportedPeriodCalculationContext.IsReported(namedInputs))
@@ -1206,14 +1231,14 @@ AND NOT EXISTS (
             if (!visiting.Add(line.ComponentId)) throw new InvalidOperationException($"Circular salary formula dependency: {component.Code}.");
             var type = FirstText(line.CalculationType, component.CalculationType);
             var normalizedType = NormalizeCalculationType(type);
-            if (normalizedType is "Formula" or "Residual / Balancing")
+            if (normalizedType is "Formula" or "Residual / Balancing" || normalizedType == "Daily Rate" && locationFormulaIds?.Contains(component.Id) == true)
             {
                 var formula = ComponentFormula(line, component);
                 var references = normalizedType == "Residual / Balancing" && !formula.Contains("SUM", StringComparison.OrdinalIgnoreCase)
                     ? new[] { FirstText(line.BaseComponent, component.BaseComponent, "GROSS").ToUpperInvariant() } : FormulaReferences(formula);
                 foreach (var token in references)
                 {
-                    if (KnownFormulaTokens.Contains(token) || token == "GROSS_EARNED" || namedInputs?.Values.ContainsKey(token)==true) continue;
+                    if (KnownFormulaTokens.Contains(token) || token == "GROSS_EARNED" || namedInputs?.Values.ContainsKey(token)==true || locationOperands?.ContainsKey(token)==true) continue;
                     var dependency = orderedLines.FirstOrDefault(other => other.component!.Code.Equals(token, StringComparison.OrdinalIgnoreCase) || other.component.Id == token)
                         ?? orderedLines.FirstOrDefault(other => other.component!.Code.Equals(BaseComponentToken(token), StringComparison.OrdinalIgnoreCase) || other.component.Id == BaseComponentToken(token));
                     if (dependency is null) throw new InvalidOperationException($"{component.Code}: reference {token} is not in this salary template.");
@@ -1256,14 +1281,20 @@ AND NOT EXISTS (
                     throw new InvalidOperationException($"{component.Code}: daily wages require valid attendance payable days and an earning component.");
                 var rateText = overrides?.TryGetValue(component.Id, out var suppliedRate) == true ? suppliedRate.ToString(CultureInfo.InvariantCulture)
                     : storedAmounts is not null && (storedAmounts.TryGetValue(component.Id, out var savedRate) || storedAmounts.TryGetValue(component.Code, out savedRate)) ? savedRate.ToString(CultureInfo.InvariantCulture) : formula;
+                var formulaRate = locationFormulaIds?.Contains(component.Id) == true;
+                if (formulaRate && Regex.IsMatch(formula, @"\b(PAYABLE_DAYS|PRESENT_DAYS|LOP_DAYS|GROSS_EARNED|EARNED_EARNINGS_BEFORE_THIS)\b|_EARNED\b", RegexOptions.IgnoreCase))
+                    throw new InvalidOperationException($"{component.Code}: enter a daily rate formula before attendance; payable days are multiplied once by the daily-pay calculation.");
                 if (!decimal.TryParse(rateText, NumberStyles.Number, CultureInfo.InvariantCulture, out var rate))
-                    throw new InvalidOperationException($"{component.Code}: enter a numeric daily rate.");
+                {
+                    if (!formulaRate) throw new InvalidOperationException($"{component.Code}: enter a numeric daily rate.");
+                    rate = EvaluateComponentFormula(effectiveComponent, formula, monthlyTarget, payrollDays, presentDays, payableDays, values);
+                }
                 if (storedAmounts is not null && (storedAmounts.TryGetValue(component.Id, out var storedRate) || storedAmounts.TryGetValue(component.Code, out storedRate)))
                 { rate = storedRate; inferredOverrides![component.Id] = storedRate; }
                 if (overrides?.TryGetValue(component.Id, out var personalRate) == true) rate = personalRate;
                 var hasEmployeeRate = overrides?.ContainsKey(component.Id) == true || storedAmounts is not null
                     && (storedAmounts.ContainsKey(component.Id) || storedAmounts.ContainsKey(component.Code));
-                if (rate < 0 || rate == 0 && !hasEmployeeRate)
+                if (rate < 0 || rate == 0 && !hasEmployeeRate && !formulaRate)
                     throw new InvalidOperationException($"{component.Code}: the configured daily rate must be positive. An employee rate may be zero.");
                 dailyRate = rate;
                 effectiveComponent = effectiveComponent with { ProRata = false };
@@ -2181,7 +2212,7 @@ FROM employees e
 LEFT JOIN (SELECT membership.employee_id,MIN(g.id) AS group_id FROM attendance_group_employees membership
 JOIN attendance_groups g ON g.id=membership.attendance_group_id AND g.client_id=@ClientId AND g.is_active=TRUE GROUP BY membership.employee_id) current_group ON current_group.employee_id=e.Id
 LEFT JOIN attendance_groups g ON g.id=current_group.group_id
-WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInMonth("e", "@PayPeriod") + " AND (@EmployeeId IS NULL OR e.Id=@EmployeeId)"+(selectedEmployeeIds is null?"":" AND e.Id IN @SelectedEmployeeIds"), new { ClientId = clientId, PayPeriod = payPeriod, EmployeeId = employeeId, SelectedEmployeeIds=selectedEmployeeIds }, transaction)).ToList();
+WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@PayPeriod") + " AND (@EmployeeId IS NULL OR e.Id=@EmployeeId)"+(selectedEmployeeIds is null?"":" AND e.Id IN @SelectedEmployeeIds"), new { ClientId = clientId, PayPeriod = payPeriod, EmployeeId = employeeId, SelectedEmployeeIds=selectedEmployeeIds }, transaction)).ToList();
         if (cycles.Count == 0) return monthlyRows.Count > 0 ? monthlyRows : legacyDaily;
         var ranges = cycles.ToDictionary(c => c.EmployeeId, c => CycleRangeFor(payPeriod, (int)c.StartDay, (int)c.EndDay));
         var resolved = await WeeklyOffAttendanceService.ResolveAsync(connection, transaction, clientId, cycles.Select(c => c.EmployeeId).ToArray(), ranges.Values.Min(r => r.Start), ranges.Values.Max(r => r.End));
@@ -2429,9 +2460,14 @@ LIMIT 1;", new { request.ClientId, GroupIds = groupIds }, transaction) ?? string
         // Keep the source of dated amounts available for validating reviewed period evidence.
         [JsonIgnore] public string? SalaryInputTemplateId { get; set; }
         [JsonIgnore] public bool UsesExplicitTemplateInputs => IsBulkSalaryInput || SalaryInputTemplateId is not null;
+        [JsonIgnore] public bool UsesMatchingSalaryHistory => SalaryInputTemplateId is null || SalaryInputTemplateId == SalaryStructureId;
         [JsonIgnore] public PfPolicyPeriod? PfPolicyPeriod { get; set; }
         [JsonIgnore] public PayrollAttendanceSnapshot? AttendancePolicySnapshot { get; set; }
         [JsonIgnore] public PayrollLocationPartPeriod? LocationParts { get; set; }
+        [JsonIgnore] public ManagedLocationSalaryContext? ManagedLocationContext { get; set; }
+        [JsonIgnore] public string ManagedLocationMonth { get; set; } = "";
+        [JsonIgnore] public Dictionary<string, decimal> LocationOperands { get; set; } = [];
+        [JsonIgnore] public Dictionary<string, string> LocationFormulas { get; set; } = [];
 
         public string ClientName { get; set; } = string.Empty;
         public string WorkState { get; set; } = string.Empty;
@@ -2487,7 +2523,7 @@ LEFT JOIN attendance_groups g ON g.id=current_group.group_id
 WHERE e.ClientId=@ClientId AND e.Id IN @EmployeeIds", new { ClientId = clientId, PayPeriod = payPeriod, EmployeeIds = employeeIds }, transaction)).ToDictionary(c => c.EmployeeId);
         foreach (var employee in employees)
         {
-            if(employee.LocationParts is { } allocation)
+            if(employee.LocationParts is { ManagedRules: false } allocation)
             {
                 var allocationStructures=allocation.Parts.Select(part=>part.SalaryStructureId).ToHashSet(StringComparer.Ordinal);
                 if(allVersions.Any(version=>version.Status=="Published"&&allocationStructures.Contains(version.SalaryStructureId)
@@ -2514,11 +2550,14 @@ WHERE e.ClientId=@ClientId AND e.Id IN @EmployeeIds", new { ClientId = clientId,
             throw new InvalidOperationException("Date-split PF requires dated attendance. Payable-only source totals with unknown actual presence cannot establish the split.");
         var first = splitEmployees.Min(e => e.PfPolicyPeriod!.Start).ToDateTime(TimeOnly.MinValue);
         var last = splitEmployees.Max(e => e.PfPolicyPeriod!.End).ToDateTime(TimeOnly.MinValue);
-        var resolved = await WeeklyOffAttendanceService.ResolveAsync(connection, transaction, clientId, splitEmployees.Select(e => e.Id).ToArray(), first, last);
+        var managedPfDays=splitEmployees.ToDictionary(e=>e.Id,e=>ManagedPfAttendance(e,e.PfPolicyPeriod!));
+        var fallbackIds=splitEmployees.Where(e=>managedPfDays[e.Id] is null).Select(e=>e.Id).ToArray();
+        var resolved = fallbackIds.Length>0?await WeeklyOffAttendanceService.ResolveAsync(connection, transaction, clientId, fallbackIds, first, last):null;
         foreach (var employee in splitEmployees)
         {
             var period = employee.PfPolicyPeriod!;
-            var days = resolved.Days.Where(d => d.EmployeeId == employee.Id && DateOnly.FromDateTime(d.Date) >= period.Start && DateOnly.FromDateTime(d.Date) <= period.End).ToArray();
+            if(managedPfDays[employee.Id] is {} recorded){employee.PfPolicyPeriod=period with{Days=recorded};continue;}
+            var days = resolved!.Days.Where(d => d.EmployeeId == employee.Id && DateOnly.FromDateTime(d.Date) >= period.Start && DateOnly.FromDateTime(d.Date) <= period.End).ToArray();
             if (days.Any(d => d.Pending)) throw new InvalidOperationException($"Date-split PF for {employee.EmployeeCode} has unresolved weekly-off attendance. Resolve the neighboring attendance before payroll.");
             employee.PfPolicyPeriod = period with { Days = days.Select(d => new PfPolicyAttendanceDay(DateOnly.FromDateTime(d.Date), d.PayableValue, d.Status, d.RuleVersionId)).ToArray() };
         }
@@ -2603,7 +2642,7 @@ LEFT JOIN (
                 if (employee.SalaryComponents.Count == 0 && !basicPay.IsBulkSalaryInput && !templatePolicies.ContainsKey(employee.Id))
                     employee.SalaryComponents = salaryRows.GetValueOrDefault(employee.Id) ?? [];
             }
-            if (templatePolicies.TryGetValue(employee.Id, out var policy))
+            if (templatePolicies.TryGetValue(employee.Id, out var policy) && !string.IsNullOrWhiteSpace(policy))
             {
                 if (employeesWithOtherSalaryPeriods.Contains(employee.Id))
                 {
@@ -2632,10 +2671,11 @@ LEFT JOIN (
             employee.BankAccountNo = payment.BankAccountNo;
             employee.IfscCode = payment.IfscCode;
         }
-        await LoadLocationPartPeriodsAsync(connection, transaction, employees, payPeriod);
+        await LoadLocationPartPeriodsAsync(connection, transaction, employees, payPeriod, preferCurrentTemplateInputs: applyTemplatePolicy);
         await LoadHistoricalNamedInputsAsync(connection,transaction,employees,payPeriod);
         await LoadReportedPeriodInputsAsync(connection,transaction,employees,payPeriod);
         if (loadReviewedProfessionalTax) await LoadReviewedProfessionalTaxAsync(connection, transaction, employees, payPeriod);
+        if (applyTemplatePolicy) await LoadManagedLocationSalaryContextAsync(connection, transaction, employees, payPeriod);
     }
 
     private static DateTime PayPeriodStart(string payPeriod) =>

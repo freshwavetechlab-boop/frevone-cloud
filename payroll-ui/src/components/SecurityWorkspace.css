@@ -1,0 +1,37 @@
+/* Security uses the same persistent shell slots as the other workspaces. */
+#security-client-controls:empty,
+#security-view-controls:empty,
+#security-page-controls:empty { display: none; }
+#security-client-controls { min-width: 0; max-width: 100%; }
+.security-header-client { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.security-header-client > span { color: var(--hrms-text-muted, #64748b); font-size: 12px; font-weight: 600; }
+.security-header-client .ant-select { width: min(410px, 36vw); min-width: 220px; }
+#security-page-controls { margin-left: auto; min-width: 0; }
+.security-header-actions { justify-content: flex-end; }
+.security-header-actions .settings-upload-action { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 1px solid var(--hrms-line, #d8dee9); border-radius: 7px; background: #fff; cursor: pointer; font-size: 12px; }
+.security-header-actions .settings-upload-action input { display: none; }
+.security-header-actions .settings-upload-action.disabled { color: #a3aab7; background: #f5f5f5; cursor: not-allowed; }
+.hrms-content:has(> .hrms-page-body > .security-workspace) { display: flex; overflow: hidden; }
+.hrms-content:has(> .hrms-page-body > .security-workspace) > .hrms-page-body,
+.security-module.security-workspace { display: flex !important; flex-direction: column; flex: 1; min-width: 0; min-height: 0; max-width: none !important; }
+.security-workspace > .security-page-stack { display: flex; flex-direction: column; flex: 1; gap: 12px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.security-workspace .security-page-stack > * { flex-shrink: 0; }
+.security-workspace .security-table-head { min-height: 0 !important; align-items: center !important; }
+.security-workspace .security-table-head > div:first-child { flex: 0 1 auto !important; width: auto !important; height: auto !important; min-width: 0; align-content: start; }
+.security-workspace-users .security-user-directory-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.security-workspace-users .security-user-directory-panel > .ant-card-body { display: flex !important; flex-direction: column; flex: 1; min-height: 0 !important; height: 100% !important; }
+.security-workspace .table-fill-height { flex: 1 !important; }
+.security-workspace-audit > .security-page-stack,
+.security-workspace-audit .security-table-panel,
+.security-workspace-audit .security-table-panel > .ant-card-body { display: flex !important; flex-direction: column; flex: 1; min-height: 0 !important; overflow: hidden; }
+.security-workspace-audit .security-table-panel > .ant-card-body { height: 100% !important; }
+.security-workspace .security-directory-head { margin-bottom: 8px !important; }
+@media (max-width: 900px) {
+  .security-header-client .ant-select { width: min(410px, 65vw); min-width: 180px; }
+}
+@media (max-width: 600px) {
+  #security-page-controls { width: 100%; margin-left: 0; }
+  .security-header-actions { justify-content: flex-start; gap: 6px !important; }
+  .security-header-client .ant-select { min-width: 0; width: min(300px, 65vw); }
+  .security-workspace .security-role-overview-grid { grid-template-columns: minmax(0, 1fr); }
+}

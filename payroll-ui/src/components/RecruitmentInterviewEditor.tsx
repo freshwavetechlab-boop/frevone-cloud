@@ -23,7 +23,7 @@ type CommonProps = {
   standalone?: boolean
   onCreateStandaloneApplication?: (input: { fullName: string; email: string; phone: string; positionId: number }) => Promise<RecruitmentCandidateApplication | null>
   onClose: () => void
-  onSaved: () => void | Promise<void>
+  onSaved: (interview?: RecruitmentInterview) => void | Promise<void>
 }
 
 type ScheduleProps = CommonProps & {
@@ -256,7 +256,7 @@ function ScheduleEditor({ open, interview, initialApplicationId = 0, initialStar
       await sendInterviewInvite(response.data.id)
     }
     setSaving(false)
-    await onSaved()
+    await onSaved(response.data || undefined)
     onClose()
     if (internalDelivery && !recordingDecision && response.data?.id) navigate(`/recruitment/interview-session/${response.data.id}`)
   }
@@ -412,7 +412,7 @@ function FeedbackEditor({ open, interview, panelUsers, onClose, onSaved, readOnl
     setRows(await getInterviewFeedback(interview.id))
     window.dispatchEvent(new Event('hrms:actions-changed'))
     resetForm()
-    await onSaved()
+    await onSaved(interview)
   }
 
   return <RecruitmentEditorDrawer

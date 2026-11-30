@@ -39,6 +39,16 @@ playwright-e2e/
 Payroll.API/App_Data/
 Payroll.API/.codex-*/
 
+# Local attendance/payroll verification files and private workbook evidence
+/outputs/attendance-views-ui/
+/outputs/failed-retry-verification/
+/outputs/nhidcl-location-browser-demo/
+/outputs/workflow-verification/
+/outputs/work-location-category-verification/
+/outputs/monthly-attendance-verification/
+/outputs/attendance-header-layout-ui/
+/outputs/client-list-verification/
+
 # IDE
 .vs/
 .vscode/

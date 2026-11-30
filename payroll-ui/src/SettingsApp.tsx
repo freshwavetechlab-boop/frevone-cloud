@@ -1,7 +1,9 @@
-import { clientChoice, clientSelectProps } from './components/ClientOption'
+import { clientChoice, clientSelectProps, ClientOptionLabel } from './components/ClientOption'
+import ClientMetadataProvider from './components/ClientMetadataProvider'
 import { Fragment, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { AppstoreOutlined, BankOutlined, BellOutlined, DownOutlined, LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, SearchOutlined, UserOutlined } from '@ant-design/icons'
+import { AgenticModeButton, AgenticModeProvider } from './components/agentic/AgenticModeProvider'
 import { Avatar, Badge, Button, Dropdown, Input, Menu, Select, Space, Tooltip, message } from 'antd'
 import type { MenuProps } from 'antd'
 import AppIcon from './components/AppIcon'
@@ -17,6 +19,7 @@ import NotificationSettings from './components/NotificationSettings'
 import AiIntegrationSettings from './components/AiIntegrationSettings'
 import AttendanceApiIntegrator from './components/AttendanceApiIntegrator'
 import { recruitmentDashboardAccess } from './utils/recruitmentDashboardAccess'
+import { navigationIsVisible, navigationVisibleRoutes } from './utils/navigationVisibility'
 import { appSettingsMenus, leaveAttendanceMenus, org0, reportingMenus, securityMenus, settingsMenus, workflowMenus } from './data/payrollDefaults'
 import DashboardPage, { type DashboardView } from './pages/DashboardPage'
 import ExcelPayslipDashboard from './pages/ExcelPayslipDashboard'
@@ -316,7 +319,10 @@ export default function SettingsApp() {
   const selectedClientAccess = isSelectedClientUser(currentUser)
   const assignedClientKey = assignedClients(currentUser).join(',')
   const excelAdminAccess = isUnrestrictedClientAdmin(currentUser)
-  const permittedReportItems = (menu: ReportingMenu) => reportItems(menu).filter(report => canOpenReport(permissions, menu, report.code, excelAdminAccess))
+  const hiddenNavigationIds = currentUser?.hiddenNavigationIds
+  const navigationVisible = (id: string) => navigationIsVisible(hiddenNavigationIds, id)
+  const authorizedReportItems = (menu: ReportingMenu) => reportItems(menu).filter(report => canOpenReport(permissions, menu, report.code, excelAdminAccess))
+  const permittedReportItems = (menu: ReportingMenu) => authorizedReportItems(menu).filter(report => navigationVisible(`/reports/${slug(menu)}?report=${slug(report.name)}`))
   const hasAnyPermission = (...codes: string[]) => codes.some(code => grantedPermissions.has(code))
   const clientScopedAdmin = selectedClientAccess || Boolean(currentUser?.clientId && !grantedPermissions.has('security.manage'))
   const canManageApps = !selectedClientAccess && currentUser?.clientId == null && hasAnyPermission('settings.manage')
@@ -333,7 +339,7 @@ export default function SettingsApp() {
     window.addEventListener('focus', refresh)
     return () => { active = false; window.removeEventListener('hrms:actions-changed', refresh); window.removeEventListener('focus', refresh) }
   }, [currentUser?.id])
-  const canAccessModule = (code: ModuleCode | 'Reports') => {
+  const canUseModule = (code: ModuleCode | 'Reports') => {
     if (code === 'Dashboard') return true
     if (code === 'Employees') return hasAnyPermission('employees.view', 'employees.manage')
     if (code === 'Payroll') return hasAnyPermission('payroll.run', 'payroll.approve', 'payroll.payments')
@@ -345,7 +351,7 @@ export default function SettingsApp() {
     if (code === 'Reports') return hasReportWorkspace(permissions)
     return false
   }
-  const visibleModules = modules.filter(module => canAccessModule(module.code))
+  const canAccessModule = (code: ModuleCode | 'Reports') => canUseModule(code) && navigationVisible(`module:${code}`) && navigationVisibleRoutes(hiddenNavigationIds, `module:${code}`).length > 0
   const sidebarRef = useRef<HTMLElement | null>(null)
   const canManageStatutory = Boolean(session?.user.permissions.includes('tax.statutory.manage'))
   const canViewEmployeeCommunication = Boolean(session?.user.permissions.includes('employee.communication.view'))
@@ -373,12 +379,14 @@ export default function SettingsApp() {
     : recruitmentView === 'MoM & Negotiation' && recruitmentQuery.get('section') === 'negotiation' ? 'section=negotiation'
     : recruitmentView === 'Requisitions' && requestNavigation?.workflowEnabled !== false && recruitmentQuery.get('status') === 'pending' ? 'status=pending' : ''
   const recruitmentNavKey = (item: RecruitmentNavigationLeaf) => slug(item.view) + (item.query ? '?' + item.query : '')
-  const recruitmentMenuItems = (items: RecruitmentNavigationItem[]): NonNullable<MenuProps['items']> => items
-    .filter(item => !('view' in item) || item.query !== 'status=pending' || requestNavigation?.workflowEnabled !== false)
-    .map(item => 'view' in item ? {
-      key: recruitmentNavKey(item),
-      label: menuLabel(item.label + (item.view === 'Open Positions' && requestNavigation ? ' (' + requestNavigation.openPositions + ')' : item.query === 'status=pending' && requestNavigation ? ' (' + requestNavigation.pendingApproval + ')' : ''), item.icon),
-    } : { key: 'recruitment-' + item.key, label: menuLabel(item.label, item.icon), children: recruitmentMenuItems(item.children) })
+  const recruitmentMenuItems = (items: RecruitmentNavigationItem[]): NonNullable<MenuProps['items']> => items.flatMap<NonNullable<MenuProps['items']>[number]>(item => {
+    if ('view' in item) {
+      if (!navigationVisible(`/recruitment/${slug(item.view)}${item.query ? '?' + item.query : ''}`) || item.query === 'status=pending' && requestNavigation?.workflowEnabled === false) return []
+      return [{ key: recruitmentNavKey(item), label: menuLabel(item.label + (item.view === 'Open Positions' && requestNavigation ? ' (' + requestNavigation.openPositions + ')' : item.query === 'status=pending' && requestNavigation ? ' (' + requestNavigation.pendingApproval + ')' : ''), item.icon) }]
+    }
+    const children = recruitmentMenuItems(item.children)
+    return navigationVisible(`group:recruitment:${item.key}`) && children.length ? [{ key: 'recruitment-' + item.key, label: menuLabel(item.label, item.icon), children }] : []
+  })
   const securityAppSettingsTab: AppSettingsTab | null = routeParts[0] === 'security' && routeParts[1] === 'app-settings'
     ? fromSlug(appSettingsMenus, routeParts[2], 'ESS Settings')
     : null
@@ -395,6 +403,37 @@ export default function SettingsApp() {
     if (routeParts[0] === 'settings') return 'Settings'
     return 'Dashboard'
   })()
+  const moduleForDestination = (destination: string): ModuleCode => destination.startsWith('/recruitment/') ? 'TalentAcquisition'
+    : destination.startsWith('/employees/') ? 'Employees' : destination.startsWith('/payroll/') || destination.startsWith('/pay-runs/') ? 'Payroll'
+      : destination.startsWith('/settings/') ? 'Settings' : destination.startsWith('/security/') ? 'Security'
+        : destination.startsWith('/reports/') ? 'Reports' : destination.startsWith('/workflows/') ? 'Workflows'
+          : destination === '/attendance' ? 'LeaveAttendance' : 'Dashboard'
+  const canUseDestination = (destination: string) => {
+    if (!navigationVisible(destination)) return false
+    if (destination === '/tasks') return true
+    const code = moduleForDestination(destination)
+    if (!canUseModule(code)) return false
+    if (destination.startsWith('/reports/')) return reportingMenus.some(menu => permittedReportItems(menu).some(report => destination === `/reports/${slug(menu)}?report=${slug(report.name)}`))
+    if (destination.startsWith('/security/apps/')) return canManageApps
+    if (destination.startsWith('/security/app-settings/')) return canManageSecurity && !clientScopedAdmin && (!destination.endsWith('/engine-monitor') || isSuperAdmin)
+    if (destination.startsWith('/security/')) return canManageSecurity && (!destination.endsWith('/audit') || grantedPermissions.has('audit.view'))
+    if (destination === '/employees/communications') return canViewEmployeeCommunication
+    if (destination === '/payroll/tax-profile') return hasAnyPermission('employees.view', 'employees.manage')
+    if (destination.startsWith('/settings/')) {
+      if (billingOnly) return destination === '/settings/client-billing-configuration'
+      if (destination === '/settings/statutory-setup' && !canManageStatutory) return false
+      if (integrationMenus.some(item => destination === `/settings/${slug(item)}`)) return false
+      if (clientScopedAdmin) return destination.startsWith('/settings/leave-attendance/') || ['/settings/salary-templates', '/settings/payslip-templates', '/settings/work-locations'].includes(destination)
+    }
+    if (destination.startsWith('/workflows/') && !hasAnyPermission('workflow.manage')) return destination === '/workflows/api-catalog'
+    if (destination.startsWith('/recruitment/') && interviewOnly) return destination === '/recruitment/interviews'
+    if (destination === '/dashboard/excel-payslips') return excelAdminAccess && hasAnyPermission('reports.view', 'reports.payroll.view')
+    return true
+  }
+  const firstVisibleDestination = (moduleCode?: ModuleCode) => (moduleCode ? [moduleCode] : modules.map(module => module.code))
+    .filter(code => canAccessModule(code)).flatMap(code => navigationVisibleRoutes(hiddenNavigationIds, `module:${code}`)).find(canUseDestination)
+  const visibleModules = modules.filter(module => canAccessModule(module.code) && navigationVisibleRoutes(hiddenNavigationIds, `module:${module.code}`).some(canUseDestination))
+  const hiddenNavigationKey = hiddenNavigationIds?.join('|') || ''
   const routeIsTasks = routeParts[0] === 'tasks'
   const initialModule: ModuleCode = routeIsTasks ? 'Dashboard' : routeModule
   const [tab, setActiveTab] = useState<SettingsTab>(savedTab && settingsMenus.includes(savedTab) && (savedTab !== 'Statutory Setup' || canManageStatutory) ? savedTab : 'Organization')
@@ -431,15 +470,16 @@ export default function SettingsApp() {
     void getClients(true, true).then(rows => { if (active) setAssignedClientOptions(rows.filter(row => allowed.has(row.id) && row.isActive)) }).finally(() => { if (active) setAssignedClientLoading(false) })
     return () => { active = false }
   }, [selectedClientAccess, assignedClientKey, currentUser?.id, currentUser?.clientId])
-  const activeModule = visibleModules.find(module => module.code === mainModule) ?? modules[0]
+  const activeModule = visibleModules.find(module => module.code === mainModule) ?? modules.find(module => module.code === mainModule) ?? modules[0]
   const dashboardAccess = [...(currentUser?.dashboardAccess?.length ? currentUser.dashboardAccess : fallbackDashboardAccess)]
     .filter(item => item.code !== excelDashboardAccess.code || excelAdminAccess && hasAnyPermission('reports.view', 'reports.payroll.view'))
   if (excelAdminAccess && hasAnyPermission('reports.view', 'reports.payroll.view') && !dashboardAccess.some(item => item.code === excelDashboardAccess.code)) dashboardAccess.push(excelDashboardAccess)
   const talentAccess = recruitmentDashboardAccess(currentUser?.permissions || [])
   if ((talentAccess.positions || talentAccess.cases || talentAccess.requisitions || talentAccess.applications || talentAccess.interviews || talentAccess.offers) && !dashboardAccess.some(item => item.code === talentDashboardAccess.code)) dashboardAccess.push(talentDashboardAccess)
-  if (!dashboardAccess.length) dashboardAccess.push(...fallbackDashboardAccess)
+  for (let index = dashboardAccess.length - 1; index >= 0; index--) if (!navigationVisible(dashboardAccess[index].route)) dashboardAccess.splice(index, 1)
+  if (!dashboardAccess.length && !hiddenNavigationKey) dashboardAccess.push(...fallbackDashboardAccess)
   dashboardAccess.sort((left, right) => left.sortOrder - right.sortOrder)
-  const activeDashboard = dashboardAccess.find(item => item.code === (mainModule === 'TalentAcquisition' ? talentDashboardAccess.code : isExcelDashboard ? excelDashboardAccess.code : dashboardView)) ?? dashboardAccess[0]
+  const activeDashboard = dashboardAccess.find(item => item.code === (mainModule === 'TalentAcquisition' ? talentDashboardAccess.code : isExcelDashboard ? excelDashboardAccess.code : dashboardView)) ?? dashboardAccess[0] ?? { code: 'profile', name: 'My Profile', route: '/profile', description: '', sortOrder: 0 }
   const dashboardMenu: MenuProps = {
     items: dashboardAccess.map(item => ({ key: item.code, label: <div className="dashboard-switch-item"><strong>{item.name}</strong><small>{item.description}</small></div> })),
     selectedKeys: [activeDashboard.code],
@@ -555,6 +595,14 @@ export default function SettingsApp() {
   useEffect(() => {
     const parts = routeLocation.pathname.split('/').filter(Boolean)
     const tabSlug = parts.at(-1)
+    // Visibility shapes entry points only; legitimate feature/dependency links
+    // continue using the existing permission checks below.
+    if (hiddenNavigationKey && (!parts.length || parts[0] === 'dashboard' && parts.length === 1 && !navigationVisible('/dashboard'))) {
+      const requestedModule = new URLSearchParams(routeLocation.search).get('workspace')
+      const startModule = modules.find(module => module.code === requestedModule)?.code
+      navigate((startModule ? firstVisibleDestination(startModule) : undefined) || firstVisibleDestination() || '/profile', { replace: true })
+      return
+    }
     if (parts[0] === 'dashboard' && parts[1] === 'excel-payslips' && !excelAdminAccess) { navigate('/dashboard', { replace: true }); return }
 
     if (parts[0] === 'tasks') {
@@ -589,7 +637,7 @@ export default function SettingsApp() {
       return
     }
     if (parts[0] === 'recruitment') {
-      if (!canAccessModule('TalentAcquisition')) {
+      if (!canUseModule('TalentAcquisition')) {
         navigate('/dashboard', { replace: true })
         return
       }
@@ -630,11 +678,12 @@ export default function SettingsApp() {
     }
     if (parts[0] === 'reports') {
       const requestedTab = fromSlug(reportingMenus, tabSlug, 'Payroll Reports')
-      const nextTab = permittedReportItems(requestedTab).length ? requestedTab : reportingMenus.find(menu => permittedReportItems(menu).length)
-      if (!nextTab) { navigate('/dashboard', { replace: true }); return }
-      const reports = permittedReportItems(nextTab)
       const reportSlug = new URLSearchParams(routeLocation.search).get('report') || ''
-      const nextReport = reports.find(report => slug(report.name) === reportSlug) ?? reports[0]
+      const explicitReport = reportSlug ? authorizedReportItems(requestedTab).find(report => slug(report.name) === reportSlug || report.code === reportSlug) : undefined
+      const nextTab = explicitReport || permittedReportItems(requestedTab).length ? requestedTab : reportingMenus.find(menu => permittedReportItems(menu).length)
+      if (!nextTab) { navigate(hiddenNavigationKey ? firstVisibleDestination() || '/profile' : '/dashboard', { replace: true }); return }
+      const reports = permittedReportItems(nextTab)
+      const nextReport = explicitReport ?? reports[0]
       setReportingTab(nextTab)
       setReportingReport(nextReport)
       localStorage.setItem('payroll.reportingTab', nextTab)
@@ -642,7 +691,7 @@ export default function SettingsApp() {
       return
     }
     if (parts[0] === 'workflows') {
-      if (!canAccessModule('Workflows')) {
+      if (!canUseModule('Workflows')) {
         navigate('/dashboard', { replace: true })
         return
       }
@@ -738,7 +787,7 @@ export default function SettingsApp() {
       return
     }
     setMainModule('Dashboard')
-  }, [canManageStatutory, canViewEmployeeCommunication, clientScopedAdmin, isSuperAdmin, excelAdminAccess, permissionsKey, navigate, routeLocation.pathname, routeLocation.search])
+  }, [canManageStatutory, canViewEmployeeCommunication, clientScopedAdmin, isSuperAdmin, excelAdminAccess, permissionsKey, hiddenNavigationKey, navigate, routeLocation.pathname, routeLocation.search])
 
   useEffect(() => {
     if (!navOpen) return
@@ -752,7 +801,7 @@ export default function SettingsApp() {
       if (activeRect.bottom > navRect.bottom - 8) nav.scrollTop += activeRect.bottom - navRect.bottom + 8
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [leaveAttendanceOpen, navOpen, payrollSetupOpen, reportingTab, routeLocation.pathname, routeLocation.search, securityAppSettingsOpen])
+  }, [integrationsOpen, leaveAttendanceOpen, navOpen, payrollSetupOpen, reportingTab, routeLocation.pathname, routeLocation.search, securityAppSettingsOpen])
 
   const navigateFromMenu = (action: () => void) => {
     action()
@@ -761,10 +810,10 @@ export default function SettingsApp() {
   }
 
   const menuLink = (to: string, label: string, active: boolean, action: () => void, detail?: string, icon?: IconName | null) =>
-    <Link {...navAttrs(label)} className={active ? 'active' : ''} to={to} onClick={event => {
+    navigationVisible(to) ? <Link {...navAttrs(label)} className={active ? 'active' : ''} to={to} onClick={event => {
       if (menuClickIsNewTabIntent(event)) return
       navigateFromMenu(action)
-    }}>{menuContent(label, detail, icon === undefined ? menuIcon(label) : icon)}</Link>
+    }}>{menuContent(label, detail, icon === undefined ? menuIcon(label) : icon)}</Link> : null
 
   const toggleNavGroup = (key: string, action: () => void) => {
     if (!navOpen) {
@@ -777,7 +826,7 @@ export default function SettingsApp() {
 
   const openTasks = () => { setShowMyTasks(true); navigate('/tasks') }
   const setTab = (nextTab: SettingsTab) => { setShowMyTasks(false); setSettingsSection('General'); localStorage.setItem('payroll.module', 'Settings'); localStorage.setItem('payroll.tab', nextTab); setActiveTab(nextTab); navigate(`/settings/${slug(nextTab)}`) }
-  const setModule = (nextModule: ModuleCode) => { setShowMyTasks(false); localStorage.setItem('payroll.module', nextModule); setMainModule(nextModule); navigate(nextModule === 'Security' && !canManageSecurity ? '/security/apps/notifications' : modulePaths[nextModule]) }
+  const setModule = (nextModule: ModuleCode) => { setShowMyTasks(false); localStorage.setItem('payroll.module', nextModule); setMainModule(nextModule); navigate(hiddenNavigationKey ? firstVisibleDestination(nextModule) || '/profile' : nextModule === 'Security' && !canManageSecurity ? '/security/apps/notifications' : modulePaths[nextModule]) }
   const setPayrollModuleTab = (nextTab: PayrollTab) => { localStorage.setItem('payroll.payrollTab', nextTab); setPayrollTab(nextTab); setShowMyTasks(false); setMainModule('Payroll'); navigate(nextTab === 'Adjustments' ? '/payroll/adjustments' : nextTab === 'Off-cycle Run' ? '/payroll/off-cycle' : nextTab === 'Employee Tax Profile' ? '/payroll/tax-profile' : nextTab === 'Travel Advances' ? '/payroll/travel-advances' : '/payroll/regular') }
   const setEmployeeModuleTab = (nextTab: EmployeeTab) => { setEmployeeTab(nextTab); setShowMyTasks(false); setMainModule('Employees'); navigate(nextTab === 'Org Structure' ? '/employees/org-structure' : nextTab === 'Employee Communication' ? '/employees/communications' : '/employees/master') }
   const setRecruitmentModuleView = (nextView: RecruitmentPageView, query = '') => { setShowMyTasks(false); setMainModule('TalentAcquisition'); localStorage.setItem('payroll.module', 'TalentAcquisition'); const params = new URLSearchParams(query); const client = recruitmentQuery.get('clientId'); if (client) params.set('clientId', client); navigate(`/recruitment/${slug(nextView)}${params.size ? '?' + params.toString() : ''}`) }
@@ -797,6 +846,9 @@ export default function SettingsApp() {
     if (mainModule === 'Settings') {
       if (billingOnly) return menuLink('/settings/client-billing-configuration', 'Client Billing Configuration', true, () => setTab('Client Billing Configuration'), 'Billing')
       const settingsGroup = (label: string, key: string, icon: IconName, open: boolean, active: boolean, toggle: () => void, children: React.ReactNode) => {
+        const groupId = key === 'settings-leave-attendance' ? 'group:settings:leave-attendance' : 'group:settings:payroll-setup'
+        const paths = key === 'settings-leave-attendance' ? leaveAttendanceMenus.map(item => `/settings/leave-attendance/${slug(item)}`) : payrollSetupMenus.map(item => `/settings/${slug(item)}`)
+        if (!navigationVisible(groupId) || !paths.some(navigationVisible)) return null
         const expanded = navOpen ? open : collapsedFlyout === key
         return <div className={`settings-nav-group flyout-align-end ${expanded ? 'expanded' : ''} ${collapsedFlyout === key ? 'flyout-open' : ''}`}>
           <button {...navAttrs(label)} type="button" className={active ? 'active' : ''} aria-expanded={expanded}
@@ -831,7 +883,7 @@ export default function SettingsApp() {
     if (mainModule === 'Payroll') return <>
       {tasks}
       {menuLink('/payroll/adjustments', 'Adjustments', !isPayHistory && payrollTab === 'Adjustments', () => setPayrollModuleTab('Adjustments'), 'Variable pay')}
-      <div className={`settings-nav-group expanded ${collapsedFlyout === 'payroll-run' ? 'flyout-open' : ''}`}><button {...navAttrs('Pay Run')} className={!isPayHistory && ['Regular Run', 'Off-cycle Run'].includes(payrollTab) ? 'active' : ''} type="button" onClick={() => toggleNavGroup('payroll-run', () => undefined)}>{menuLabel('Pay Run', null)}</button><div className="settings-nav-submenu">{menuLink('/payroll/regular', 'Regular Run', !isPayHistory && payrollTab === 'Regular Run', () => setPayrollModuleTab('Regular Run'), undefined, 'run')}{menuLink('/payroll/off-cycle', 'Off-cycle Run', !isPayHistory && payrollTab === 'Off-cycle Run', () => setPayrollModuleTab('Off-cycle Run'), undefined, 'offcycle')}</div></div>
+      {navigationVisible('group:payroll:pay-run') && ['/payroll/regular', '/payroll/off-cycle'].some(navigationVisible) && <div className={`settings-nav-group expanded ${collapsedFlyout === 'payroll-run' ? 'flyout-open' : ''}`}><button {...navAttrs('Pay Run')} className={!isPayHistory && ['Regular Run', 'Off-cycle Run'].includes(payrollTab) ? 'active' : ''} type="button" onClick={() => toggleNavGroup('payroll-run', () => undefined)}>{menuLabel('Pay Run', null)}</button><div className="settings-nav-submenu">{menuLink('/payroll/regular', 'Regular Run', !isPayHistory && payrollTab === 'Regular Run', () => setPayrollModuleTab('Regular Run'), undefined, 'run')}{menuLink('/payroll/off-cycle', 'Off-cycle Run', !isPayHistory && payrollTab === 'Off-cycle Run', () => setPayrollModuleTab('Off-cycle Run'), undefined, 'offcycle')}</div></div>}
       {hasAnyPermission('employees.view', 'employees.manage') && menuLink('/payroll/tax-profile', 'Employee Tax Profile', !isPayHistory && payrollTab === 'Employee Tax Profile', () => setPayrollModuleTab('Employee Tax Profile'), 'TDS profile')}
       {menuLink('/payroll/travel-advances', 'Travel Advances', !isPayHistory && payrollTab === 'Travel Advances', () => setPayrollModuleTab('Travel Advances'), 'Pay & settle')}
       {menuLink('/pay-runs/history', 'Pay History', isPayHistory, setPayHistory)}
@@ -846,25 +898,29 @@ export default function SettingsApp() {
         inlineIndent={10}
         selectedKeys={[slug(recruitmentNavigationView(recruitmentView)) + (recruitmentNavQuery ? '?' + recruitmentNavQuery : '')]}
         defaultOpenKeys={[...recruitmentNavigation.map(group => `recruitment-${group.key}`), 'recruitment-hiring-requests', 'recruitment-candidates', 'recruitment-talent-pool', 'recruitment-global-talent-pool', 'recruitment-interviews-offers', 'recruitment-mom-negotiation']}
-        items={interviewOnly ? [{ key: slug('Interviews'), label: menuLabel('Interview Tracker', 'onboarding') }] : recruitmentMenuItems(recruitmentNavigation)}
+        items={interviewOnly ? navigationVisible('/recruitment/interviews') ? [{ key: slug('Interviews'), label: menuLabel('Interview Tracker', 'onboarding') }] : [] : recruitmentMenuItems(recruitmentNavigation)}
         onClick={({ key }) => {
           const next = recruitmentNavigationLeaves.find(item => recruitmentNavKey(item) === key)
           if (next) navigateFromMenu(() => setRecruitmentModuleView(next.view, next.query))
         }}
       />
     </>
-    if (mainModule === 'Security') return <>
-      {tasks}
-      {canManageSecurity && securityMenus.filter(item => item !== 'Audit' || grantedPermissions.has('audit.view')).map(item => <Fragment key={item}>{menuLink(`/security/${slug(item)}`, item, !securityAppsTab && !securityAppSettingsTab && securityTab === item, () => setSecurityModuleTab(item), undefined, securityMenuIcons[item])}</Fragment>)}
-      {canManageApps && <div className={`settings-nav-group flyout-align-end ${integrationsOpen ? 'expanded' : ''} ${collapsedFlyout === 'security-apps' ? 'flyout-open' : ''}`}>
-        <button {...navAttrs('Integrations')} className={securityAppsTab ? 'active' : ''} type="button" aria-expanded={integrationsOpen} onClick={() => toggleNavGroup('security-apps', () => setIntegrationsOpen(open => navOpen ? !open : true))}>{menuLabel('Integrations', 'api')}<small>{integrationsOpen ? '-' : '+'}</small></button>
-        {integrationsOpen && <div className="settings-nav-submenu">{integrationMenus.map(item => <Fragment key={item}>{menuLink(`/security/apps/${slug(item)}`, item, securityAppsTab === item, () => { setShowMyTasks(false); navigate(`/security/apps/${slug(item)}`) }, undefined, generalSettingsIcons[item])}</Fragment>)}</div>}
-      </div>}
-      {canManageSecurity && !clientScopedAdmin && <div className={`settings-nav-group flyout-align-end ${securityAppSettingsOpen ? 'expanded' : ''} ${collapsedFlyout === 'security-app-settings' ? 'flyout-open' : ''}`}>
-        <button {...navAttrs('App Settings')} className={securityAppSettingsTab ? 'active' : ''} type="button" aria-expanded={securityAppSettingsOpen} onClick={() => toggleNavGroup('security-app-settings', () => setSecurityAppSettingsOpen(open => navOpen ? !open : true))}>{menuLabel('App Settings', null)}<small>{securityAppSettingsOpen ? '-' : '+'}</small></button>
-        {securityAppSettingsOpen && <div className="settings-nav-submenu">{visibleAppSettingsMenus.map(item => <Fragment key={item}>{menuLink(`/security/app-settings/${slug(item)}`, item, securityAppSettingsTab === item, () => setSecurityAppSettingsTab(item), undefined, appSettingsIcons[item])}</Fragment>)}</div>}
-      </div>}
-    </>
+    if (mainModule === 'Security') {
+      const integrationsExpanded = navOpen ? integrationsOpen : collapsedFlyout === 'security-apps'
+      const appSettingsExpanded = navOpen ? securityAppSettingsOpen : collapsedFlyout === 'security-app-settings'
+      return <>
+        {tasks}
+        {canManageSecurity && securityMenus.filter(item => item !== 'Audit' || grantedPermissions.has('audit.view')).map(item => <Fragment key={item}>{menuLink(`/security/${slug(item)}`, item, !securityAppsTab && !securityAppSettingsTab && securityTab === item, () => setSecurityModuleTab(item), undefined, securityMenuIcons[item])}</Fragment>)}
+        {canManageApps && navigationVisible('group:security:integrations') && integrationMenus.some(item => navigationVisible(`/security/apps/${slug(item)}`)) && <div className={`settings-nav-group flyout-align-end ${integrationsExpanded ? 'expanded' : ''} ${collapsedFlyout === 'security-apps' ? 'flyout-open' : ''}`}>
+          <button {...navAttrs('Integrations')} className={securityAppsTab ? 'active' : ''} type="button" aria-expanded={integrationsExpanded} onClick={() => toggleNavGroup('security-apps', () => setIntegrationsOpen(open => navOpen ? !open : true))}>{menuLabel('Integrations', 'api')}<DownOutlined aria-hidden="true" className="nav-group-chevron" /></button>
+          {integrationsExpanded && <div className="settings-nav-submenu">{integrationMenus.map(item => <Fragment key={item}>{menuLink(`/security/apps/${slug(item)}`, item, securityAppsTab === item, () => { setShowMyTasks(false); navigate(`/security/apps/${slug(item)}`) }, undefined, generalSettingsIcons[item])}</Fragment>)}</div>}
+        </div>}
+        {canManageSecurity && !clientScopedAdmin && navigationVisible('group:security:app-settings') && visibleAppSettingsMenus.some(item => navigationVisible(`/security/app-settings/${slug(item)}`)) && <div className={`settings-nav-group flyout-align-end ${appSettingsExpanded ? 'expanded' : ''} ${collapsedFlyout === 'security-app-settings' ? 'flyout-open' : ''}`}>
+          <button {...navAttrs('App Settings')} className={securityAppSettingsTab ? 'active' : ''} type="button" aria-expanded={appSettingsExpanded} onClick={() => toggleNavGroup('security-app-settings', () => setSecurityAppSettingsOpen(open => navOpen ? !open : true))}>{menuLabel('App Settings', 'settings')}<DownOutlined aria-hidden="true" className="nav-group-chevron" /></button>
+          {appSettingsExpanded && <div className="settings-nav-submenu">{visibleAppSettingsMenus.map(item => <Fragment key={item}>{menuLink(`/security/app-settings/${slug(item)}`, item, securityAppSettingsTab === item, () => setSecurityAppSettingsTab(item), undefined, appSettingsIcons[item])}</Fragment>)}</div>}
+        </div>}
+      </>
+    }
     if (mainModule === 'Reports') return <>{tasks}{reportingMenus.filter(item => permittedReportItems(item).length > 0).map(item => {
       const expanded = reportingTab === item
       return <div className={`report-nav-group ${['Leave Reports', 'Tax Reports'].includes(item) ? 'flyout-align-end' : ''} ${expanded ? 'expanded' : ''} ${collapsedFlyout === `reports-${slug(item)}` ? 'flyout-open' : ''}`} key={item}>
@@ -877,8 +933,9 @@ export default function SettingsApp() {
   }
   const renderPage = () => {
     if (isProfile && currentUser) return <MyProfilePage user={currentUser} />
+    if (hiddenNavigationKey && (!routeParts.length || routeLocation.pathname === '/dashboard' && !navigationVisible('/dashboard'))) return <div className="card" role="status">Opening your workspace...</div>
     if (showMyTasks) return <WorkflowTasks />
-    if (!canAccessModule(mainModule)) return <DashboardPage view={dashboardView} />
+    if (!canUseModule(mainModule)) return <DashboardPage view={dashboardView} />
     if (mainModule === 'Dashboard') return isExcelDashboard ? <ExcelPayslipDashboard /> : <DashboardPage view={dashboardView} />
     if (mainModule === 'Security' && securityAppsTab) return canManageApps ? securityAppsTab === 'AI Integration' ? <AiIntegrationSettings /> : securityAppsTab === 'Attendance API Integrator' ? <AttendanceApiIntegrator /> : <NotificationSettings /> : <DashboardPage view={dashboardView} />
     if (mainModule === 'Security' && !canManageSecurity) return <DashboardPage view={dashboardView} />
@@ -903,10 +960,10 @@ export default function SettingsApp() {
     ? mainModule === 'TalentAcquisition' && recruitmentView === 'Offers & Pre-Onboarding'
       ? <RecruitmentOfferClientSelect aria-label="Assigned client" allowClear={false} style={{ width: 280, maxWidth: '100%' }} value={session?.activeClientId || undefined} placeholder="Select assigned client" loading={assignedClientLoading} disabled={!assignedClientOptions.length} options={assignedClientOptions.map(clientChoice)} onChange={value => { if (value && !session?.selectClient(value)) void message.info('Wait for the current save or upload to finish before switching clients.') }} />
       : <Select aria-label="Assigned client" style={{ width: 280, maxWidth: '100%' }} value={session?.activeClientId || undefined} placeholder="Select assigned client" loading={assignedClientLoading} disabled={!assignedClientOptions.length} {...clientSelectProps(assignedClientOptions.map(clientChoice))} onChange={value => { if (!session?.selectClient(value)) void message.info('Wait for the current save or upload to finish before switching clients.') }} />
-    : clientScopedAdmin && scopedClient ? <span className="scoped-client-chip" data-testid="scoped-client-chip">{scopedClient.logoDataUrl ? <img src={scopedClient.logoDataUrl} alt={`${scopedClient.name} logo`} /> : <BankOutlined />}{scopedClient.name}</span> : undefined
+    : clientScopedAdmin && scopedClient ? <span className="scoped-client-chip" data-testid="scoped-client-chip"><ClientOptionLabel choice={clientChoice(scopedClient)} selected /></span> : undefined
   const shellClassName = ['hrms-shell', navOpen ? '' : 'rail-collapsed', appDrawerOpen ? 'drawer-open' : '', mobileShell && navOpen ? 'mobile-nav-open' : ''].filter(Boolean).join(' ')
 
-  return <div className={shellClassName}>
+  return <AgenticModeProvider><ClientMetadataProvider><div className={shellClassName}>
     <MailAutomationProvider enabled={!selectedClientAccess && Boolean(currentUser?.permissions.includes('settings.manage'))} />
     {mobileShell && navOpen && <button className="hrms-sidebar-scrim" type="button" aria-label="Close sidebar" onClick={() => setNavOpen(false)} />}
     <aside className="hrms-sidebar" ref={sidebarRef}>
@@ -925,6 +982,7 @@ export default function SettingsApp() {
           <Input className="global-search-antd" prefix={<SearchOutlined />} placeholder="Search modules, employees and actions" allowClear suffix={<span className="search-shortcut">Ctrl K</span>} />
         </div>
         <Space className="hrms-topbar-tools" size={8}>
+          <AgenticModeButton />
           {dashboardAccess.length > 1 && <Dropdown menu={dashboardMenu} trigger={['click']} placement="bottomRight">
             <button className="dashboard-switcher" type="button" aria-label="Switch dashboard">
               <AppIcon name="dashboard" />
@@ -941,7 +999,7 @@ export default function SettingsApp() {
             </button>
           </Dropdown>
         </Space>
-        <AppPageHeader workspace={!showMyTasks && !isProfile ? mainModule === 'Security' && securityAppsTab === 'Attendance API Integrator' ? 'attendance-adapters' : mainModule === 'Workflows' && workflowTab === 'API Catalog' ? 'workflows' : mainModule === 'Settings' && settingsSection === 'LeaveAttendance' ? 'attendance-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Statutory Setup' ? 'statutory-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Salary Templates' ? 'salary-templates' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Payslip Templates' ? 'payslip-settings' : mainModule === 'Dashboard' ? 'dashboard' : mainModule === 'Payroll' && !isPayHistory && payrollTab === 'Regular Run' ? 'regular-payroll' : mainModule === 'Employees' && employeeTab === 'Employee Master' ? 'employees' : mainModule === 'Reports' && reportingReport.code === 'payslip-register' ? 'payslips' : mainModule === 'Reports' && reportingReport.code === 'excel-payslips' ? 'excel-payslips' : undefined : undefined} recruitment={mainModule === 'TalentAcquisition' && !showMyTasks && !isProfile} title={pageTitle} description={pageDescription} icon={<AppIcon name={pageIconName} />} breadcrumbs={breadcrumbItems} actions={clientScopeControl} externalClientScope={selectedClientAccess} />
+        <AppPageHeader workspace={!showMyTasks && !isProfile ? mainModule === 'Security' && securityAppsTab === 'Attendance API Integrator' ? 'attendance-adapters' : mainModule === 'Security' && !securityAppsTab && !securityAppSettingsTab ? 'security' : mainModule === 'Workflows' && workflowTab === 'API Catalog' ? 'workflows' : mainModule === 'Settings' && settingsSection === 'LeaveAttendance' ? 'attendance-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Statutory Setup' ? 'statutory-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Salary Templates' ? 'salary-templates' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Payslip Templates' ? 'payslip-settings' : mainModule === 'Dashboard' ? 'dashboard' : mainModule === 'LeaveAttendance' ? 'attendance-review' : mainModule === 'Payroll' && isPayHistory ? 'pay-history' : mainModule === 'Payroll' && !isPayHistory && payrollTab === 'Regular Run' ? 'regular-payroll' : mainModule === 'Employees' && employeeTab === 'Employee Master' ? 'employees' : mainModule === 'Reports' && reportingReport.code === 'payslip-register' ? 'payslips' : mainModule === 'Reports' && reportingReport.code === 'excel-payslips' ? 'excel-payslips' : undefined : undefined} recruitment={mainModule === 'TalentAcquisition' && !showMyTasks && !isProfile} title={pageTitle} description={pageDescription} icon={<AppIcon name={pageIconName} />} breadcrumbs={breadcrumbItems} actions={clientScopeControl} externalClientScope={selectedClientAccess} />
       </div>
       <div className="hrms-content">
         <div className="hrms-page-body">{renderPage()}</div>
@@ -950,11 +1008,11 @@ export default function SettingsApp() {
     {appDrawerOpen && <div className="drawer-scrim" onClick={() => setAppDrawerOpen(false)} />}
     <aside className="module-drawer" aria-hidden={!appDrawerOpen}>
       <header><div><span className="eyebrow purple">App Launcher</span><h3>Choose module</h3></div><button type="button" aria-label="Close app modules" onClick={() => setAppDrawerOpen(false)}><AppIcon name="close" /></button></header>
-      {visibleModules.map(module => module.disabled ? <button className={mainModule === module.code ? 'active' : ''} type="button" disabled key={module.code}><AppIcon name={module.icon} /><strong>{module.label}</strong><small>{module.description}</small></button> : <Link className={mainModule === module.code ? 'active' : ''} to={modulePaths[module.code as ModuleCode]} onClick={event => {
+      {visibleModules.map(module => module.disabled ? <button className={mainModule === module.code ? 'active' : ''} type="button" disabled key={module.code}><AppIcon name={module.icon} /><strong>{module.label}</strong><small>{module.description}</small></button> : <Link className={mainModule === module.code ? 'active' : ''} to={hiddenNavigationKey ? firstVisibleDestination(module.code as ModuleCode) || '/profile' : modulePaths[module.code as ModuleCode]} onClick={event => {
         if (menuClickIsNewTabIntent(event)) return
         setModule(module.code as ModuleCode)
         setAppDrawerOpen(false)
       }} key={module.code}><AppIcon name={module.icon} /><strong>{module.label}</strong><small>{module.description}</small></Link>)}
     </aside>
-  </div>
+  </div></ClientMetadataProvider></AgenticModeProvider>
 }

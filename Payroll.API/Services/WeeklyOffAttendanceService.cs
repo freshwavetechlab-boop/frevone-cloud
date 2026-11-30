@@ -8,7 +8,11 @@ using Payroll.API.Repositories;
 
 namespace Payroll.API.Services;
 
-public sealed record WeeklyOffAttendanceResult(IReadOnlyList<WeeklyOffResolvedDay> Days, IReadOnlyList<WeeklyOffRuleVersion> Versions);
+public sealed record WeeklyOffAttendanceResult(IReadOnlyList<WeeklyOffResolvedDay> Days, IReadOnlyList<WeeklyOffRuleVersion> Versions)
+{
+    public string CalendarVersion { get; init; } = "";
+    internal IReadOnlyList<ManualLocationAttendancePolicyDay> CalendarOptions { get; init; } = [];
+}
 
 /// <summary>One bulk-loaded resolver for payroll previews and every attendance writer. Publishing never calls this service.</summary>
 public static class WeeklyOffAttendanceService
@@ -30,7 +34,7 @@ public static class WeeklyOffAttendanceService
     private sealed record LockedPeriod(int EmployeeId, string PayPeriod);
     private sealed record Monthly(int EmployeeId, string Month, string SourceType);
     private sealed record Context(IReadOnlyList<WeeklyOffRuleVersion> Versions, Dictionary<int, Policy> Policies,
-        Dictionary<string, string> WorkWeeks, HashSet<string> UnpaidCodes);
+        Dictionary<string, string> WorkWeeks, HashSet<string> UnpaidCodes, Dictionary<int, int> WorkLocations);
 
     private static async Task<Context> LoadAsync(MySqlConnection db, IDbTransaction? tx, int clientId, int[] ids)
     {
@@ -51,7 +55,7 @@ FROM leave_attendance_preferences WHERE client_id=@ClientId ORDER BY id", new { 
         var weeks = (await db.QueryAsync<WeekConfig>("SELECT ClientId,Value,COALESCE(CAST(ConfigJson AS CHAR),'') ConfigJson FROM dropdownmasters WHERE Type='Work Week' AND IsActive=TRUE AND ClientId IN (0,@ClientId) ORDER BY ClientId DESC,Id", new { ClientId = clientId }, tx))
             .GroupBy(w => w.Value, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().ConfigJson, StringComparer.OrdinalIgnoreCase);
         var unpaid = (await db.QueryAsync<string>("SELECT code FROM leave_types WHERE client_id=@ClientId AND type='Unpaid'", new { ClientId = clientId }, tx)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return new(versions, policies, weeks, unpaid);
+        return new(versions, policies, weeks, unpaid, employees.ToDictionary(employee => employee.EmployeeId, employee => employee.WorkLocationId));
     }
 
     private static Task<IEnumerable<Daily>> ReadDaysAsync(MySqlConnection db, IDbTransaction? tx, int clientId, int[] ids, DateTime from, DateTime to) =>
@@ -74,6 +78,83 @@ FROM employee_daily_attendance WHERE client_id=@ClientId AND employee_id IN @Ids
         var context = await LoadAsync(db, tx, clientId, ids);
         var days = await ReadDaysAsync(db, tx, clientId, ids, from.AddDays(-31), to.AddDays(31));
         return new(Resolve(context, days, from, to), context.Versions);
+    }
+
+    // Read-only preview for the location day grid. Keep saved leave/WO/holiday
+    // identities, but evaluate adjacency against the reviewed manual working days.
+    public static async Task<WeeklyOffAttendanceResult> ResolveManualLocationsAsync(MySqlConnection db, IDbTransaction? tx,
+        int clientId, int[] employeeIds, DateTime from, DateTime to, IReadOnlyCollection<ManualLocationAttendanceRow> rows, bool rejectAmbiguousOwnership = true)
+    {
+        var ids = employeeIds.Distinct().ToArray();
+        if (ids.Length == 0) return new([], []);
+        var context = await LoadAsync(db, tx, clientId, ids);
+        var recorded = (await ReadDaysAsync(db, tx, clientId, ids, from.AddDays(-31), to.AddDays(31))).ToList();
+        var holidays = (await db.QueryAsync<Holiday>(@"SELECT id Id,name Name,start_date StartDate,end_date EndDate,all_locations AllLocations
+FROM holidays WHERE client_id=@ClientId AND start_date<=@ToDate AND end_date>=@FromDate ORDER BY start_date,id",
+            new { ClientId = clientId, FromDate = from.Date, ToDate = to.Date }, tx)).ToList();
+        if (holidays.Count > 0)
+        {
+            var locations = (await db.QueryAsync<(int HolidayId, int WorkLocationId)>("SELECT holiday_id HolidayId,work_location_id WorkLocationId FROM holiday_locations WHERE holiday_id IN @Ids", new { Ids = holidays.Select(day => day.Id).ToArray() }, tx)).ToLookup(row => row.HolidayId, row => row.WorkLocationId);
+            foreach (var holiday in holidays) holiday.WorkLocationIds = locations[holiday.Id].ToList();
+        }
+        var recordedDays = recorded.Select(day => new WeeklyOffAttendanceDay(day.EmployeeId, day.Date, day.Status, day.PayableValue)).ToArray();
+        var schedules = context.Policies.Values.Select(policy => new ManualLocationCalendarSchedule(policy.EmployeeId, context.WorkLocations.GetValueOrDefault(policy.EmployeeId), policy.WorkWeek, context.WorkWeeks.GetValueOrDefault(policy.WorkWeek))).ToArray();
+        var saved = ManualLocationPolicyCalendar.Seed(recordedDays, schedules,
+            context.Versions, holidays, from, to, rows).ToDictionary(day => (day.EmployeeId, day.Date.Date));
+        var codes = (await db.QueryAsync<string>("SELECT code FROM leave_types WHERE client_id=@ClientId", new { ClientId = clientId }, tx)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool IsPolicy(WeeklyOffAttendanceDay day) => ManualLocationAttendance.Normalize(day.Status) is "WO" or "H" || codes.Contains(day.Status);
+        foreach (var row in rows)
+        foreach (var cell in row.Days.ToArray())
+        {
+            var status = ManualLocationAttendance.Normalize(cell.Value);
+            if (status is "" or "P" or "A" or "HD" or "N/A") continue;
+            if (cell.Key < 1 || cell.Key > DateTime.DaysInMonth(from.Year, from.Month)
+                || !saved.TryGetValue((row.EmployeeId, new DateTime(from.Year, from.Month, cell.Key)), out var canonical)
+                || !IsPolicy(canonical) || ManualLocationAttendance.Normalize(canonical.Status) != status)
+            {
+                if (rejectAmbiguousOwnership) throw new InvalidOperationException($"Employee {row.EmployeeId}, day {cell.Key}: this leave/holiday/weekly-off code is not a current policy-calendar entry. Refresh before reviewing it.");
+                row.Days[cell.Key] = ""; // A read may expose a stale saved cell as Pending; it never writes it back.
+            }
+        }
+        ManualLocationPolicyCalendar.Apply(rows, saved.Values.Where(day => day.Date.Date >= from.Date && day.Date.Date <= to.Date && IsPolicy(day)), rejectAmbiguousOwnership);
+        foreach (var employee in rows.GroupBy(row => row.EmployeeId))
+        {
+            for (var day = 1; day <= DateTime.DaysInMonth(from.Year, from.Month); day++)
+            {
+                var date = new DateTime(from.Year, from.Month, day);
+                var values = employee.Select(row => ManualLocationAttendance.Normalize(row.Days.GetValueOrDefault(day))).Where(value => value is not ("" or "N/A")).ToArray();
+                saved.TryGetValue((employee.Key, date), out var original);
+                if (original is not null && IsPolicy(original)) continue;
+                saved.Remove((employee.Key, date));
+                if (values.Length > 0)
+                {
+                    var payable = values.Sum(value => ManualLocationAttendance.Units(value).Payable);
+                    saved[(employee.Key, date)] = new(employee.Key, date, payable > 0 ? "Present" : "A", payable);
+                }
+            }
+        }
+        WeeklyOffResolvedDay[] ResolveDays(IEnumerable<WeeklyOffAttendanceDay> source) => source.GroupBy(day => day.EmployeeId).Where(group => context.Policies.ContainsKey(group.Key)).SelectMany(group =>
+        {
+            var policy = context.Policies[group.Key];
+            return WeeklyOffPayableResolver.Resolve(group, context.Versions, policy.WorkWeek, context.WorkWeeks.GetValueOrDefault(policy.WorkWeek), context.UnpaidCodes, from, to);
+        }).ToArray();
+        var resolved = ResolveDays(saved.Values);
+        var options = ManualLocationPolicyCalendar.HolidayOptions(recordedDays, schedules, holidays, from, to);
+        // A holiday at one location may be a configured weekly off at another.
+        // Resolve that alternative against the same reviewed working-day evidence.
+        var recordedDates = recordedDays.Select(day => (day.EmployeeId, day.Date.Date)).ToHashSet();
+        var weeklyOffs = ManualLocationPolicyCalendar.Seed(recordedDays, schedules, context.Versions, [], from, to, rows)
+            .Where(day => day.Status == "WO" && !recordedDates.Contains((day.EmployeeId, day.Date.Date)))
+            .ToDictionary(day => (day.EmployeeId, day.Date.Date));
+        if (weeklyOffs.Count > 0)
+        {
+            var fallback = new Dictionary<(int, DateTime), WeeklyOffAttendanceDay>(saved);
+            foreach (var day in weeklyOffs) fallback[day.Key] = day.Value;
+            options.AddRange(ResolveDays(fallback.Values).Where(day => weeklyOffs.ContainsKey((day.EmployeeId, day.Date.Date)))
+                .Select(day => new ManualLocationAttendancePolicyDay { EmployeeId = day.EmployeeId, Day = day.Date.Day, Status = "WO",
+                    Payable = day.PayableValue, Pending = day.Pending, Reason = day.Reason, RuleVersionId = day.RuleVersionId }));
+        }
+        return new(resolved, context.Versions) { CalendarVersion = ManualLocationPolicyCalendar.HolidayVersion(holidays), CalendarOptions = options };
     }
 
     private static async Task<HashSet<(int EmployeeId, string Month)>> LockedAsync(MySqlConnection db, IDbTransaction? tx, int clientId, int[] ids) =>

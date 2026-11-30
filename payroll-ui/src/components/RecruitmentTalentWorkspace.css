@@ -84,3 +84,15 @@
   .candidate-applications-workspace .application-candidate-card { grid-template-columns: 38px minmax(0, 1fr); }
   .application-candidate-card > .candidate-terms-badges { grid-column: 2; grid-row: auto; flex-direction: row; flex-wrap: wrap; }
 }
+.recruitment-offer-mail-modal { top: 24px; padding-bottom: 24px; }
+.recruitment-offer-mail-modal .ant-modal-body {
+  max-height: calc(100vh - 200px);
+  max-height: calc(100dvh - 200px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 600px) {
+  .recruitment-offer-mail-modal { top: 12px; padding-bottom: 12px; }
+  .recruitment-offer-mail-modal .ant-modal-content { padding: 16px; }
+  .recruitment-offer-mail-modal .ant-modal-body { max-height: calc(100dvh - 180px); }
+}

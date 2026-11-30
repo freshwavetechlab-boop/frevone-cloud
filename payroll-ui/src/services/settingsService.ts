@@ -40,6 +40,13 @@ export type EmployeeImportIdentityEvidence = {
   sensitive: boolean
   candidates: EmployeeImportIdentityEvidenceCandidate[]
 }
+export type EmployeeImportDuplicateGroup = {
+  key: string
+  employeeId: number
+  employeeCode: string
+  employeeName: string
+  rows: { rowNumber: number; sheet: string; employeeCode: string; employeeName: string }[]
+}
 export type EmployeeImportReviewRow = {
   rowNumber: number
   sheet: string
@@ -57,6 +64,7 @@ export type EmployeeImportReviewRow = {
   canResolveConflict?: boolean
   canForceSalaryAssignment?: boolean
   canGenerateEmployeeCode?: boolean
+  duplicateGroup?: EmployeeImportDuplicateGroup | null
   testPayslips?: { runId: number; payPeriod: string; paid: boolean; legacy: boolean }[] | null
 }
 export type EmployeeImportPreflight = {
@@ -179,6 +187,12 @@ export const startClientImport = (file: File) => {
 }
 export const getClientImportJob = (jobId: string) => getJson<BulkImportStatus>(`/api/clients/import-jobs/${jobId}`, { jobId, state: 'Failed', totalRows: 0, completedRows: 0, inserted: 0, updated: 0, errors: ['Import job not found.'] })
 export const getWorkLocations = () => getJson<WorkLocation[]>('/api/work-locations', [])
+export const getWorkLocationsResult = async () => {
+  const result = await getJsonResult<WorkLocation[]>('/api/work-locations', [], { toast: false })
+  return result.ok && !Array.isArray(result.data)
+    ? { ...result, ok: false, data: [], error: 'Unable to read work locations. Try loading settings again.' }
+    : result
+}
 export const saveWorkLocation = (location: WorkLocation) => postJson('/api/work-locations', location, { id: location.id })
 export const downloadWorkLocationImportTemplate = () => getBlob('/api/work-locations/import-template')
 export const startWorkLocationImport = (file: File) => {

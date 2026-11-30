@@ -1,0 +1,23 @@
+{
+  "syntheticOnly": true,
+  "realComponents": [
+    "RecruitmentAgenticProvider",
+    "RecruitmentWorkOrderWorkspace",
+    "RecruitmentOfferJoiningWorkspace",
+    "TalentAcquisitionEmployeeImport",
+    "RecruitmentAgenticApprovals",
+    "WorkflowTasks"
+  ],
+  "checks": [
+    "1366x768: full catalogue first/last task, native work-order save, one-question candidate choice, native acceptance and legacy roster import with no fake application or acceptance, actual receipts return to guide, no stacked guide or page overflow",
+    "768x1024: full catalogue first/last task, native work-order save, one-question candidate choice, native acceptance and legacy roster import with no fake application or acceptance, actual receipts return to guide, no stacked guide or page overflow",
+    "390x844: full catalogue first/last task, native work-order save, one-question candidate choice, native acceptance and legacy roster import with no fake application or acceptance, actual receipts return to guide, no stacked guide or page overflow",
+    "cancelling the native confirmation returns to the guide without a write or completion",
+    "client switch invalidates an open choice and only the new client candidate appears",
+    "native workflow approvals: selected-client JD evidence only; explicit all-assigned scope exposes legacy recruitment tasks; no write until Approve;204 receipt does not suggest downstream completion",
+    "saved guidance receipt survives refresh without replaying writes and remains isolated from another client",
+    "view-only user can inspect assigned workflow approvals but sees no hiring edit/onboarding tasks",
+    "all-clients context asks for a client before exposing runnable tasks"
+  ],
+  "errors": []
+}

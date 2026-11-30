@@ -1,0 +1,22 @@
+.employee-roster-reconciliation .ant-drawer-body { min-width:0; padding:16px; display:flex; flex-direction:column; gap:12px; }
+.employee-roster-context,.employee-roster-controls,.employee-roster-table-heading,.employee-roster-footer { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px 14px; min-width:0; }
+.employee-roster-context > div:first-child { display:grid; gap:3px; min-width:0; }
+.employee-roster-context strong { font-size:14px; color:#253047; }
+.employee-roster-context small { color:#758198; overflow-wrap:anywhere; }
+.employee-roster-controls { justify-content:flex-start; align-items:flex-end; }
+.employee-roster-controls label { display:grid; gap:4px; width:200px; min-width:0; }
+.employee-roster-controls label > span:first-child { margin:0; font-size:11px; line-height:15px; }
+.employee-roster-controls .ant-input { height:34px; width:100%; }
+.employee-roster-help { margin:0; color:#64748b; font-size:12px; line-height:1.5; }
+.employee-roster-cards { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }
+.employee-roster-cards button { display:flex; min-width:0; flex-direction:column; align-items:flex-start; gap:6px; padding:12px; border:1px solid #e4e8f0; border-radius:9px; background:#fff; cursor:pointer; text-align:left; }
+.employee-roster-cards button[aria-pressed="true"] { border-color:#9579ec; background:#f8f5ff; box-shadow:inset 0 0 0 1px #9579ec; }
+.employee-roster-cards button:disabled { cursor:default; opacity:.65; }
+.employee-roster-cards b { font-size:22px; color:#26354f; line-height:1.2; }
+.employee-roster-cards .ant-tag { margin:0; max-width:100%; white-space:normal; }
+.employee-roster-table-heading { font-size:13px; }
+.employee-roster-results { min-width:0; outline:none; }
+.employee-roster-results td small { display:block; color:#758198; font-size:11px; }
+.employee-roster-footer > span { color:#64748b; font-size:12px; }
+@media(max-width:760px) { .employee-roster-cards { grid-template-columns:repeat(3,minmax(0,1fr)); } .employee-roster-controls label { flex:1 1 150px; } }
+@media(max-width:480px) { .employee-roster-reconciliation .ant-drawer-body { padding:12px; } .employee-roster-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } .employee-roster-footer > .ant-space { width:100%; } }

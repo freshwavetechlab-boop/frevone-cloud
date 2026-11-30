@@ -1,0 +1,37 @@
+{
+  "syntheticOnly": true,
+  "allInline": true,
+  "realComponents": [
+    "RecruitmentAgenticProvider",
+    "RecruitmentAgenticConversation",
+    "InlineRecruitmentWorkflow",
+    "AgenticChat"
+  ],
+  "checks": [
+    "1366: actual pipeline read, inline work-order questions/review/save, same URL and Frevo chat, no native form, unchanged ordinary workspace, responsive composer, refresh no replay",
+    "768: actual pipeline read, inline work-order questions/review/save, same URL and Frevo chat, no native form, unchanged ordinary workspace, responsive composer, refresh no replay",
+    "390: actual pipeline read, inline work-order questions/review/save, same URL and Frevo chat, no native form, unchanged ordinary workspace, responsive composer, refresh no replay",
+    "missing process standard: name, review and explicit existing-API save without routing",
+    "missing process copy: name, review and explicit existing-API save without routing",
+    "1366: custom pipeline questions remain in the same chat; pause retains resumable draft without writes",
+    "390: custom pipeline questions remain in the same chat; pause retains resumable draft without writes",
+    "native numeric questions reject letters/empty/negative/fractional-count/out-of-range values and disable Send even after blur; decimal SLA1.5 and valid count2 work without invalid mutation",
+    "predefined stage name uses its suggested reference and native purpose without requiring manual typing",
+    "Other/custom stage name remains supported in the same chat and receives an editable suggested reference",
+    "1366: actual pipeline name/code/description show same-client guidance and examples; suggestions only prefill, remain editable and require Send, with responsive composer/no routing",
+    "768: actual pipeline name/code/description show same-client guidance and examples; suggestions only prefill, remain editable and require Send, with responsive composer/no routing",
+    "390: actual pipeline name/code/description show same-client guidance and examples; suggestions only prefill, remain editable and require Send, with responsive composer/no routing",
+    "shared real question renderer has file/date/multi/review guidance with no fabricated file, selection or business mutation",
+    "search actual record, explicit single acceptance and receipt all inside chat without person drawer",
+    "assigned approval client scope, JD snapshot, explicit204decision all inline; pending receipt has no Continue-next while existing and bulk choices remain",
+    "failed read retry retains answers and never invents empty configuration or duplicate writes",
+    "client switch invalidates old pending setup read",
+    "shared chat gates bounded typing and respects reduced motion",
+    "1366: unfinished pipeline resumes pending description and unsent edit after reload; New chat is fresh, History restores the original task/answers without writes",
+    "390: unfinished pipeline resumes pending description and unsent edit after reload; New chat is fresh, History restores the original task/answers without writes",
+    "same owner remount in a fresh browser context retains local draft/history without copying sessionStorage or mutating authentication",
+    "reload after actual confirmed Work Order save resumes optional source attachment without reissuing the save",
+    "unsupported .txt file shows immediate inline extension error and disables Send before any upload"
+  ],
+  "errors": []
+}

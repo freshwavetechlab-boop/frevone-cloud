@@ -9,7 +9,9 @@ namespace Payroll.API.Repositories;
 
 public sealed partial class RecruitmentDocumentRepository
 {
-    private static Task EnsureMailSchemaAsync(MySqlConnection db) => db.ExecuteAsync("""
+    private static async Task EnsureMailSchemaAsync(MySqlConnection db)
+    {
+        await db.ExecuteAsync("""
 CREATE TABLE IF NOT EXISTS recruitment_document_mail_jobs (
  Id CHAR(32) PRIMARY KEY,ClientId INT NOT NULL,ActorUserId INT NOT NULL,Fingerprint CHAR(64) NOT NULL,
  ClientName VARCHAR(255) NOT NULL,CreatedBy VARCHAR(190) NOT NULL,CreatedAtUtc DATETIME(6) NOT NULL,
@@ -23,6 +25,10 @@ INSERT IGNORE INTO notification_templates(Code,Name,SubjectTemplate,BodyTemplate
 VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - {{candidateName}} - {{clientName}}',
  '<p>Dear {{candidateName}},</p><p>Please find your released offer letter attached.</p><p>Offer reference: <strong>{{offerNumber}}</strong><br>Client / institute: {{workLocation}}<br>Date of joining: {{joiningDate}}</p><p>Regards,<br>{{organizationName}}</p>',TRUE,TRUE);
 """);
+        foreach(var column in new[]{"CcJson","BccJson","AttachmentIdsJson"})
+            if(await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='recruitment_document_mail_deliveries' AND COLUMN_NAME=@Column",new{Column=column})==0)
+                await db.ExecuteAsync($"ALTER TABLE recruitment_document_mail_deliveries ADD COLUMN `{column}` JSON NULL");
+    }
 
     private static void MailAccess(AuthUser user,int? clientId=null)
     {
@@ -30,9 +36,17 @@ VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - 
         if(clientId.HasValue) IssueAccess(user,clientId.Value);
     }
 
+    public async Task MigrateOfferMailAsync()
+    {
+        await using var db=Db();await db.OpenAsync();await EnsureMailSchemaAsync(db);
+        await CommunicationRepository.EnsureRecruitmentMailSchemaAsync(db);
+        await CommunicationRepository.BackfillRecruitmentMailHistoryAsync(db);
+    }
+
     public async Task<List<RecruitmentOfferMailItem>> PreviewOfferMailAsync(int clientId,RecruitmentOfferMailRequest request,AuthUser user)
     {
         MailAccess(user,clientId);ValidateIds(request.Ids);
+        _=CommunicationRepository.NormalizeOfferCompose(request.Compose);
         await using var db=Db();await db.OpenAsync();await EnsureAsync(db);
         await using var tx=await db.BeginTransactionAsync();
         await db.ExecuteScalarAsync<int>("SELECT Id FROM clients WHERE Id=@Id AND IsActive=TRUE FOR UPDATE",new{Id=clientId},tx);
@@ -42,6 +56,7 @@ VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - 
     public async Task<RecruitmentOfferMailJob> SubmitOfferMailAsync(int clientId,RecruitmentOfferMailRequest request,AuthUser user)
     {
         MailAccess(user,clientId);ValidateIds(request.Ids);
+        var compose=CommunicationRepository.NormalizeOfferCompose(request.Compose);
         if(!Guid.TryParse(request.RequestId,out var requestId)) throw new InvalidOperationException("Supply a unique request ID for this send action.");
         if(request.ReleaseIds is null || request.ReleaseIds.Count!=request.Ids.Count || request.Ids.Any(id=>!request.ReleaseIds.ContainsKey(id.ToString())))
             throw new InvalidOperationException("Review the selected released letters before sending.");
@@ -50,8 +65,9 @@ VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - 
         if(documentCollections is not null)
             await documentCollections.ValidateSelectionsAsync(clientId,request.DocumentRequests,user);
         var id=requestId.ToString("N");
-        var fingerprint=Hash(JsonSerializer.Serialize(new{ClientId=clientId,Ids=request.Ids.Order().ToArray(),request.RetryFailed,ReleaseIds=request.ReleaseIds.OrderBy(pair=>pair.Key).ToArray(),DocumentRequests=request.DocumentRequests?.OrderBy(document=>document.FieldConfigurationId).ToArray()},Json));
+        var fingerprint=Hash(JsonSerializer.Serialize(new{ClientId=clientId,Ids=request.Ids.Order().ToArray(),request.RetryFailed,ReleaseIds=request.ReleaseIds.OrderBy(pair=>pair.Key).ToArray(),DocumentRequests=request.DocumentRequests?.OrderBy(document=>document.FieldConfigurationId).ToArray(),Compose=compose},Json));
         await using var db=Db();await db.OpenAsync();await EnsureAsync(db);
+        await CommunicationRepository.EnsureRecruitmentMailSchemaAsync(db);
         if(documentCollections is not null) await RecruitmentDocumentCollectionRepository.EnsureSchemaAsync(db);
         await using var tx=await db.BeginTransactionAsync();
         var clientName=await db.ExecuteScalarAsync<string>("SELECT Name FROM clients WHERE Id=@Id AND IsActive=TRUE FOR UPDATE",new{Id=clientId},tx)
@@ -65,6 +81,7 @@ VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - 
             return await BuildStoredMailJobAsync(db,previous,tx);
         }
         var items=await ReviewOfferMailAsync(db,tx,clientId,request,user);
+        var attachmentIds=items.Any(item=>item.Status=="Ready")?await CommunicationRepository.ResolveOfferDraftAttachmentsAsync(db,tx,compose.DraftId,clientId,user.Id):[];
         if(items.Any(item=>item.ReleaseId.GetValueOrDefault()!=request.ReleaseIds[item.RosterId.ToString()]))
             throw new InvalidOperationException("A released letter changed after review. Refresh the email preview before sending.");
         NotificationTemplate? template=null;
@@ -78,28 +95,39 @@ VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - 
                 throw new InvalidOperationException("Email delivery is not configured or is paused. Review Settings > Notifications.");
             template=await db.QuerySingleOrDefaultAsync<NotificationTemplate>("SELECT * FROM notification_templates WHERE Code='RECRUITMENT_OFFER_SEND_DEFAULT' AND IsActive=TRUE",transaction:tx);
             if(template is null || string.IsNullOrWhiteSpace(template.SubjectTemplate) || string.IsNullOrWhiteSpace(template.BodyTemplate)) throw new InvalidOperationException("Configure the active RECRUITMENT_OFFER_SEND_DEFAULT email template in Settings > Notifications.");
+            template.SubjectTemplate=compose.Subject??template.SubjectTemplate;
+            template.BodyTemplate=compose.Body??template.BodyTemplate;
+            if(compose.Body is not null)template.IsHtml=true;
         }
         var organizationName=await db.ExecuteScalarAsync<string>("SELECT Name FROM organizations ORDER BY Id LIMIT 1",transaction:tx) ?? "";
         foreach(var item in items.Where(item=>item.Status=="Ready"))
         {
+            var recipients=CommunicationRepository.OfferComposeForRecipient(compose,item.Email);
             var release=await db.QuerySingleAsync<RosterMailRelease>("SELECT Id ReleaseId,RosterId,PdfHash,FileName,OfferNumber,InputsHash,TemplateHash,LocationHash FROM recruitment_document_roster_releases WHERE Id=@Id AND ClientId=@ClientId",new{Id=item.ReleaseId,ClientId=clientId},tx);
             var row=await db.QuerySingleAsync<RecruitmentDocumentRosterRow>("SELECT CandidateId,CAST(ValuesJson AS CHAR) ValuesJson FROM recruitment_document_roster WHERE Id=@Id AND ClientId=@ClientId",new{Id=item.RosterId,ClientId=clientId},tx);
+            var firstName=await db.ExecuteScalarAsync<string>("SELECT FirstName FROM recruitment_candidates WHERE Id=@Id AND ClientId=@ClientId",new{Id=row.CandidateId,ClientId=clientId},tx)??"";
             var values=ReadValues(row.ValuesJson);
             var location=await ActiveLocationAsync(db,clientId,item.WorkLocationId!.Value,tx);
-            var content=NotificationRepository.PrepareReleasedOfferEmail(template!,item,clientName,location.Name,organizationName,release.OfferNumber,values.GetValueOrDefault("joiningDate",""));
+            var content=NotificationRepository.PrepareReleasedOfferEmail(template!,item,clientName,location.Name,organizationName,release.OfferNumber,values.GetValueOrDefault("joiningDate",""),values.GetValueOrDefault("positionTitle",""),firstName);
             var documentToken=await documentCollections!.EnsureLinkAsync(db,tx,clientId,row.CandidateId,item.Email,user.Id,rosterId:item.RosterId,documentRequests:request.DocumentRequests);
             content=(content.Subject,RecruitmentDocumentCollectionMail.AppendUploadLink(content.BodyHtml,RecruitmentDocumentCollectionMail.BuildUploadUrl(configuration,documentToken)));
+            var checkedContent=CommunicationRepository.NormalizeOfferCompose(new(){Subject=content.Subject,Body=content.BodyHtml});
+            content=(checkedContent.Subject!,checkedContent.Body!);
             var delivery=await db.ExecuteScalarAsync<long>("""
-INSERT INTO recruitment_document_mail_deliveries(ClientId,RosterId,ReleaseId,Recipient,DeliveryKey,PdfHash,FileName)
-VALUES(@ClientId,@RosterId,@ReleaseId,@Email,@Key,@PdfHash,@FileName);SELECT LAST_INSERT_ID();
-""",new{ClientId=clientId,item.RosterId,item.ReleaseId,item.Email,Key=OfferDeliveryKey(item.ReleaseId!.Value,item.Email),release.PdfHash,release.FileName},tx);
+INSERT INTO recruitment_document_mail_deliveries(ClientId,RosterId,ReleaseId,Recipient,DeliveryKey,PdfHash,FileName,CcJson,BccJson,AttachmentIdsJson)
+VALUES(@ClientId,@RosterId,@ReleaseId,@Email,@Key,@PdfHash,@FileName,@CcJson,@BccJson,@AttachmentIdsJson);SELECT LAST_INSERT_ID();
+""",new{ClientId=clientId,item.RosterId,item.ReleaseId,item.Email,Key=OfferDeliveryKey(item.ReleaseId!.Value,item.Email),release.PdfHash,release.FileName,CcJson=JsonSerializer.Serialize(recipients.Cc),BccJson=JsonSerializer.Serialize(recipients.Bcc),AttachmentIdsJson=JsonSerializer.Serialize(attachmentIds)},tx);
             var queueId=await db.ExecuteScalarAsync<long>("""
 INSERT INTO notification_queue(RuleId,EventCode,ResourceType,ResourceId,ClientId,ToJson,CcJson,BccJson,Subject,BodyHtml,Status)
-VALUES(NULL,@EventCode,'RecruitmentRosterOffer',@ResourceId,@ClientId,@ToJson,'[]','[]',@Subject,@BodyHtml,@Status);SELECT LAST_INSERT_ID();
-""",new{EventCode=NotificationRepository.RosterOfferEvent,ResourceId=delivery.ToString(),ClientId=clientId,ToJson=JsonSerializer.Serialize(new[]{item.Email}),content.Subject,content.BodyHtml,Status=NotificationRepository.RosterOfferPending},tx);
+VALUES(NULL,@EventCode,'RecruitmentRosterOffer',@ResourceId,@ClientId,@ToJson,@CcJson,@BccJson,@Subject,@BodyHtml,@Status);SELECT LAST_INSERT_ID();
+""",new{EventCode=NotificationRepository.RosterOfferEvent,ResourceId=delivery.ToString(),ClientId=clientId,ToJson=JsonSerializer.Serialize(new[]{item.Email}),CcJson=JsonSerializer.Serialize(recipients.Cc),BccJson=JsonSerializer.Serialize(recipients.Bcc),content.Subject,content.BodyHtml,Status=NotificationRepository.RosterOfferPending},tx);
             await db.ExecuteAsync("UPDATE recruitment_document_mail_deliveries SET QueueId=@QueueId WHERE Id=@Id AND ClientId=@ClientId",new{QueueId=queueId,Id=delivery,ClientId=clientId},tx);
+            foreach(var attachmentId in attachmentIds)
+                await db.ExecuteAsync("INSERT INTO notification_queue_attachments(QueueId,EntityAttachmentId) VALUES(@QueueId,@AttachmentId)",new{QueueId=queueId,AttachmentId=attachmentId},tx);
+            item.ConversationId=await CommunicationRepository.RecordRecruitmentMailAsync(db,tx,clientId,row.CandidateId,item.RosterId,null,queueId,item.Email,content.Subject,content.BodyHtml,user.Id,recipients,attachmentIds,item.ReleaseId);
             item.QueueId=queueId;item.Status="Queued";item.Message="Released PDF queued to this recipient. Delivery continues in the background.";
         }
+        if(items.Any(item=>item.QueueId.HasValue))await CommunicationRepository.ConsumeOfferDraftAsync(db,tx,compose.DraftId,clientId,user.Id);
         var stored=new StoredRosterMailJob{Id=id,ClientId=clientId,ActorUserId=user.Id,Fingerprint=fingerprint,ClientName=clientName,CreatedBy=user.DisplayName,CreatedAtUtc=DateTime.UtcNow,ItemsJson=JsonSerializer.Serialize(items,Json)};
         await db.ExecuteAsync("INSERT INTO recruitment_document_mail_jobs(Id,ClientId,ActorUserId,Fingerprint,ClientName,CreatedBy,CreatedAtUtc,ItemsJson) VALUES(@Id,@ClientId,@ActorUserId,@Fingerprint,@ClientName,@CreatedBy,@CreatedAtUtc,@ItemsJson)",stored,tx);
         await tx.CommitAsync();return await BuildStoredMailJobAsync(db,stored);

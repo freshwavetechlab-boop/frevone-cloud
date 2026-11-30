@@ -117,6 +117,7 @@ VALUES(@ClientId,@CandidateId,@TemplateId,@WorkLocationId,@SourceGroup,@FileName
                     await db.ExecuteAsync("INSERT INTO recruitment_document_roster_audit(RosterId,ClientId,Action,OldValuesJson,NewValuesJson,ActorUserId) VALUES(@Id,@ClientId,@Action,@Old,@New,@UserId)",
                         new { Id = rosterId, settings.ClientId, Action = existing is null ? "Standard template insertion" : "Corrected version imported", Old = existing?.ValuesJson, New = serialized, UserId = user.Id }, tx);
                     await tx.CommitAsync();
+                    result.SavedRosterIds.Add(rosterId);
                     if (existing is null) { row.Action = "Inserted"; result.Inserted++; } else { row.Action = "Updated"; result.Updated++; }
                 }
                 catch (Exception e) when (e is InvalidOperationException or ArgumentException or FormatException or MySqlException or UnauthorizedAccessException)

@@ -102,6 +102,7 @@ AND table_name IN ('employee_it0008_basic_pay','employee_salary_template_policie
         var policies = (await PfPolicyRepository.ReadVersionsAsync(db, tx, clientId)).Where(p => p.SalaryStructureId == key).ToArray();
         if (policies.Length > 0) mappings.Add(new("PF policy versions", policies.Length,
             policies.Take(5).Select(p => $"{p.Name} · v{p.VersionNumber} · {p.Status}").ToArray()));
+        await AddLocationSalaryTemplateMappingsAsync(db, tx, clientId, templateId, mappings);
         await Add("Managed formula input declarations", """
             SELECT CASE WHEN ModuleCode=@named THEN 'Named formula inputs' ELSE 'Reported period inputs' END Label
             FROM modulesettings WHERE ModuleCode IN (@named,@reported)

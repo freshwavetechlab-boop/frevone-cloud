@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Alert, Button, Drawer, Dropdown, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag } from 'antd'
-import { DownloadOutlined, FileTextOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons'
+import { DownloadOutlined, FileTextOutlined, MessageOutlined, ReloadOutlined, RobotOutlined, UploadOutlined } from '@ant-design/icons'
 import DataTable, { type Column } from './DataTable'
 import FileDropZone from './FileDropZone'
 import { PageHeaderPortal } from './layout/AppPageHeader'
@@ -12,12 +12,20 @@ import { useSessionPreference } from '../hooks/useRecruitmentPreferences'
 import type { WorkLocation } from '../types/payroll'
 import './RecruitmentDocumentRoster.css'
 import RecruitmentOfferMail, { OfferMailProgress } from './RecruitmentOfferMail'
+import RecruitmentMailConversation from './RecruitmentMailConversation'
 import { useRecruitmentOfferMail } from '../hooks/useRecruitmentOfferMail'
 import { downloadRosterImportTemplate, isRosterImportTemplate, templateRosterMapping } from '../utils/recruitmentRosterTemplate'
 import RecruitmentRosterExchangeDrawer from './RecruitmentRosterExchangeDrawer'
 import RecruitmentOfferDeleteAction from './RecruitmentOfferDeleteAction'
 import { canHardDeleteRecruitmentOffers } from '../utils/recruitmentOfferDeletion'
 import { canCreateHiringRequests } from '../utils/requisitionAccess'
+import RecruitmentOfferSetupAssistant from './RecruitmentOfferSetupAssistant'
+import AgenticAssistant from './agentic/AgenticAssistant'
+import { agenticResolvedValue } from './agentic/agenticFlow'
+import { useRegisterAgenticAction } from './agentic/AgenticModeProvider'
+import { useRecruitmentAgenticTask } from './agentic/RecruitmentAgenticContext'
+import type { RosterExchangeMode, RosterExchangeResult } from '../services/recruitmentRosterExchangeService'
+type AgenticBulkRosterMode = RosterExchangeMode | 'Release'
 
 export default function RecruitmentDocumentRosterLauncher({ clientId, onChanged, openRequest = 0 }: { clientId: number; onChanged: () => Promise<void>; openRequest?: number }) {
   const location = useLocation()
@@ -27,6 +35,9 @@ export default function RecruitmentDocumentRosterLauncher({ clientId, onChanged,
   const accessScope = JSON.stringify([session?.user.id, session?.user.clientAccessMode, session?.user.assignedClientIds, session?.user.recruitmentScopeMode, session?.user.recruitmentLocationIds])
   const [state, setState] = useState<{ clientId: number; templates: DocumentTemplate[]; loading: boolean; error: string }>({ clientId: 0, templates: [], loading: false, error: '' })
   const [open, setOpen] = useState(false)
+  const [assistantRequest, setAssistantRequest] = useState(0)
+  const [bulkRequest, setBulkRequest] = useState<{ request: number; mode: AgenticBulkRosterMode } | null>(null)
+  const bulkSequence = useRef(0)
   const requestVersion = useRef(0)
   const loadTemplates = useCallback(async (initialize: boolean) => {
     const version = ++requestVersion.current
@@ -43,6 +54,8 @@ export default function RecruitmentDocumentRosterLauncher({ clientId, onChanged,
   }, [clientId, accessScope])
   useEffect(() => {
     setOpen(false)
+    setAssistantRequest(0)
+    setBulkRequest(null)
     if (clientId > 0 && canOpen) void loadTemplates(false)
     return () => { requestVersion.current++ }
   }, [clientId, canOpen, loadTemplates])
@@ -52,15 +65,43 @@ export default function RecruitmentDocumentRosterLauncher({ clientId, onChanged,
   useEffect(() => {
     if (openRequest > 0 && clientId > 0 && canOpen) { setOpen(true); void loadTemplates(true) }
   }, [openRequest, clientId, canOpen, loadTemplates])
+  useRegisterAgenticAction(clientId > 0 && (permissions.canImport || permissions.canManageOffers) ? {
+    id: 'recruitment-hiring-setup', title: 'Set up imported hiring', description: 'Work order, JD and hiring journey from imported offers',
+    run: () => { setAssistantRequest(value => value + 1); setOpen(true); void loadTemplates(true) },
+  } : null)
+  const launchBulk = (mode: AgenticBulkRosterMode) => {
+    setBulkRequest({ request: ++bulkSequence.current, mode }); setOpen(true)
+    if (state.clientId !== clientId || !state.templates.length) void loadTemplates(true)
+  }
+  const bulkImport = useRecruitmentAgenticTask({ id: 'bulk-offer-import', clientId, enabled: canOpen && permissions.canImport,
+    ready: clientId > 0 && !state.loading, run: context => { if (context.clientId === clientId) launchBulk('Insert') } })
+  const canCorrectMaster = session?.user.permissions.some(permission => ['employees.manage', 'settings.manage'].includes(permission)) || false
+  const bulkUpdate = useRecruitmentAgenticTask({ id: 'bulk-offer-update', clientId, enabled: canOpen && canCorrectMaster,
+    ready: clientId > 0 && !state.loading, run: context => { if (context.clientId === clientId) launchBulk('Update') } })
+  const bulkRelease = useRecruitmentAgenticTask({ id: 'bulk-offer-release', clientId, enabled: canOpen && permissions.canRelease,
+    ready: clientId > 0 && !state.loading, run: context => { if (context.clientId === clientId) launchBulk('Release') } })
+  const closeRoster = () => { setOpen(false); setBulkRequest(null); bulkImport.cancel(); bulkUpdate.cancel(); bulkRelease.cancel() }
+  const completedBulk = (mode: RosterExchangeMode, result: RosterExchangeResult) => {
+    const task = mode === 'Insert' ? bulkImport : bulkUpdate
+    if (!task.active) return
+    setOpen(false); setBulkRequest(null)
+    task.complete(`${result.inserted} inserted · ${result.updated} updated · ${result.unchanged} unchanged · ${result.skipped} skipped.`)
+  }
+  const completedRelease = (text: string) => {
+    if (!bulkRelease.active) return
+    setOpen(false); setBulkRequest(null)
+    bulkRelease.complete(text, undefined, { suggestNext: false })
+  }
   if (!clientId || !canOpen) return null
   const ready = state.clientId === clientId && !state.loading && state.templates.length > 0
   return <><PageHeaderPortal slot="recruitment-page-controls"><Button icon={<UploadOutlined />} onClick={() => { setOpen(true); void loadTemplates(true) }}>Employee lists &amp; offer letters</Button></PageHeaderPortal>
-    {open && (ready ? <RecruitmentDocumentRoster key={clientId} clientId={clientId} templates={state.templates} onClose={() => setOpen(false)} onChanged={async () => { window.dispatchEvent(new Event('recruitment:roster-changed')); await onChanged() }} /> : <Drawer open title="Employee lists & offer letters" width="min(1380px, 98vw)" onClose={() => setOpen(false)} footer={<Button onClick={() => setOpen(false)}>Close</Button>}>
+    {open && (ready ? <RecruitmentDocumentRoster key={clientId} clientId={clientId} templates={state.templates} initialAssistant={assistantRequest} bulkRequest={bulkRequest} onBulkComplete={completedBulk} onBulkReleaseComplete={completedRelease} onBulkCancel={closeRoster} onClose={closeRoster} onChanged={async () => { window.dispatchEvent(new Event('recruitment:roster-changed')); await onChanged() }} /> : <Drawer open title="Employee lists & offer letters" width="min(1380px, 98vw)" onClose={closeRoster} footer={<Button onClick={closeRoster}>Close</Button>}>
       {state.clientId === clientId && state.error ? <Alert type="error" showIcon message={state.error} action={<Button onClick={() => void loadTemplates(true)}>Retry</Button>} /> : <Space><Spin size="small" /><span>Preparing offer letters…</span></Space>}
     </Drawer>)}</>
 }
 
-function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged }: { clientId: number; templates: DocumentTemplate[]; onClose: () => void; onChanged: () => Promise<void> }) {
+function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, initialAssistant = 0, bulkRequest, onBulkComplete, onBulkReleaseComplete, onBulkCancel }: { clientId: number; templates: DocumentTemplate[]; onClose: () => void; onChanged: () => Promise<void>; initialAssistant?: number;
+  bulkRequest?: { request: number; mode: AgenticBulkRosterMode } | null; onBulkComplete?: (mode: RosterExchangeMode, result: RosterExchangeResult) => void; onBulkReleaseComplete?: (text: string) => void; onBulkCancel?: () => void }) {
   const session = useAuthSession()
   const canHardDelete = canHardDeleteRecruitmentOffers(session?.user)
   const { canManageOffers, canImport, canRelease } = rosterPermissions(session?.user.permissions || [])
@@ -70,11 +111,15 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged }: 
   const [search, setSearch] = useSessionPreference(`${preferenceScope}:search`, '')
   const [selected, setSelected] = useSessionPreference<number[]>(`${preferenceScope}:selection`, []), [importOpen, setImportOpen] = useState(false)
   const [correcting, setCorrecting] = useState(false)
+  const [assistantEntry, setAssistantEntry] = useState(false), [assistantIds, setAssistantIds] = useState<number[] | null>(null), [assistantBusy, setAssistantBusy] = useState(false), [loaded, setLoaded] = useState(false)
+  const handledAssistant = useRef(0)
+  const handledBulk = useRef(0)
   const canCorrectMaster = session?.user.permissions.some(p => ['employees.manage', 'settings.manage'].includes(p)) || false
   const [locations, setLocations] = useState<WorkLocation[]>([]), [locationError, setLocationError] = useState('')
   const [linkOpen, setLinkOpen] = useState(false), [linkLocationId, setLinkLocationId] = useState<number | undefined>()
   const [releaseIds, setReleaseIds] = useState<number[] | null>(null)
   const [mailRequest, setMailRequest] = useState<{ ids: number[]; retryFailed: boolean } | null>(null)
+  const [conversationRowId, setConversationRowId] = useState<number | null>(null)
   const [mobileFilters, setMobileFilters] = useState(false)
   const mail = useRecruitmentOfferMail(clientId, canRelease, JSON.stringify([session?.user.id, session?.user.clientAccessMode, session?.user.assignedClientIds, session?.user.recruitmentScopeMode, session?.user.recruitmentLocationIds]))
   const [edit, setEdit] = useState<DocumentRosterRow | null>(null), [editValues, setEditValues] = useState<Record<string, string>>({})
@@ -90,7 +135,7 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged }: 
       const [r, locationResult, jdResult] = await Promise.all([getDocumentRoster(clientId), getRosterWorkLocations(clientId), getRosterJobDescriptions(clientId)])
       if (!alive.current) return
       if (!r.ok) setError(r.error || 'Unable to load employee lists.')
-      else { setRows(r.data); setSelected(current => current.filter(id => r.data.some(row => row.id === id))) }
+      else { setRows(r.data); setSelected(current => current.filter(id => r.data.some(row => row.id === id))); setLoaded(true) }
       if (locationResult.ok) { setLocations(locationResult.data); setLocationError('') }
       else { setLocations([]); setLocationError(locationResult.error || 'Unable to load permitted work locations.') }
       if (jdResult.ok) { setJdLinks(jdResult.data); setJdError('') }
@@ -122,6 +167,19 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged }: 
   const selectedReady = selectedRosterRows(visible, selected, true).map(row => row.id)
   const selectedReleaseReady = selectedRows.filter(rosterReleaseReady).map(row => row.id)
   const selectedJdRows = selectedRows.filter(row => row.values.positionTitle?.trim() && !jdLinks.some(link => link.rosterId === row.id))
+  useEffect(() => {
+    if (!loaded || !initialAssistant || initialAssistant === handledAssistant.current) return
+    handledAssistant.current = initialAssistant
+    if (!rows.length && canImport) setImportOpen(true)
+    else setAssistantEntry(true)
+  }, [initialAssistant, loaded, rows.length, canImport])
+  useEffect(() => {
+    if (!loaded || !bulkRequest || handledBulk.current === bulkRequest.request) return
+    handledBulk.current = bulkRequest.request
+    if (bulkRequest.mode === 'Insert' && canImport) setImportOpen(true)
+    else if (bulkRequest.mode === 'Update' && canCorrectMaster) setCorrecting(true)
+    else if (bulkRequest.mode === 'Release' && canRelease) { setSelected([]); setNotice('Select the offer rows to review. Release selected runs the existing checks; Email selected opens the existing composer. Nothing is released or emailed automatically.') }
+  }, [loaded, bulkRequest, canImport, canCorrectMaster, canRelease])
   async function createJd(row: DocumentRosterRow) {
     const positionTitle = (row.values.positionTitle || positionNames[String(row.id)] || '').trim()
     if (!canCreateJd || busy || !positionTitle) return
@@ -198,13 +256,27 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged }: 
     catch (e) { setError(e instanceof Error ? e.message : 'Unable to save document details.') }
     finally { if (alive.current) setBusy(false) }
   }
-  return <><Drawer open title="Employee lists & offer letters" className="recruitment-document-roster" width="min(1380px, 98vw)" onClose={() => { if (!busy && !releaseIds) onClose() }} closable={!busy && !releaseIds} maskClosable={!busy && !releaseIds} footer={<Button disabled={busy || !!releaseIds} onClick={onClose}>Close</Button>}>
+  const assistantVisible = assistantEntry || assistantIds !== null
+  const assistantScopeRows = tableView?.source === baseVisible ? visible : baseVisible
+  return <><Drawer open={!importOpen && !correcting && !releaseIds && !mailRequest} title="Employee lists & offer letters" className="recruitment-document-roster" width="min(1380px, 98vw)" onClose={() => { if (!busy && !releaseIds && !assistantBusy) assistantVisible ? (setAssistantEntry(false), setAssistantIds(null)) : onClose() }} closable={!busy && !releaseIds && !assistantBusy} maskClosable={!busy && !releaseIds && !assistantBusy} footer={assistantVisible ? null : <Button disabled={busy || !!releaseIds} onClick={onClose}>Close</Button>}>
+    {assistantEntry ? <AgenticAssistant title="Hiring setup assistant" questions={[{ id: 'profiles', title: 'Which profiles would you like to set up?', fields: [{ id: 'answer', label: 'Profile selection', kind: 'choice', suggestedValue: selectedRows.length ? 'Selected' : assistantScopeRows.length ? 'Visible' : 'Import', choices: [
+      ...(selectedRows.length ? [{ value: 'Selected', label: `Selected profiles (${selectedRows.length})`, recommended: true }] : []),
+      ...(assistantScopeRows.length ? [{ value: 'Visible', label: `${tableView?.source === baseVisible ? 'Current filtered list' : 'Client list'} (${Math.min(assistantScopeRows.length, 200)}${assistantScopeRows.length > 200 ? ' — first 200' : ''})` }] : []),
+      ...(canImport ? [{ value: 'Import', label: 'Import a new employee list' }] : []),
+    ] }] }]} onCancel={() => setAssistantEntry(false)} finalLabel="Continue with these profiles" onComplete={answers => {
+      const choice = answers.profiles?.answer ? agenticResolvedValue(answers.profiles.answer) : 'Visible'
+      setAssistantEntry(false)
+      if (choice === 'Import') setImportOpen(true)
+      else setAssistantIds((choice === 'Selected' ? selectedRows : assistantScopeRows.slice(0, 200)).map(row => row.id))
+    }} /> : assistantIds !== null ? <RecruitmentOfferSetupAssistant key={`${clientId}:${assistantIds.join(',')}`} clientId={clientId} rosterIds={assistantIds}
+      onBusyChange={setAssistantBusy} onCancel={() => { if (!assistantBusy) setAssistantIds(null) }} onDone={async setup => { setAssistantIds(null); await load(); await onChanged(); setNotice(setup?.message || 'Hiring setup saved for the selected profiles.') }} /> : <>
     <div className="document-roster-toolbar"><Space wrap className={`document-roster-filter-controls${mobileFilters ? ' is-open' : ''}`}><Select aria-label="Employee list import batch" title="Import batches identify separate uploaded lists within this client." style={{ minWidth: 220, maxWidth: 360 }} value={group} options={[{ value: '', label: 'All import batches' }, ...[...new Set(rows.map(r => r.sourceGroup))].map(value => ({ value, label: value }))]} onChange={setGroup} />
       <Select aria-label="Roster work location filter" showSearch optionFilterProp="label" className="document-roster-location-select" value={workLocationFilter} options={[{ value: 0, label: 'All permitted work locations' }, { value: -1, label: 'Not linked to a work location' }, ...locations.map(location => ({ value: location.id, label: location.name }))]} onChange={setWorkLocationFilter} />
       <Input.Search aria-label="Search employee list" placeholder="Search employee list" allowClear value={search} onChange={event => setSearch(event.target.value)} className="document-roster-search" />
       <Tag>{visible.length} profiles</Tag><Tag color="green">{ready.length} draft ready</Tag><Tag color="orange">{visible.length - ready.length} need details</Tag></Space>
       <Space wrap className="document-roster-desktop-actions"><Button icon={<ReloadOutlined />} disabled={busy} onClick={() => void load()}>Refresh</Button>{canImport && <Button type="primary" icon={<UploadOutlined />} disabled={busy} onClick={() => setImportOpen(true)}>Import employee list</Button>}{canCorrectMaster && <Button disabled={busy || !rows.length} onClick={() => setCorrecting(true)}>Update Corrected Version</Button>}<Button disabled={busy || !visible.length} onClick={() => setSelected(current => [...new Set([...current, ...visible.slice(0, 200).map(row => row.id)])].slice(0, 200))}>Select all ({visible.length > 200 ? 'first 200' : visible.length})</Button><Button disabled={busy || !ready.length} onClick={() => setSelected(current => [...new Set([...current, ...ready.slice(0, 200).map(row => row.id)])].slice(0, 200))}>Select ready ({ready.length > 200 ? 'first 200' : ready.length})</Button><Button disabled={busy || !selected.length} onClick={() => setSelected([])}>Clear selection</Button>{!!selected.length && <Tag>{selected.length} selected</Tag>}
         {canCreateJd && <Button icon={<FileTextOutlined />} disabled={busy || !selectedJdRows.length} title="Create a simple JD for each selected position name and reuse matching roles." onClick={() => void createSelectedJds()}>Create selected JDs ({selectedJdRows.length})</Button>}
+        {(canImport || canManageOffers) && <Button icon={<RobotOutlined />} disabled={busy || loading} onClick={() => selectedRows.length ? setAssistantIds(selectedRows.map(row => row.id)) : setAssistantEntry(true)}>Agentic mode</Button>}
         {canManageOffers && <Button disabled={busy || !selectedRows.length || !locations.length} onClick={() => { setLinkLocationId(undefined); setLinkOpen(true) }}>Set work location ({selectedRows.length})</Button>}
         {canManageOffers && <Button disabled={busy} onClick={() => setReleaseIds([])}>Signature &amp; stamp</Button>}
         <Button icon={<DownloadOutlined />} disabled={busy || !selectedReady.length} loading={busy && !edit && !linkOpen} onClick={() => void generate(selectedReady)}>Download selected drafts ({selectedReady.length})</Button>
@@ -223,6 +295,7 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged }: 
           { key: 'ready', label: `Select ready (${Math.min(ready.length, 200)})`, disabled: !ready.length, onClick: () => setSelected(current => [...new Set([...current, ...ready.slice(0, 200).map(row => row.id)])].slice(0, 200)) },
           { key: 'drafts', label: `Download selected drafts (${selectedReady.length})`, disabled: !selectedReady.length, onClick: () => void generate(selectedReady) },
           ...(canCreateJd ? [{ key: 'jds', label: `Create selected JDs (${selectedJdRows.length})`, disabled: !selectedJdRows.length, onClick: () => void createSelectedJds() }] : []),
+          ...((canImport || canManageOffers) ? [{ key: 'agentic', label: 'Agentic mode', onClick: () => selectedRows.length ? setAssistantIds(selectedRows.map(row => row.id)) : setAssistantEntry(true) }] : []),
           ...(canManageOffers ? [{ key: 'location', label: 'Set work location', disabled: !selectedRows.length, onClick: () => { setLinkLocationId(undefined); setLinkOpen(true) } }, { key: 'sign', label: 'Signature & stamp', onClick: () => setReleaseIds([]) }] : []),
         ] }}><Button disabled={busy}>More</Button></Dropdown>
       </Space></div>
@@ -232,18 +305,20 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged }: 
     {canRelease && <OfferMailProgress jobs={mail.jobs} loading={mail.loading} error={mail.error} onRefresh={mail.refresh} onRetry={ids => setMailRequest({ ids, retryFailed: true })} />}
     {canRelease && selectedRows.some(row => !row.workLocationId) && <Alert type="warning" showIcon message="Link a work location before releasing the selected unlinked profiles." />}
     {error && <Alert closable type="error" showIcon message={error} onClose={() => setError('')} />}{notice && <Alert closable type="success" showIcon message={notice} onClose={() => setNotice('')} />}
-    <div className="document-roster-table"><DataTable fillHeight hideSearch rows={baseVisible} columns={rosterColumns} onVisibleRowsChange={onVisibleRowsChange} loading={loading} getRowId={row => row.id} title="Employee list" exportFileName="employee-list-offer-letters" emptyText="No employee lists match these filters." rowSelection={{ selectedRowKeys: selected.filter(id => rows.some(row => row.id === id)), onChange: keys => setSelected(current => mergeRosterSelection(current, keys.map(Number), visible.map(row => row.id), rows.map(row => row.id))), getCheckboxProps: () => ({ disabled: busy }) }} actionsWidth={canHardDelete ? 410 : canRelease ? 290 : 190} actions={row => <Space><Button size="small" disabled={busy} onClick={() => { setEdit(row); setEditValues({ ...row.values }) }}>Details / Edit</Button><Button size="small" disabled={busy || !!row.documentIssues.length} onClick={() => void generate([row.id])}>Draft PDF</Button>{canRelease && <Button size="small" disabled={busy || !rosterReleaseReady(row)} title={!row.workLocationId ? 'Link a work location before release' : row.documentIssues.length ? 'Complete document details before release' : undefined} onClick={() => setReleaseIds([row.id])}>{row.hasUnreleasedChanges ? 'Release again' : 'Release'}</Button>}<RecruitmentOfferDeleteAction target={{ sourceType: 'Roster', sourceId: row.id, clientId }} name={row.candidateName} reference={row.candidateCode} disabled={busy} onBusyChange={setBusy} onDeleted={async () => { await load(); mail.refresh(); await onChanged() }} /></Space>} /></div>
+    <div className="document-roster-table"><DataTable fillHeight hideSearch rows={baseVisible} columns={rosterColumns} onVisibleRowsChange={onVisibleRowsChange} loading={loading} getRowId={row => row.id} title="Employee list" exportFileName="employee-list-offer-letters" emptyText="No employee lists match these filters." rowSelection={{ selectedRowKeys: selected.filter(id => rows.some(row => row.id === id)), onChange: keys => setSelected(current => mergeRosterSelection(current, keys.map(Number), visible.map(row => row.id), rows.map(row => row.id))), getCheckboxProps: () => ({ disabled: busy }) }} actionsWidth={canHardDelete ? 410 : canRelease ? 290 : 190} actions={row => <Space><Button size="small" disabled={busy} onClick={() => { setEdit(row); setEditValues({ ...row.values }) }}>Details / Edit</Button><Button size="small" disabled={busy || !!row.documentIssues.length} onClick={() => void generate([row.id])}>Draft PDF</Button>{canRelease && <Button size="small" disabled={busy || !rosterReleaseReady(row)} title={!row.workLocationId ? 'Link a work location before release' : row.documentIssues.length ? 'Complete document details before release' : undefined} onClick={() => setReleaseIds([row.id])}>{row.hasUnreleasedChanges ? 'Release again' : 'Release'}</Button>}{canRelease && row.releasedAt && <Button size="small" icon={<MessageOutlined />} disabled={busy} aria-label={`Email conversation for ${row.candidateCode}`} title="Email conversation" onClick={() => setConversationRowId(row.id)} />}<RecruitmentOfferDeleteAction target={{ sourceType: 'Roster', sourceId: row.id, clientId }} name={row.candidateName} reference={row.candidateCode} disabled={busy} onBusyChange={setBusy} onDeleted={async () => { await load(); mail.refresh(); await onChanged() }} /></Space>} /></div>
+    </>}
   </Drawer>
   <Drawer open={!!jdDetails} title={jdDetails ? jdDetails.title : 'Job description'} className="document-roster-jd-details" width="min(760px, 96vw)" onClose={() => setJdDetails(null)} footer={<Button onClick={() => setJdDetails(null)}>Close</Button>}>
     {jdDetails && <><Tag color={jdDetails.source === 'Simple' ? 'green' : 'blue'}>{jdDetails.source === 'Simple' ? 'Simple JD' : 'Existing JD'}</Tag><p>{jdDetails.summary}</p>{jdDetails.rolePurpose && <><h3>Role purpose</h3><p>{jdDetails.rolePurpose}</p></>}{[{ title: 'Responsibilities', items: jdDetails.responsibilities }, { title: 'Skills', items: jdDetails.skills }, { title: 'Qualifications', items: jdDetails.qualifications }, { title: 'Certifications', items: jdDetails.certifications }, { title: 'Languages', items: jdDetails.languages }, { title: 'Benefits', items: jdDetails.benefits }].filter(section => section.items?.length).map(section => <section key={section.title}><h3>{section.title}</h3><ul>{section.items!.map((text, index) => <li key={index}>{text}</li>)}</ul></section>)}</>}
   </Drawer>
-  {(importOpen || correcting) && <RecruitmentRosterExchangeDrawer key={`${clientId}:${correcting ? 'Update' : 'Insert'}`} clientId={clientId} templates={templates} existingRows={rows} initialGroup={group} mode={correcting ? 'Update' : 'Insert'} onClose={() => { setImportOpen(false); setCorrecting(false) }} onDone={async result => { setImportOpen(false); setCorrecting(false); await load(); await onChanged(); setNotice(`${result.updated} updated, ${result.inserted} inserted, ${result.unchanged} unchanged, ${result.skipped} skipped. Corrected letters can be reviewed and released separately.`) }} />}
-  {mailRequest && <RecruitmentOfferMail key={`${clientId}:${mailRequest.ids.join(',')}:${mailRequest.retryFailed}`} clientId={clientId} ids={mailRequest.ids} retryFailed={mailRequest.retryFailed} onClose={() => setMailRequest(null)} onQueued={job => { setMailRequest(null); mail.refresh(); setNotice(`${job.totalEmails} offer email(s) queued or tracked. Progress is available here and in Notifications.`) }} />}
+  {(importOpen || correcting) && <RecruitmentRosterExchangeDrawer key={`${clientId}:${correcting ? 'Update' : 'Insert'}`} clientId={clientId} templates={templates} existingRows={rows} initialGroup={group} mode={correcting ? 'Update' : 'Insert'} onClose={() => { setImportOpen(false); setCorrecting(false); if (bulkRequest) onBulkCancel?.() }} onDone={async result => { const mode = correcting ? 'Update' : 'Insert'; setImportOpen(false); setCorrecting(false); if (bulkRequest) onBulkComplete?.(mode, result); await load(); await onChanged(); setNotice(`${result.updated} updated, ${result.inserted} inserted, ${result.unchanged} unchanged, ${result.skipped} skipped. Corrected letters can be reviewed and released separately.`) }} />}
+  {mailRequest && <RecruitmentOfferMail key={`${clientId}:${mailRequest.ids.join(',')}:${mailRequest.retryFailed}`} clientId={clientId} ids={mailRequest.ids} retryFailed={mailRequest.retryFailed} onClose={() => setMailRequest(null)} onQueued={job => { setMailRequest(null); mail.refresh(); setNotice(`${job.totalEmails} offer email(s) queued or tracked. Progress is available here and in Notifications.`); if (bulkRequest?.mode === 'Release' && Number(job.totalEmails) > 0 && job.items.length > 0 && job.items.every(item => ['Queued', 'Sent', 'Skipped'].includes(item.status))) onBulkReleaseComplete?.(`${job.totalEmails} offer emails queued or tracked. Delivery progress remains available in Notifications.`) }} />}
+  {conversationRowId !== null && <RecruitmentMailConversation key={`${clientId}:${conversationRowId}`} clientId={clientId} sourceId={conversationRowId} onClose={() => setConversationRowId(null)} />}
   <Drawer open={linkOpen} title="Set work location / institute" width="min(540px, 96vw)" onClose={() => { if (!busy) setLinkOpen(false) }} closable={!busy} maskClosable={!busy} footer={<Space><Button disabled={busy} onClick={() => setLinkOpen(false)}>Cancel</Button><Button type="primary" loading={busy} disabled={!linkLocationId || !selectedRows.length} onClick={() => void linkLocation()}>Link {selectedRows.length} profiles</Button></Space>}>
     {error && <Alert type="error" showIcon message={error} />}
     <p>Choose an existing work location for the selected profiles.</p><Form layout="vertical"><Form.Item label="Work location / institute" required><Select aria-label="Link roster work location" value={linkLocationId} showSearch optionFilterProp="label" placeholder="Choose a work location" disabled={busy} options={locations.map(location => ({ value: location.id, label: location.name }))} onChange={setLinkLocationId} /></Form.Item></Form><p className="document-roster-selected-summary">{selectedRows.map(row => row.candidateName).join(', ')}</p>
   </Drawer>
-  {releaseIds && <RosterReleaseDrawer clientId={clientId} ids={releaseIds} revisions={Object.fromEntries(rows.filter(row => releaseIds.includes(row.id)).map(row => [String(row.id), row.revision]))} canManageAsset={canManageOffers} canRelease={canRelease} onClose={() => setReleaseIds(null)} onReleased={async count => { setReleaseIds(null); await load(); await onChanged(); setNotice(`${count} offer letter${count > 1 ? 's' : ''} released and downloaded.`) }} />}
+  {releaseIds && <RosterReleaseDrawer clientId={clientId} ids={releaseIds} revisions={Object.fromEntries(rows.filter(row => releaseIds.includes(row.id)).map(row => [String(row.id), row.revision]))} canManageAsset={canManageOffers} canRelease={canRelease} onClose={() => setReleaseIds(null)} onReleased={async count => { setReleaseIds(null); if (bulkRequest?.mode === 'Release' && count > 0) onBulkReleaseComplete?.(`${count} offer letter${count > 1 ? 's' : ''} released and downloaded.`); await load(); await onChanged(); setNotice(`${count} offer letter${count > 1 ? 's' : ''} released and downloaded.`) }} />}
   <Drawer open={!!edit} title={edit ? `Document details · ${edit.candidateName}` : 'Document details'} width="min(850px, 96vw)" onClose={() => { if (!busy) setEdit(null) }} closable={!busy} maskClosable={!busy} footer={<Space><Button disabled={busy} onClick={() => setEdit(null)}>Cancel</Button><Button type="primary" loading={busy} disabled={!canImport && !canManageOffers} onClick={() => void saveEdit()}>Save details</Button></Space>}>
     {error && <Alert type="error" showIcon message={error} />}
     {edit && <><Alert type={edit.documentIssues.length ? 'warning' : 'success'} showIcon message={edit.documentIssues.length ? edit.documentIssues.join('; ') : 'Ready for unsigned draft'} description={`Source: ${edit.sourceFileName} · ${edit.sourceSheetName} · Row ${edit.sourceRow}`} /><Alert type="info" showIcon message={edit.syncedEmployeeId ? 'Employee Master details sync automatically' : 'Complete the offer details'} description={edit.syncedEmployeeId ? 'Edit synced fields in Employee Master. Release the corrected letter, then use Email selected to send the new version. Earlier letters and delivery history remain available.' : 'Complete missing offer fields, then release and email the letter.'} /><Form layout="vertical" className="document-roster-fields">{templates.find(t => t.id === edit.templateId)?.fields.map(f => <Form.Item key={f.key} label={f.label} required={f.required} extra={rosterEmployeeManagedField(edit, f.key) ? 'Synced from Employee Master' : edit.workLocationId && rosterMasterLocationField(f.key) ? 'Managed by Work Location' : f.type === 'percent' ? 'Enter 30% or 0.30 for thirty percent.' : undefined}><Input aria-label={`Document ${f.key}`} type={f.type === 'date' ? 'date' : 'text'} inputMode={['money', 'number', 'percent'].includes(f.type) ? 'decimal' : undefined} maxLength={4000} disabled={rosterEmployeeManagedField(edit, f.key) || ['candidateName', 'candidateEmail', 'candidatePhone', 'candidateCode'].includes(f.key) || !!edit.workLocationId && rosterMasterLocationField(f.key) || !canImport && !canManageOffers} value={editValues[f.key] || ''} onChange={e => setEditValues(v => ({ ...v, [f.key]: e.target.value }))} /></Form.Item>)}</Form></>}

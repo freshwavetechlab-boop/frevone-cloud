@@ -35,7 +35,7 @@ public partial class PayRunRepository
         if (request?.IncludedEmployeeIds is null || request.ExcludedEmployeeIds is null || request.AdjustmentIds is null) request = null;
         var ids = request?.IncludedEmployeeIds?.Where(id => id > 0).Distinct().ToArray() ?? [];
         var employees = ids.Length == 0 ? [] : (await connection.QueryAsync<SelectedPayRunEmployee>(
-            "SELECT e.Id AS EmployeeId,e.EmployeeCode,CONCAT_WS(' ',e.FirstName,e.LastName) AS EmployeeName FROM employees e WHERE e.ClientId=@ClientId AND e.Id IN @Ids AND " + EmployeeEmploymentRules.EligibleInMonth("e", "@PayPeriod") + (lockRows ? " FOR UPDATE" : ""),
+            "SELECT e.Id AS EmployeeId,e.EmployeeCode,CONCAT_WS(' ',e.FirstName,e.LastName) AS EmployeeName FROM employees e WHERE e.ClientId=@ClientId AND e.Id IN @Ids AND " + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@PayPeriod") + (lockRows ? " FOR UPDATE" : ""),
             new { ClientId = clientId, PayPeriod = payPeriod, Ids = ids }, transaction)).ToList();
         var covered = ids.Length == 0 ? [] : (await connection.QueryAsync<int>(@"
 SELECT DISTINCT pe.EmployeeId FROM payrunemployees pe JOIN payruns r ON r.Id=pe.PayRunId

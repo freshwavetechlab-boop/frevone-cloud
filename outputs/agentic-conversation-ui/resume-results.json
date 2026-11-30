@@ -1,0 +1,12 @@
+{
+  "syntheticOnly": true,
+  "allInline": true,
+  "checks": [
+    "1366: unfinished pipeline resumes pending description and unsent edit after reload; New chat is fresh, History restores the original task/answers without writes",
+    "390: unfinished pipeline resumes pending description and unsent edit after reload; New chat is fresh, History restores the original task/answers without writes",
+    "same owner remount in a fresh browser context retains local draft/history without copying sessionStorage or mutating authentication",
+    "reload after actual confirmed Work Order save resumes optional source attachment without reissuing the save",
+    "unsupported .txt file shows immediate inline extension error and disables Send before any upload"
+  ],
+  "errors": []
+}

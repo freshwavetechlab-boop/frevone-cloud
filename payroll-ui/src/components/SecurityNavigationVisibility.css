@@ -1,0 +1,8 @@
+.security-component-drawer.security-access-component-drawer { width: min(1080px, 96vw) !important; }
+.security-access-component-drawer > .security-role-settings-content { flex: 1; min-height: 0; overflow: auto; padding: 18px 20px; }
+.security-role-settings-content > .security-role-action-permissions { margin-top: 16px; border: 1px solid #e5e8f0; border-radius: 10px; background: #fff; }
+.security-role-action-permissions > summary { cursor: pointer; padding: 12px; font-weight: 650; color: #344054; }
+.security-role-action-permissions > .security-access-drawer-body { min-height: 280px; overflow: visible; border-top: 1px solid #e5e8f0; border-radius: 0 0 10px 10px; }
+.security-role-action-permissions .security-access-side, .security-role-action-permissions .security-access-main { overflow: visible; }
+.security-role-menu-section { min-width: 0; }
+@media(max-width: 760px) { .security-access-component-drawer > .security-role-settings-content { padding: 12px; } }

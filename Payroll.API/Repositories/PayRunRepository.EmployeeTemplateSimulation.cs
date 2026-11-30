@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using Dapper;
 using Payroll.API.Models;
+using Payroll.API.Services;
 
 namespace Payroll.API.Repositories;
 
@@ -31,11 +32,15 @@ ORDER BY EmployeeCode,Id", new { ClientId = clientId, Search = text, Pattern = "
     // not the employee's actual salary assignment, statutory policies or adjustments.
     public async Task<PayrollSimulationResult> SimulateEmployeeTemplateAsync(PayrollSimulationRequest request, CancellationToken token)
     {
-        ValidateSimulationRequest(request);
         if (request.Mode != "EmployeeTemplate") throw new InvalidOperationException("Select employee template what-if mode.");
+        if(request.Snapshot is not {Components:not null,Lines:not null})throw new InvalidOperationException("Provide the selected client's template draft.");
         await using var db = CreateConnection();
         await db.OpenAsync(token);
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.RepeatableRead, isReadOnly: true, token);
+        var locationRules=SimulationLocationRules(await LocationSalaryRulesRepository.ReadAsync(db,tx,request.ClientId),request);
+        request.LocationOperandTokens=await LocationSalaryRulesRepository.ReadDeclaredOperandsAsync(db,tx,request.ClientId,
+            request.Snapshot?.Components.Select(c=>new PayrollCatalogueComponent(c.Id,c.Code,c.Code,c.Active)).ToArray()??[]);
+        ValidateManagedSimulationRequest(request, locationRules, preliminary: true);
         var employee = await db.QuerySingleOrDefaultAsync<EmployeeTemplateMaster>(new CommandDefinition(@"
 SELECT e.Id,e.ClientId,e.EmployeeCode,e.FirstName,e.LastName,e.IsActive,e.WorkLocationId,
        e.AnnualCtc,e.SalaryStructureId,CAST(e.SalaryJson AS CHAR) SalaryJson,COALESCE(w.Name,'') WorkLocationName
@@ -113,6 +118,36 @@ ORDER BY EffectiveFrom DESC,Id DESC LIMIT 1", new { EmployeeId = employee.Id, Pe
                 salaryWithMatchingBasis.Remove(key);
         }
         var componentInputs = ResolveEmployeeTemplateComponentInputs(request, salaryWithMatchingBasis, salarySource);
+        ManualLocationAttendanceDocument? manualLocationDocument=null;
+        var manualLocationError="";
+        if(request.LocationInputs is null)
+        {
+            try
+            {
+                manualLocationDocument=await ManualLocationAttendance.ReadForPayrollAsync(db,tx,request.ClientId,request.PayPeriod,[employee.Id]);
+            }
+            catch(InvalidOperationException error)
+            {
+                // Keep only the known location identities available for temporary
+                // what-if inputs. Stale attendance units and divisor are not a basis.
+                manualLocationError=error.Message;
+                manualLocationDocument=await ManualLocationAttendance.ReadAsync(db,tx,request.ClientId,request.PayPeriod);
+                ManualLocationAttendance.SelectPayrollEmployees(manualLocationDocument,[employee.Id]);
+                usableAttendance=null;
+                (divisor,divisorSource)=InteractiveSimulationDivisor(request);
+            }
+        }
+        var manualRows=manualLocationDocument?.Rows.Where(row=>row.EmployeeId==employee.Id).ToList()??[];
+        var selectedLocations = request.LocationInputs?.Select(row => row.WorkLocationId).ToArray()
+            ?? (manualRows.Count > 0 ? manualRows.Select(row => row.WorkLocationId).ToArray()
+                : request.WorkLocationId is > 0 ? [request.WorkLocationId.Value] : employee.WorkLocationId > 0 ? [employee.WorkLocationId] : []);
+        var templateComponentIds = request.Snapshot!.Lines.Select(line => line.ComponentId).ToArray();
+        var locationComponentIds = LocationSalaryRules.LegacyComponentIds(locationRules, request.TemplateId, templateComponentIds, selectedLocations);
+        var fullyAutomaticIds = LocationSalaryRules.AutomaticComponentIds(locationRules, templateComponentIds, selectedLocations, templateId: request.TemplateId);
+        var hasAutomatic = LocationSalaryRules.AutomaticComponentIds(locationRules, templateComponentIds, selectedLocations, requireAllLocations: false, templateId: request.TemplateId).Count > 0;
+        var locationStates=ManagedSimulationLocationStates(request.PayPeriod,manualRows,manualLocationError.Length==0);
+        var manualComplete=manualLocationError.Length==0&&(manualRows.Count==0||ManualLocationAttendance.Validate(request.PayPeriod,manualRows).Single().Complete);
+        if(request.PayrollDays is null&&manualRows.Count>0&&manualLocationError.Length==0){divisor=manualRows[0].PayrollDivisor;divisorSource="Saved manual location attendance divisor";}
         var temporary = new PayrollSimulationRequest
         {
             Mode = "Template", ClientId = request.ClientId, TemplateId = request.TemplateId, Snapshot = request.Snapshot,
@@ -120,11 +155,22 @@ ORDER BY EffectiveFrom DESC,Id DESC LIMIT 1", new { EmployeeId = employee.Id, Pe
             PayableDays = request.PayableDays ?? usableAttendance?.PayableDays, AnnualCtc = annual,
             AmountOverrides = componentInputs.Values.Where(input => input.Value.HasValue && input.Source != TemplateInputDefault)
                 .ToDictionary(input => input.Name, input => input.Value!.Value),
-            NamedInputs = request.NamedInputs
+            NamedInputs = request.NamedInputs,LocationOperandTokens=request.LocationOperandTokens,
+            WorkLocationId=request.WorkLocationId??(employee.WorkLocationId>0?employee.WorkLocationId:null),
+            LocationInputs=request.LocationInputs??(manualComplete&&manualRows.Count>0?locationStates.Select(row=>new PayrollSimulationLocationInput(row.WorkLocationId,row.PresentDays!.Value,row.PayableDays!.Value)).ToList():null)
         };
-        var missing = componentInputs.Values.Where(input => !input.Value.HasValue).ToList();
+        var missing = componentInputs.Values.Where(input => !input.Value.HasValue&&!locationComponentIds.Contains(input.Name)&&!fullyAutomaticIds.Contains(input.Name)).ToList();
         // Never calculate plausible zero totals from missing Master input amounts.
-        var result = missing.Count == 0 ? SimulateTemplate(temporary) : new PayrollSimulationResult();
+        var managed=locationComponentIds.Count>0||hasAutomatic||temporary.LocationInputs is not null||manualRows.Count>0||manualLocationError.Length>0;
+        var result=new PayrollSimulationResult();
+        if(missing.Count==0&&(!managed||manualComplete||request.LocationInputs is not null))
+        {
+            if(managed){var workLocations=(await db.QueryAsync<WorkLocation>("SELECT Id,ClientId,Name,State,City,IsActive FROM worklocations WHERE ClientId=@ClientId AND IsActive=TRUE",new{request.ClientId},tx)).ToDictionary(l=>l.Id);result=SimulateManagedTemplate(temporary,locationRules,workLocations);}
+            else result=SimulateTemplate(temporary);
+        }
+        if(!manualComplete&&request.LocationInputs is null)result.Issues.Add(new("Error","Location attendance",
+            manualLocationError.Length>0?"Saved location days need review: "+manualLocationError:"Some saved location days are pending, not zero.",
+            "Enter temporary days for every location in this simulator, or review and save the attendance grid."));
         foreach (var input in missing)
         {
             var component = request.Snapshot!.Components.Single(c => c.Id == input.Name);
@@ -141,7 +187,9 @@ ORDER BY EffectiveFrom DESC,Id DESC LIMIT 1", new { EmployeeId = employee.Id, Pe
         result.EmployeeCode = employee.EmployeeCode;
         result.EmployeeName = $"{employee.FirstName} {employee.LastName}".Trim();
         result.Employee = $"{result.EmployeeCode} - {result.EmployeeName}";
-        SetSimulationLocations(result, [new(employee.WorkLocationId, employee.WorkLocationName, request.TemplateId)]);
+        if(result.LocationAllocations is null)SetSimulationLocations(result, [new(employee.WorkLocationId, employee.WorkLocationName, request.TemplateId)]);
+        if(result.LocationInputs.Count==0)result.LocationInputs=locationStates;
+        result.LocationComponentIds=locationComponentIds.ToList();
         result.ComponentInputs = componentInputs.ToDictionary(input => input.Key, input => input.Value.Value);
         result.Inputs =
         [

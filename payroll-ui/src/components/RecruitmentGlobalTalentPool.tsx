@@ -1,4 +1,5 @@
 import RecruitmentEligibilityBadge from './RecruitmentEligibilityBadge'
+import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import { PageHeaderPortal } from './layout/AppPageHeader'
 import RecruitmentRecordList from './RecruitmentRecordList'
 import { useRecruitmentView, useRecruitmentPreference } from '../hooks/useRecruitmentPreferences'
@@ -18,6 +19,8 @@ import type {
   RecruitmentCandidate, RecruitmentCandidateApplication, RecruitmentCandidateDetail,
   RecruitmentOpenPosition, RecruitmentTalentPoolMatchRunResult,
 } from '../types/payroll'
+import { useAuthSession } from './AuthGate'
+import { useRecruitmentAgenticTask } from './agentic/RecruitmentAgenticContext'
 
 type Props = {
   onViewCandidate: (candidateId: number) => void | Promise<void>
@@ -32,6 +35,7 @@ type Props = {
 type PoolTab = 'resumes' | 'matches' | 'selected'
 
 export default function RecruitmentGlobalTalentPool({ onViewCandidate, onChanged, initialPositionId = 0, clientId = 0, contextPositions, activeTab, embeddedPreview = false }: Props) {
+  const session = useAuthSession()
   const recordView = useRecruitmentView()
   const [localTab, setTab] = useState<PoolTab>('resumes')
   const tab = activeTab ?? localTab
@@ -39,6 +43,7 @@ export default function RecruitmentGlobalTalentPool({ onViewCandidate, onChanged
   const [status, setStatus] = useRecruitmentPreference('talent-pool:status', '')
   const [candidates, setCandidates] = useState<RecruitmentCandidate[]>([])
   const [positions, setPositions] = useState<RecruitmentOpenPosition[]>(contextPositions || [])
+  const [positionsReady, setPositionsReady] = useState(Boolean(contextPositions))
   const [positionId, setPositionId] = useRecruitmentPreference('talent-pool:position', initialPositionId)
   const [matches, setMatches] = useState<RecruitmentCandidateApplication[]>([])
   const [intakeMode, setIntakeMode] = useState<RecruitmentResumeIntakeMode | null>(null)
@@ -78,6 +83,11 @@ export default function RecruitmentGlobalTalentPool({ onViewCandidate, onChanged
     const rows = await getTalentPoolMatches(nextPositionId || undefined, nextTab === 'selected' ? 'Selected' : '')
     if (request === matchRequest.current) setMatches(rows)
   }, [positionId, tab])
+  useRecruitmentRefresh(clientId, async stillSafe => {
+    const [, , positionRows] = await Promise.all([loadResumes(), loadMatches(tab, positionId), contextPositions ? Promise.resolve(null) : getRecruitmentOpenPositions()])
+    if (!stillSafe()) return false
+    if (positionRows) { setPositions(positionRows); setPositionsReady(true) }
+  }, !intakeMode && !actionCandidate && !matching && !actionLoading)
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void loadResumes() }, 250)
@@ -86,8 +96,9 @@ export default function RecruitmentGlobalTalentPool({ onViewCandidate, onChanged
 
   useEffect(() => {
     let active = true
-    if (contextPositions) { setPositions(contextPositions); return }
-    void getRecruitmentOpenPositions().then(rows => { if (active) setPositions(rows) })
+    if (contextPositions) { setPositions(contextPositions); setPositionsReady(true); return }
+    setPositionsReady(false)
+    void getRecruitmentOpenPositions().then(rows => { if (active) { setPositions(rows); setPositionsReady(true) } })
     return () => { active = false }
   }, [contextPositions])
 
@@ -102,20 +113,43 @@ export default function RecruitmentGlobalTalentPool({ onViewCandidate, onChanged
     setRunResult(null)
   }
 
-  const runMatch = async () => {
-    if (!approvedPositions.some(row => row.id === positionId) || matching) return
+  const runMatch = async (targetPositionId = positionId) => {
+    if (!approvedPositions.some(row => row.id === targetPositionId) || matching) return
     setMatching(true)
     setRunResult(null)
     try {
-      const response = await runTalentPoolMatch(positionId)
+      const response = await runTalentPoolMatch(targetPositionId)
       if (!response.ok || !response.data) return
-      if (poolScope.current.positionId === positionId && poolScope.current.tab === tab) {
+      if (poolScope.current.positionId === targetPositionId && poolScope.current.tab === tab) {
         setRunResult(response.data)
         setMatches(response.data.matches)
       }
       await onChanged?.()
+      return response.data
     } finally { setMatching(false) }
   }
+
+  const globalManage = Boolean(session?.user.clientId == null && session?.user.permissions.some(permission => ['settings.manage', 'recruitment.manage'].includes(permission)))
+  const globalIntake = Boolean(session?.user.clientId == null && session?.user.permissions.some(permission => ['settings.manage', 'recruitment.manage', 'recruitment.candidate.manage'].includes(permission)))
+  const bulkResumeAgent = useRecruitmentAgenticTask({ id: 'bulk-resume-bank', clientId, enabled: tab === 'resumes' && globalIntake,
+    run: () => setIntakeMode('bulk') })
+  const bulkAtsAgent = useRecruitmentAgenticTask({ id: 'bulk-ats', clientId, enabled: tab === 'matches' && globalManage, ready: positionsReady,
+    run: async context => {
+      const jobs = approvedPositions.filter(row => row.clientId === context.clientId)
+      let job = jobs.find(row => row.id === context.positionId)
+      if (!job) {
+        if (!jobs.length) throw new Error('No approved job is available for Resume Bank ATS. Review the job description first.')
+        const selected = await bulkAtsAgent.choose({ title: 'Which approved job should the Resume Bank match?', choices: jobs.map(row => ({ value: row.id, label: `${row.positionCode} · ${row.positionTitle}` })) })
+        job = jobs.find(row => row.id === Number(selected))
+      }
+      if (!job) return
+      const confirmation = await bulkAtsAgent.choose({ title: `Run Resume Bank ATS for ${job.positionTitle}?`, description: 'This uses the existing bulk matching engine on the global Resume Bank. Review its matches before selecting candidates.', choices: [{ value: 'run', label: 'Run matching for this job' }, { value: 'cancel', label: 'Cancel this step' }] })
+      if (confirmation !== 'run') { bulkAtsAgent.cancel(); return }
+      setPositionId(job.id)
+      const result = await runMatch(job.id)
+      if (!result) throw new Error('Bulk ATS could not be confirmed. Review the existing match results before retrying.')
+      bulkAtsAgent.complete(`${result.scored} scored · ${result.queued} queued · ${result.skipped} skipped${result.warnings.length ? `. ${result.warnings.join(' ')}` : '.'}`, { positionId: job.id, candidateId: 0, applicationId: 0, interviewId: 0, offerId: 0, rosterId: 0 }, { suggestNext: false })
+    } })
 
   const toggleSelection = async (row: RecruitmentCandidateApplication, selected: boolean) => {
     const response = await setTalentPoolMatchSelection(row.id, selected)
@@ -311,8 +345,8 @@ export default function RecruitmentGlobalTalentPool({ onViewCandidate, onChanged
       open={intakeMode !== null}
       initialMode={intakeMode || 'bulk'}
       talentPoolOnly
-      onClose={() => setIntakeMode(null)}
-      onCompleted={async () => { await loadResumes(); await onChanged?.() }}
+      onClose={() => { setIntakeMode(null); bulkResumeAgent.cancel() }}
+      onCompleted={async result => { await loadResumes(); await onChanged?.(); if (bulkResumeAgent.active && result.imported > 0 && result.items.every(item => item.success)) { setIntakeMode(null); bulkResumeAgent.complete(`${result.imported} reviewed resume(s) saved in the Resume Bank.`, { candidateId: 0, applicationId: 0, interviewId: 0, offerId: 0, rosterId: 0 }) } }}
     />
 
     <Drawer

@@ -134,3 +134,4 @@
 .notification-settings .communication-workspace-card > .ant-card-body > .ant-tabs > .ant-tabs-nav .ant-tabs-tab-active { border-bottom-color: var(--color-primary, #0877b8); }
 .notification-settings .communication-workspace-card > .ant-card-body > .ant-tabs > .ant-tabs-nav .ant-tabs-ink-bar { display: none; }
 .notification-settings .communication-workspace-card > .ant-card-body > .ant-tabs > .ant-tabs-nav .ant-tabs-nav-operations { display: none; }
+.notification-mail-workspace { display: flex; flex-direction: column; height: min(76dvh, 880px); min-height: 480px; min-width: 0; }

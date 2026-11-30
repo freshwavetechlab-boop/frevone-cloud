@@ -1,7 +1,7 @@
 import { calculateReviewShift, resolveAttendanceShift, manualHalfDayAttendance, manualHalfDayStatus, hasExplicitAttendancePolicy } from '../shared/attendanceShift'
 import { hasReviewedExtraPaidUnits, monthlyAttendanceHasIssue } from '../utils/reviewedExtraPaidUnits'
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import { DownloadOutlined, UploadOutlined } from '@ant-design/icons'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { CalendarOutlined, CheckOutlined, CheckSquareOutlined, ClearOutlined, DownloadOutlined, EnvironmentOutlined, ReloadOutlined, SaveOutlined, SearchOutlined, SelectOutlined, TableOutlined, UploadOutlined } from '@ant-design/icons'
 import { Button, Card, Input, Space, Typography } from 'antd'
 import type { AttendanceBatchJobStatus, AttendanceGroup, AttendanceReviewContext, Drop, EmployeeDailyAttendance, EmployeeMonthlyAttendance, LeaveAttendancePreferences, LeaveType } from '../types/payroll'
 import { getAttendanceReviewContextResult, getDailyAttendanceBatchJob, getDailyAttendanceGridResult, getLeaveTypesResult, getMonthlyAttendanceResult, saveMonthlyAttendance, startDailyAttendanceBatchJob } from '../services/leaveAttendanceService'
@@ -11,8 +11,18 @@ import BulkUploadProgressModal, { type BulkUploadState } from './BulkUploadProgr
 import SearchSelect from './SearchSelect'
 import type { ToastType } from './ToastProvider'
 import AttendanceApprovalNotice from './AttendanceApprovalNotice'
+import { PageHeaderPortal } from './layout/AppPageHeader'
+import AttendancePayrollNavigation, { type AttendancePayrollNavigate } from './AttendancePayrollNavigation'
+import MonthlyAttendanceInputs from './MonthlyAttendanceInputs'
+import type { LocationAttendanceRow } from '../services/payrollLocationService'
+import ManualLocationAttendanceGrid from './ManualLocationAttendanceGrid'
+import { getManualLocationAttendance, type ManualLocationContext } from '../services/manualLocationAttendanceService'
+import AttendanceCalendarGrid from './AttendanceCalendarGrid'
+import { attendanceCellSelectionKey, planAttendancePaste, selectAttendanceCell } from '../utils/attendanceCellSelection'
 
-type Props = { clientId: number; group?: AttendanceGroup | null; reviewMonth?: string; onReviewMonthChange?: (month: string) => void; onMessage: (message: string, type?: ToastType) => void; clientControl?: ReactNode }
+type AttendanceViewState = { dirty: boolean; busy: boolean }
+type AttendanceView = 'monthly' | 'calendar' | 'locations'
+type Props = { clientId: number; group?: AttendanceGroup | null; reviewMonth?: string; onReviewMonthChange?: (month: string) => void; onMessage: (message: string, type?: ToastType) => void; clientControl?: ReactNode; locationGridClientControl?: ReactNode; locationGridEmployeeIds?: number[]; headerControlsSlot?: string; onPayrollNavigate?: AttendancePayrollNavigate; navigationLocationId?: number; monthlyInputRows?: LocationAttendanceRow[]; viewControls?: ReactNode; onViewStateChange?: (state: AttendanceViewState) => void }
 type DailyStatus = string
 type ReviewStatus = 'Ready' | 'Missing attendance' | 'Check values'
 type GridEdit = { employeeId: number; date: string } | null
@@ -44,7 +54,7 @@ const currentMonth = () => new Date().toISOString().slice(0, 7)
 const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms))
 const toNumber = (value: number | string | undefined | null) => Number.isFinite(Number(value)) ? Number(value) : 0
 const isoDate = (value: string) => value.slice(0, 10)
-const attendanceCellKey = (employeeId: number, date: string) => `${employeeId}|${date}`
+const attendanceCellKey = (employeeId: number, date: string) => attendanceCellSelectionKey(String(employeeId), date)
 const attendanceCellFromKey = (key: string) => {
   const [employeeId, date] = key.split('|')
   return { employeeId: Number(employeeId), date }
@@ -176,7 +186,55 @@ const reviewStatus = (row: EmployeeMonthlyAttendance): ReviewStatus => {
   return 'Ready'
 }
 
-export default function ManualAttendanceManager({ clientId, group = null, reviewMonth = '', onReviewMonthChange, onMessage, clientControl }: Props) {
+export default function ManualAttendanceManager(props: Props) {
+  const defaultView = props.monthlyInputRows && props.group?.attendanceMode === 'Monthly' ? 'monthly' : 'calendar'
+  const [mode, setMode] = useState<AttendanceView>(defaultView)
+  const [viewState, setViewState] = useState<AttendanceViewState>({ dirty: false, busy: false })
+  const viewStateRef = useRef(viewState), modeRef = useRef(mode)
+  modeRef.current = mode
+  const [initialContext, setInitialContext] = useState<ManualLocationContext | null>(null)
+  const month = props.reviewMonth || currentMonth()
+  const viewScope = `${props.clientId}:${month}`
+  const viewScopeRef = useRef(viewScope); viewScopeRef.current = viewScope
+  const choice = useRef(false)
+  const onViewStateChange = useCallback((next: AttendanceViewState) => {
+    if (modeRef.current !== mode || viewScopeRef.current !== viewScope) return
+    viewStateRef.current = next
+    setViewState(current => current.dirty === next.dirty && current.busy === next.busy ? current : next)
+  }, [mode, viewScope])
+  useEffect(() => {
+    let active = true; choice.current = false; setMode(defaultView); setInitialContext(null)
+    viewStateRef.current = { dirty: false, busy: false }; setViewState(viewStateRef.current)
+    void getManualLocationAttendance(props.clientId, month).then(result => {
+      if (!active || choice.current || viewStateRef.current.dirty || viewStateRef.current.busy || !result.ok) return
+      setInitialContext(result.data)
+      if (result.data.hasLocationRules || result.data.document.rows.length > 0) setMode('locations')
+    })
+    return () => { active = false }
+  }, [props.clientId, month, defaultView])
+  const selectView = (next: AttendanceView) => {
+    if (next === mode || viewStateRef.current.dirty || viewStateRef.current.busy || next === 'monthly' && !props.monthlyInputRows) return
+    choice.current = true
+    // Re-entering location attendance must load the latest saved monthly inputs.
+    setInitialContext(null)
+    viewStateRef.current = { dirty: false, busy: false }; setViewState(viewStateRef.current)
+    setMode(next)
+  }
+  const viewControls = <div className="attendance-views">
+    <div className="attendance-view-tabs" role="tablist" aria-label="Attendance views"><span>Views</span>
+      <Button role="tab" aria-selected={mode === 'monthly'} icon={<TableOutlined />} disabled={viewState.dirty || viewState.busy || !props.monthlyInputRows} onClick={() => selectView('monthly')}>Monthly inputs</Button>
+      <Button role="tab" aria-selected={mode === 'calendar'} icon={<CalendarOutlined />} disabled={viewState.dirty || viewState.busy} onClick={() => selectView('calendar')}>Date calendar</Button>
+      <Button role="tab" aria-selected={mode === 'locations'} icon={<EnvironmentOutlined />} disabled={viewState.dirty || viewState.busy} onClick={() => selectView('locations')}>Location calendar</Button>
+    </div>
+    {(viewState.dirty || viewState.busy) && <small role="status">{viewState.busy ? 'Finish the current upload or save before changing view.' : 'Save or cancel the current edits/review before changing view.'}</small>}
+  </div>
+  const shared = { ...props, viewControls, onViewStateChange }
+  if (mode === 'locations') return <ManualLocationAttendanceGrid {...shared} clientControl={props.locationGridClientControl ?? props.clientControl} employeeIds={props.locationGridEmployeeIds ?? props.group?.employeeIds} initialContext={initialContext} onBack={() => selectView(defaultView)} />
+  if (mode === 'monthly' && props.monthlyInputRows) return <MonthlyAttendanceInputs {...shared} metadata={props.monthlyInputRows} navigationLocationId={props.navigationLocationId || 0} onOpenLocationGrid={() => selectView('locations')} />
+  return <AttendanceCalendar {...shared} onOpenLocationGrid={() => selectView('locations')} />
+}
+
+function AttendanceCalendar({ clientId, group = null, reviewMonth = '', onReviewMonthChange, onMessage, clientControl, headerControlsSlot, onPayrollNavigate, navigationLocationId = 0, onOpenLocationGrid, viewControls, onViewStateChange }: Props & { onOpenLocationGrid: () => void }) {
   const [month, setMonth] = useState(reviewMonth || currentMonth())
   useEffect(() => { onReviewMonthChange?.(month) }, [month, onReviewMonthChange])
   const [monthlyRows, setMonthlyRows] = useState<EmployeeMonthlyAttendance[]>([])
@@ -197,8 +255,17 @@ export default function ManualAttendanceManager({ clientId, group = null, review
   const [cellSelectionAnchor, setCellSelectionAnchor] = useState<CellSelectionAnchor>(null)
   const [loadingMonthly, setLoadingMonthly] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  useEffect(() => { onViewStateChange?.({ dirty: dirtyCellKeys.size > 0, busy: saving || uploading }) }, [dirtyCellKeys.size, saving, uploading, onViewStateChange])
   const [saveProgress, setSaveProgress] = useState<AttendanceSaveProgress>({ open: false, state: 'uploading', percent: 0, summary: attendanceSaveStatus(clientId, reviewMonth || currentMonth()) })
   const activeScope = useRef({ clientId, month, groupId: group?.id ?? 0 })
+  const calendarScope = JSON.stringify([clientId, month, group?.id ?? 0, group?.workLocationId ?? 0, group?.employeeIds || []])
+  const calendarScopeRef = useRef(calendarScope), monthlyLoadSequence = useRef(0)
+  calendarScopeRef.current = calendarScope
+  useEffect(() => { setUploading(false) }, [calendarScope])
+  // Invalidate late requests on unmount without poisoning the current scope:
+  // React StrictMode replays this cleanup before starting the next live load.
+  useEffect(() => () => { monthlyLoadSequence.current += 1 }, [])
 
   useEffect(() => {
     activeScope.current = { clientId, month, groupId: group?.id ?? 0 }
@@ -348,10 +415,12 @@ export default function ManualAttendanceManager({ clientId, group = null, review
   }
 
   const loadMonthly = async () => {
+    const requested = calendarScopeRef.current, loadId = ++monthlyLoadSequence.current
     setLoadingMonthly(true)
     try {
       const scopeLocationId = group?.workLocationId || 0
       const contextResult = await getAttendanceReviewContextResult(clientId, month, scopeLocationId)
+      if (calendarScopeRef.current !== requested || monthlyLoadSequence.current !== loadId) return false
       if (!contextResult.ok) throw new Error(contextResult.error || 'Unable to load attendance review context.')
       const context = contextResult.data
       const nextCycle = group
@@ -366,6 +435,7 @@ export default function ManualAttendanceManager({ clientId, group = null, review
         getDropdownsResult()
       ])
       const failedResult = [rowsResult, leaveTypeResult, dropdownResult, ...dailyGridResults].find(result => !result.ok)
+      if (calendarScopeRef.current !== requested || monthlyLoadSequence.current !== loadId) return false
       if (failedResult) throw new Error(failedResult.error || 'Unable to load attendance review data.')
       const rows = rowsResult.data
       const leaveTypeRows = leaveTypeResult.data
@@ -377,14 +447,14 @@ export default function ManualAttendanceManager({ clientId, group = null, review
       setMonthlyRows(scopedRows); setLeaveTypes(leaveTypeRows); setAllDailyRows(scopedDailyRows); setReviewContext(context); setDropdowns(dropdownRows); setDirtyCellKeys(new Set()); setSelectedCellKeys(new Set()); setCellSelectionMode(null); setCellSelectionAnchor(null); setGridEdit(null)
       return true
     } catch (error) {
-      onMessage(error instanceof Error ? error.message : 'Unable to load monthly attendance', 'error')
+      if (calendarScopeRef.current === requested && monthlyLoadSequence.current === loadId) onMessage(error instanceof Error ? error.message : 'Unable to load monthly attendance', 'error')
       return false
     } finally {
-      setLoadingMonthly(false)
+      if (calendarScopeRef.current === requested && monthlyLoadSequence.current === loadId) setLoadingMonthly(false)
     }
   }
 
-  useEffect(() => { void loadMonthly() }, [clientId, group?.id, group?.workLocationId, groupEmployeeKey, month])
+  useEffect(() => { void loadMonthly(); return () => { monthlyLoadSequence.current += 1 } }, [clientId, group?.id, group?.workLocationId, groupEmployeeKey, month])
 
   const gridRowMap = (rows: EmployeeDailyAttendance[]) => new Map(rows.map((row) => [attendanceCellKey(row.employeeId, isoDate(row.attendanceDate)), row]))
   const upsertGridRow = (rows: Map<string, EmployeeDailyAttendance>, employeeId: number, date: string, status: DailyStatus, patch: RowPatch = {}) => {
@@ -392,7 +462,7 @@ export default function ManualAttendanceManager({ clientId, group = null, review
     rows.set(key, makeRow(employeeId, date, status, rows.get(key), patch))
   }
   const updateGridStatus = (employeeId: number, date: string, status: DailyStatus) => {
-    if (saving || !normalizeStatus(status)) return
+    if (saving || uploading || !normalizeStatus(status)) return
     setAllDailyRows((rows) => {
       const next = gridRowMap(rows)
       upsertGridRow(next, employeeId, date, status)
@@ -535,18 +605,19 @@ export default function ManualAttendanceManager({ clientId, group = null, review
   const importMonthlyTotals = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (!file || saving || loadingMonthly || group?.attendanceMode !== 'Monthly') return
+    if (!file || saving || uploading || loadingMonthly || group?.attendanceMode !== 'Monthly') return
     if (dirtyCellKeys.size) { onMessage('Save or refresh pending calendar edits before importing monthly totals.', 'warning'); return }
     const scope = { clientId, month, groupId: group.id }
+    const requested = calendarScopeRef.current
     setSaving(true)
     try {
       const rows = prepareMonthlyAttendanceImport(parseCsv(await file.text()), monthlyRows, month)
       const response = await saveMonthlyAttendance(clientId, month, rows)
       if (!response.ok) throw Error(response.error || 'Monthly attendance import could not be confirmed. Refresh before retrying.')
-      if (JSON.stringify(activeScope.current) !== JSON.stringify(scope)) return
+      if (JSON.stringify(activeScope.current) !== JSON.stringify(scope) || calendarScopeRef.current !== requested) return
       await loadMonthly()
-      onMessage(`${rows.length} monthly attendance totals saved. No daily dates were generated.`, 'success')
-    } catch (error) { onMessage(error instanceof Error ? error.message : 'Monthly attendance import failed.', 'error') }
+      if (calendarScopeRef.current === requested) onMessage(`${rows.length} monthly attendance totals saved. No daily dates were generated.`, 'success')
+    } catch (error) { if (calendarScopeRef.current === requested) onMessage(error instanceof Error ? error.message : 'Monthly attendance import failed.', 'error') }
     finally { setSaving(false) }
   }
   const parseAttendanceCell = (value: string) => {
@@ -561,11 +632,16 @@ export default function ManualAttendanceManager({ clientId, group = null, review
     return { status, patch: { payableValue: half ? 0.5 : payableForStatus(status), checkInTime: timeMatch ? apiTime(timeMatch[1]) : undefined, checkOutTime: timeMatch ? apiTime(timeMatch[2]) : undefined } as RowPatch }
   }
   const importAttendanceCsv = async (event: ChangeEvent<HTMLInputElement>) => {
-    if (saving) return
+    if (saving || uploading) return
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
-    const rows = parseCsv(await file.text()), header = rows[0]?.map((value) => value.trim()) ?? []
+    const requested = calendarScopeRef.current
+    setUploading(true)
+    try {
+    const content = await file.text()
+    if (calendarScopeRef.current !== requested) return
+    const rows = parseCsv(content), header = rows[0]?.map((value) => value.trim()) ?? []
     const dateIndexes = monthDays.map((date) => header.findIndex((column) => column === date))
     if (dateIndexes.some((index) => index < 0)) { onMessage('Selected file does not match current month template.', 'error'); return }
     const employeeIdIndex = header.findIndex((column) => column === 'EmployeeId'), employeeCodeIndex = header.findIndex((column) => column === 'EmployeeCode')
@@ -592,9 +668,11 @@ export default function ManualAttendanceManager({ clientId, group = null, review
     }
     setAllDailyRows(nextGridRows); setDirtyCellKeys(saveKeys)
     await saveGridChanges(nextGridRows, saveKeys)
+    } catch (error) { if (calendarScopeRef.current === requested) onMessage(error instanceof Error ? error.message : 'Attendance import failed.', 'error') }
+    finally { if (calendarScopeRef.current === requested) setUploading(false) }
   }
   const applyBulkToEmployees = (employees: EmployeeMonthlyAttendance[], dates: string[], label: string) => {
-    if (saving) return
+    if (saving || uploading) return
     if (!dates.length) { onMessage('No dates match selected bulk scope.', 'warning'); return }
     const nextRows = gridRowMap(allDailyRows)
     const touchedCells = new Set<string>()
@@ -619,28 +697,75 @@ export default function ManualAttendanceManager({ clientId, group = null, review
     setGridEdit(null)
   }
   const handleCellClick = (event: ReactMouseEvent<HTMLTableCellElement>, employeeId: number, date: string) => {
-    if (saving) return
+    if (saving || uploading) return
     const selecting = cellSelectionMode === 'all' || cellSelectionMode === employeeId || event.ctrlKey || event.metaKey || event.shiftKey
     if (!selecting) {
       setGridEdit({ employeeId, date })
+      setCellSelectionAnchor({ employeeId, date })
       return
     }
-    const key = attendanceCellKey(employeeId, date)
-    setSelectedCellKeys((current) => {
-      const next = new Set(current)
-      if (event.shiftKey && cellSelectionAnchor?.employeeId === employeeId) {
-        const from = monthDays.indexOf(cellSelectionAnchor.date)
-        const to = monthDays.indexOf(date)
-        if (from >= 0 && to >= 0) monthDays.slice(Math.min(from, to), Math.max(from, to) + 1).forEach((item) => next.add(attendanceCellKey(employeeId, item)))
-      } else if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-    setCellSelectionAnchor({ employeeId, date })
+    setSelectedCellKeys(current => selectAttendanceCell(current,
+      cellSelectionAnchor ? { rowKey: String(cellSelectionAnchor.employeeId), date: cellSelectionAnchor.date } : null,
+      { rowKey: String(employeeId), date }, filteredRows.map(row => String(row.employeeId)), monthDays, event.shiftKey))
+    if (!event.shiftKey || !cellSelectionAnchor) setCellSelectionAnchor({ employeeId, date })
     setGridEdit(null)
   }
-  const applySelectedCells = () => {
+  const selectColumn = (date: string) => {
+    if (saving || !monthDays.includes(date)) return
+    setBulkScope('date'); setBulkDate(date)
+    setSelectedCellKeys(new Set(filteredRows.map(row => attendanceCellKey(row.employeeId, date))))
+    setCellSelectionAnchor(filteredRows[0] ? { employeeId: filteredRows[0].employeeId, date } : null)
+    setGridEdit(null)
+  }
+  const selectEmployeeRow = (row: EmployeeMonthlyAttendance) => {
     if (saving) return
+    setSelectedCellKeys(new Set(monthDays.map(date => attendanceCellKey(row.employeeId, date))))
+    setCellSelectionAnchor(monthDays[0] ? { employeeId: row.employeeId, date: monthDays[0] } : null)
+    setGridEdit(null)
+  }
+  const selectAllVisibleCells = () => {
+    if (saving) return
+    setSelectedCellKeys(new Set(filteredRows.flatMap(row => monthDays.map(date => attendanceCellKey(row.employeeId, date)))))
+    setCellSelectionAnchor(filteredRows[0] && monthDays[0] ? { employeeId: filteredRows[0].employeeId, date: monthDays[0] } : null)
+    setGridEdit(null)
+  }
+  const handleKeyboardSelect = (row: EmployeeMonthlyAttendance, date: string, extend: boolean, origin?: { row: EmployeeMonthlyAttendance; date: string }) => {
+    if (saving || uploading) return
+    const anchor = cellSelectionAnchor || (extend && origin ? { employeeId: origin.row.employeeId, date: origin.date } : null)
+    if (extend) setSelectedCellKeys(current => selectAttendanceCell(current,
+      anchor ? { rowKey: String(anchor.employeeId), date: anchor.date } : null,
+      { rowKey: String(row.employeeId), date }, filteredRows.map(item => String(item.employeeId)), monthDays, true))
+    if (!extend || !cellSelectionAnchor) setCellSelectionAnchor(extend && anchor ? anchor : { employeeId: row.employeeId, date })
+    setGridEdit(null)
+  }
+  const pasteAttendanceCells = (clipboard: string, row: EmployeeMonthlyAttendance, date: string) => {
+    if (saving || uploading) return
+    try {
+      const changes = planAttendancePaste(clipboard, filteredRows.map(item => String(item.employeeId)), monthDays,
+        { rowKey: String(row.employeeId), date }, raw => {
+          if (!raw.trim()) return null
+          const value = ({ '1': 'P', '0': 'A', '0.5': manualHalfDayStatus } as Record<string, string>)[raw.trim()] || raw
+          const parsed = parseAttendanceCell(value)
+          if (parsed?.status === manualHalfDayStatus && !settings.rules?.allowManualHalfDay) throw Error('Enable manual half-day attendance in Leave & Attendance settings for this client.')
+          if (!parsed || !statusChoices.some(choice => choice.value === parsed.status)) throw Error(`Unsupported attendance value: ${raw}. Use a configured attendance status.`)
+          for (const time of [parsed.patch.checkInTime, parsed.patch.checkOutTime]) if (time && !/^(?:[01]\d|2[0-3]):[0-5]\d:00$/.test(time)) throw Error(`Invalid attendance time: ${raw}. Use a valid hour and minute.`)
+          return parsed
+        })
+      if (!changes.length) { onMessage('No attendance values were pasted.', 'warning'); return }
+      const nextRows = gridRowMap(allDailyRows), touchedCells = new Set<string>()
+      for (const change of changes) {
+        const employeeId = Number(change.rowKey)
+        upsertGridRow(nextRows, employeeId, change.date, change.value.status, change.value.patch)
+        touchedCells.add(attendanceCellKey(employeeId, change.date))
+      }
+      setAllDailyRows(Array.from(nextRows.values()))
+      setDirtyCellKeys(current => new Set([...current, ...touchedCells]))
+      setSelectedCellKeys(touchedCells); setCellSelectionAnchor({ employeeId: row.employeeId, date }); setGridEdit(null)
+      onMessage(`Pasted ${touchedCells.size} attendance cells. Review and save the changes.`, 'success')
+    } catch (error) { onMessage(error instanceof Error ? error.message : 'Review the pasted attendance cells.', 'warning') }
+  }
+  const applySelectedCells = () => {
+    if (saving || uploading) return
     if (!selectedCellKeys.size) { onMessage('Select one or more attendance cells first.', 'warning'); return }
     const nextRows = gridRowMap(allDailyRows)
     const touchedCells = new Set<string>()
@@ -658,18 +783,23 @@ export default function ManualAttendanceManager({ clientId, group = null, review
     onMessage(`Applied ${normalizeStatus(bulkStatus)} to ${touchedCells.size} selected ${touchedCells.size === 1 ? 'cell' : 'cells'}.`, 'success')
   }
 
-  return <div className="manual-attendance">
-    <AttendanceApprovalNotice clientId={clientId} month={month} />
-    <div className="attendance-toolbar attendance-simple-toolbar">
+  const toolbar = <div className={headerControlsSlot ? 'attendance-review-toolbar' : 'attendance-toolbar attendance-simple-toolbar'}>
+      <AttendancePayrollNavigation headerSlot={headerControlsSlot === 'attendance-review-page-controls' ? 'attendance-review-navigation-controls' : undefined} onNavigate={onPayrollNavigate} month={month} workLocationId={navigationLocationId} employeeIds={monthlyRows.map(row => row.employeeId)} busy={saving || uploading} canContinue={!loadingMonthly && !!monthlyRows.length} hasUnsavedChanges={dirtyCellKeys.size > 0} />
+      <div className="attendance-review-controls">
       <div
-        aria-disabled={saving}
-        style={{ display: 'contents', ...(saving ? { pointerEvents: 'none' as const } : {}) }}
+        aria-disabled={saving || uploading}
+        style={{ display: 'contents', ...(saving || uploading ? { pointerEvents: 'none' as const } : {}) }}
       >
         {clientControl}
       </div>
-      <label className="attendance-cycle-field">Payroll month / cycle<Input disabled={saving} type="month" value={month} onChange={(event) => setMonth(event.target.value)} /><small>{cycleRangeDisplay}</small></label>
-      <Button onClick={loadMonthly} loading={loadingMonthly} disabled={saving}>Refresh review</Button>
+      <label className={headerControlsSlot ? 'attendance-review-field attendance-review-month' : 'attendance-cycle-field'}><span><CalendarOutlined /> Payroll month / cycle</span><Input disabled={saving || uploading} type="month" value={month} onChange={(event) => setMonth(event.target.value)} /><small>{cycleRangeDisplay}</small></label>
+      <Button className="attendance-review-refresh" aria-label="Refresh review" title="Refresh review" icon={<ReloadOutlined />} onClick={loadMonthly} loading={loadingMonthly} disabled={saving || uploading}>Refresh review</Button>{!viewControls && <Button icon={<EnvironmentOutlined />} disabled={saving || uploading || dirtyCellKeys.size > 0} onClick={onOpenLocationGrid}>Location-wise attendance</Button>}
+      {viewControls}
+      </div>
     </div>
+  return <div className="manual-attendance">
+    <AttendanceApprovalNotice clientId={clientId} month={month} />
+    {headerControlsSlot ? <PageHeaderPortal slot={headerControlsSlot}>{toolbar}</PageHeaderPortal> : toolbar}
     <Card className="attendance-panel" title={<div><Typography.Title level={4}>Attendance Summary</Typography.Title><Typography.Text type="secondary">{reviewPatternText} / {cleanTime(settings.checkInTime)}-{cleanTime(settings.checkOutTime)}</Typography.Text></div>} extra={
         <span className={issueRows.length ? 'attendance-status risk' : 'attendance-status'}>{issueRows.length ? `${issueRows.length} employees need review` : 'Ready for payroll'}</span>
       }>
@@ -677,17 +807,18 @@ export default function ManualAttendanceManager({ clientId, group = null, review
         <span>Total employees<b>{summary.total}</b></span><span>Ready<b>{summary.ready}</b></span><span>Missing<b>{summary.missing}</b></span><span>Check values<b>{summary.check}</b></span><span>Payable Days<b>{summary.payableDays.toFixed(1)}</b></span><span>LOP<b>{summary.lopDays.toFixed(1)}</b></span>
       </div>
       <div className="attendance-next-actions">
-        <label className="attendance-action-field"><span>Attendance status</span><SearchSelect disabled={saving} value={bulkStatus} onChange={(value) => setBulkStatus(String(value))} options={statusChoices} /></label>
-        <label className="attendance-action-field"><span>Date scope</span><SearchSelect disabled={saving} value={bulkScope} onChange={(value) => setBulkScope(value as BulkScope)} options={bulkScopeOptions} /></label>
+        <label className="attendance-action-field"><span><CheckSquareOutlined /> Attendance status</span><SearchSelect disabled={saving} value={bulkStatus} onChange={(value) => setBulkStatus(String(value))} options={statusChoices} /></label>
+        <label className="attendance-action-field"><span><CalendarOutlined /> Date scope</span><SearchSelect disabled={saving} value={bulkScope} onChange={(value) => setBulkScope(value as BulkScope)} options={bulkScopeOptions} /></label>
         {bulkScope === 'date' && <Input disabled={saving} className="attendance-bulk-date" type="date" min={monthDays[0]} max={monthDays[monthDays.length - 1]} value={selectedBulkDate} onChange={(event) => setBulkDate(event.target.value)} />}
-        <Button onClick={bulkApplyVisible} disabled={saving || !filteredRows.length}>Apply scope</Button>
-        <Button disabled={saving} className={cellSelectionMode === 'all' ? 'cell-selection-action active' : 'cell-selection-action'} onClick={() => toggleCellSelectionMode('all')}>{cellSelectionMode === 'all' ? 'Selecting cells' : 'Select cells'}</Button>
-        {selectedCellKeys.size > 0 && <Button disabled={saving} className="apply-selected-action" onClick={applySelectedCells}>Apply selected ({selectedCellKeys.size})</Button>}
-        {selectedCellKeys.size > 0 && <Button disabled={saving} onClick={() => { setSelectedCellKeys(new Set()); setCellSelectionAnchor(null) }}>Clear selection</Button>}
-        <Button type="primary" onClick={() => void saveGridChanges()} loading={saving} disabled={saving || !dirtyCellKeys.size}>Save {dirtyCellKeys.size ? `(${dirtyCellKeys.size} cells)` : ''}</Button>
+        <Button icon={<CheckOutlined />} onClick={bulkApplyVisible} disabled={saving || uploading || !filteredRows.length}>Apply scope</Button>
+        <Button icon={<SelectOutlined />} disabled={saving} className={cellSelectionMode === 'all' ? 'cell-selection-action active' : 'cell-selection-action'} onClick={() => toggleCellSelectionMode('all')}>{cellSelectionMode === 'all' ? 'Selecting cells' : 'Select cells'}</Button>
+        <Button icon={<TableOutlined />} disabled={saving || !filteredRows.length} onClick={selectAllVisibleCells}>Select all cells</Button>
+        {selectedCellKeys.size > 0 && <Button icon={<CheckSquareOutlined />} disabled={saving || uploading} className="apply-selected-action" onClick={applySelectedCells}>Apply selected ({selectedCellKeys.size})</Button>}
+        {selectedCellKeys.size > 0 && <Button icon={<ClearOutlined />} disabled={saving} onClick={() => { setSelectedCellKeys(new Set()); setCellSelectionAnchor(null) }}>Clear selection</Button>}
+        <Button type="primary" icon={<SaveOutlined />} onClick={() => void saveGridChanges()} loading={saving} disabled={saving || uploading || !dirtyCellKeys.size}>Save {dirtyCellKeys.size ? `(${dirtyCellKeys.size} cells)` : ''}</Button>
       </div>
       <div className="attendance-filterbar">
-        <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search employee" allowClear />
+        <Input prefix={<SearchOutlined />} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search employee" allowClear />
         <SearchSelect value={departmentFilter} onChange={setDepartmentFilter} options={[{ value: '', label: 'All departments' }, ...departments.map((department) => ({ value: department, label: department }))]} />
         <SearchSelect value={reviewFilter} onChange={(value) => setReviewFilter(value as ReviewStatus | '')} options={[{ value: '', label: 'All status' }, { value: 'Ready', label: 'Ready' }, { value: 'Missing attendance', label: 'Missing attendance' }, { value: 'Check values', label: 'Check values' }]} />
       </div>
@@ -695,24 +826,23 @@ export default function ManualAttendanceManager({ clientId, group = null, review
         <div><strong>Attendance Calendar</strong><span>{filteredRows.length} employees shown / {cycleRangeDisplay}</span></div>
         <Space className="attendance-table-actions" size={8}>
           <Button icon={<DownloadOutlined />} onClick={exportAttendanceCsv} disabled={!filteredRows.length}>Export</Button>
-          {group?.attendanceMode === 'Monthly' && <label title="CSV: EmployeeCode,WorkingDays,PresentDays,PayableDays,LopDays,Remarks" className={`attendance-file-action ant-btn ant-btn-default${saving || loadingMonthly ? ' ant-btn-disabled' : ''}`}><input aria-label="Import reviewed monthly attendance totals" disabled={saving || loadingMonthly} type="file" accept=".csv,text/csv" onChange={importMonthlyTotals} /><UploadOutlined /><span>Import monthly totals</span></label>}
-          <label className={`attendance-file-action ant-btn ant-btn-default${saving ? ' ant-btn-disabled' : ''}`}><input disabled={saving} type="file" accept=".csv,text/csv" onChange={importAttendanceCsv} /><UploadOutlined /><span>Import</span></label>
+          {group?.attendanceMode === 'Monthly' && <label title="CSV required: EmployeeCode,WorkingDays,PresentDays. Optional: PayableDays,Remarks. Blank PayableDays uses PresentDays; LOP is calculated." className={`attendance-file-action ant-btn ant-btn-default${saving || uploading || loadingMonthly ? ' ant-btn-disabled' : ''}`}><input aria-label="Import reviewed monthly attendance totals" disabled={saving || uploading || loadingMonthly} type="file" accept=".csv,text/csv" onChange={importMonthlyTotals} /><UploadOutlined /><span>Import monthly totals</span></label>}
+          <label className={`attendance-file-action ant-btn ant-btn-default${saving || uploading ? ' ant-btn-disabled' : ''}`}><input disabled={saving || uploading} type="file" accept=".csv,text/csv" onChange={importAttendanceCsv} /><UploadOutlined /><span>Import</span></label>
         </Space>
       </div>
-      <div className={cellSelectionMode !== null ? 'attendance-calendar-grid cell-selection-mode' : 'attendance-calendar-grid'}>
-        <table>
-          <thead><tr><th className="employee-col">Employee</th>{monthDays.map((date) => <th key={date}><button disabled={saving} type="button" className={bulkScope === 'date' && selectedBulkDate === date ? 'bulk-date-on' : ''} onClick={() => { setBulkScope('date'); setBulkDate(date) }}><b>{date.slice(8)}</b><em>{new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { month: 'short' })}</em><span>{new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</span></button></th>)}</tr></thead>
-          <tbody>{filteredRows.map((row) => <tr key={row.employeeId} className={`attendance-grid-${rowTone(row)}`}><th className="employee-col"><div className="employee-cell"><strong>{row.employeeName}</strong><small>{row.employeeCode || 'No code'} {row.department ? `- ${row.department}` : ''}</small><span className="employee-attendance-line"><em className={`attendance-dot ${rowTone(row)}`} /><i>{reviewStatus(row)}</i><i>Pay {toNumber(row.payableDays).toFixed(1)}</i><i>LOP {toNumber(row.lopDays).toFixed(1)}</i><i>Miss {missingCountFor(row)}</i><button disabled={saving} type="button" className="row-apply" onClick={() => applyEmployeeRow(row)}>Apply row</button><button disabled={saving} type="button" className={cellSelectionMode === row.employeeId ? 'row-apply row-select-cells active' : 'row-apply row-select-cells'} onClick={() => toggleCellSelectionMode(row.employeeId)}>{cellSelectionMode === row.employeeId ? 'Selecting' : 'Select cells'}</button></span></div></th>{monthDays.map((date) => {
-            const cell = gridCell(row, date)
-            const editing = gridEdit?.employeeId === row.employeeId && gridEdit.date === date
-            const editStatus = cell.row?.status === 'Present' && cell.row.payableValue === .5 && !cell.row.checkInTime && !cell.row.checkOutTime && settings.rules?.allowManualHalfDay ? manualHalfDayStatus : cell.row?.status ?? cell.status
-            const selected = selectedCellKeys.has(attendanceCellKey(row.employeeId, date))
-            return <td key={date} className={`${cell.cls}${selected ? ' cell-selected' : ''}`} data-tip={selected ? `Selected - ${cell.title}` : cell.title} aria-selected={selected} onClick={(event) => handleCellClick(event, row.employeeId, date)}>{editing ? <div className="attendance-cell-editor" onClick={(event) => event.stopPropagation()}>
-              <SearchSelect disabled={saving} value={editStatus} onChange={(value) => updateGridStatus(row.employeeId, date, value)} options={statusOptions} />
-            </div> : <button type="button" className="attendance-cell-label"><span>{cell.text}</span>{cell.hoursText && <small>{cell.hoursText}</small>}</button>}</td>
-          })}</tr>)}{!filteredRows.length && <tr><td colSpan={monthDays.length + 1}>No employees match this review.</td></tr>}</tbody>
-        </table>
-      </div>
+      <AttendanceCalendarGrid rows={filteredRows} dates={monthDays} getRowKey={row => String(row.employeeId)}
+        selectionToken={selectedCellKeys}
+        getRowClassName={row => `attendance-grid-${rowTone(row)}`} getCell={gridCell} disabled={saving || uploading} selectionMode={cellSelectionMode !== null}
+        selectedDate={bulkScope === 'date' ? selectedBulkDate : undefined} onDateClick={selectColumn}
+        isSelected={(row, date) => selectedCellKeys.has(attendanceCellKey(row.employeeId, date))}
+        isEditing={(row, date) => gridEdit?.employeeId === row.employeeId && gridEdit.date === date}
+        onCellClick={(event, row, date) => handleCellClick(event, row.employeeId, date)} onKeyboardSelect={handleKeyboardSelect} onPasteCells={pasteAttendanceCells}
+        renderIdentity={row => <div className="employee-cell"><strong>{row.employeeName}</strong><small>{row.employeeCode || 'No code'} {row.department ? `- ${row.department}` : ''}</small><span className="employee-attendance-line"><em className={`attendance-dot ${rowTone(row)}`} /><i>{reviewStatus(row)}</i><i>Pay {toNumber(row.payableDays).toFixed(1)}</i><i>LOP {toNumber(row.lopDays).toFixed(1)}</i><i>Miss {missingCountFor(row)}</i><button disabled={saving} type="button" className="row-apply" onClick={() => applyEmployeeRow(row)}><CheckOutlined /> Apply row</button><button disabled={saving} type="button" className={cellSelectionMode === row.employeeId ? 'row-apply row-select-cells active' : 'row-apply row-select-cells'} onClick={() => toggleCellSelectionMode(row.employeeId)}><SelectOutlined />{cellSelectionMode === row.employeeId ? 'Selecting' : 'Select cells'}</button><button disabled={saving} type="button" className="row-apply" onClick={() => selectEmployeeRow(row)}><CheckSquareOutlined /> Select row</button></span></div>}
+        renderEditor={(row, date) => {
+          const cell = gridCell(row, date)
+          const editStatus = cell.row?.status === 'Present' && cell.row.payableValue === .5 && !cell.row.checkInTime && !cell.row.checkOutTime && settings.rules?.allowManualHalfDay ? manualHalfDayStatus : cell.row?.status ?? cell.status
+          return <SearchSelect disabled={saving} value={editStatus} onChange={value => updateGridStatus(row.employeeId, date, value)} options={statusOptions} />
+        }} emptyText="No employees match this review." ariaLabel="Employee attendance calendar" />
     </Card>
     <BulkUploadProgressModal
       open={saveProgress.open}

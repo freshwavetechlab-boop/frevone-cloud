@@ -2,7 +2,8 @@ namespace Payroll.API.Models;
 
 public sealed record PayrollValueDefinition(string Token, string Meaning, string Source, string Unit, string Example, string Availability, bool Legacy = false, string? ComponentId = null);
 public sealed record PayrollCatalogueComponent(string Id, string Code, string Name, bool Active);
-public sealed record PayrollCatalogueRequest(List<PayrollCatalogueComponent> Components, List<string>? IncludedComponentIds = null, string? ExcludeComponentId = null);
+public sealed record PayrollCatalogueRequest(List<PayrollCatalogueComponent> Components, List<string>? IncludedComponentIds = null, string? ExcludeComponentId = null,
+    int? ClientId = null, string? TemplateId = null);
 public sealed class PayrollSimulationRequest
 {
     public string Mode { get; set; } = "Template";
@@ -24,7 +25,15 @@ public sealed class PayrollSimulationRequest
     public List<string>? ClearedComponentIds { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ClearAnnualCtc { get; set; }
+    public int? WorkLocationId { get; set; }
+    public List<PayrollSimulationLocationInput>? LocationInputs { get; set; }
+    // Unsaved source/scope choices are what-if inputs only, never persisted here.
+    public List<LocationSalaryBinding>? LocationBindings { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlySet<string>? LocationOperandTokens { get; set; }
 }
+public sealed record PayrollSimulationLocationInput(int WorkLocationId, decimal PresentDays, decimal PayableDays);
+public sealed record PayrollSimulationLocationState(int WorkLocationId, decimal? PresentDays, decimal? PayableDays);
 public sealed record PayrollSimulationEmployeeOption(int Id, string Code, string Name, bool IsActive);
 public sealed record PayrollSimulationEmployeeRoster(IReadOnlyList<PayrollSimulationEmployeeOption> Items, int Total);
 public sealed record PayrollSimulationInput(string Name, decimal? Value, string Source, string Unit);
@@ -38,6 +47,8 @@ public sealed record PayrollSimulationIssue(string Severity, string Component, s
 public sealed record PayrollSimulationLocation(int WorkLocationId, string WorkLocationName, string TemplateId);
 public sealed record PayrollSimulationLine(string Code, string Name, string Category, string Formula, string Substituted, decimal Raw, decimal Monthly, decimal Earned, bool ProRata, string Source, string Rounding, Dictionary<string, decimal> Inputs)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PayrollLocationComponentPart>? LocationParts { get; init; }
     public decimal? UnroundedEarned { get; init; }
     public string ComponentId { get; init; } = "";
     public string CalculationType { get; init; } = "";
@@ -93,4 +104,6 @@ public sealed class PayrollSimulationResult
     public string Coverage { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, decimal?>? ComponentInputs { get; set; }
+    public List<string> LocationComponentIds { get; set; } = [];
+    public List<PayrollSimulationLocationState> LocationInputs { get; set; } = [];
 }

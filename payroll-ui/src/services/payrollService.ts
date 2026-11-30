@@ -1,22 +1,46 @@
 import type { Client, Employee, PayRun, PayRunDiagnostics, PayrollAdjustment, RunEmployee } from '../types/payroll'
 import { deleteJson, getJson, getJsonResult, postEmpty, postJson, putJson } from './apiClient'
 import { payrollAdjustmentPayload } from '../utils/payrollAdjustmentIdentity'
-import { filterActiveClientOptions } from './clientRequestScope'
+import { clientDirectoryScopeVersion, filterActiveClientOptions } from './clientRequestScope'
 
-export const getClients = async (lookup = false, includeAssigned = false) => filterActiveClientOptions((await getJson<Client[]>(`/api/clients${lookup ? '?lookup=true' : ''}`, []))
-  .map(client => ({ ...client, id: Number(client.id) }))
-  .filter(client => client.isActive && Number.isSafeInteger(client.id) && client.id > 0), includeAssigned)
+type ClientDirectoryOptions = { loader?: boolean }
+type ClientDirectoryCacheEntry = { expires: number; pending: Promise<EmployeeDirectoryClient[] | null> }
+const normalizeClientDirectoryRows = (rows: EmployeeDirectoryClient[]) => rows.map(client => ({ ...client, id: Number(client.id) })).filter(client => client.isActive && Number.isSafeInteger(client.id) && client.id > 0)
+const clientDirectoryCache = new Map<string, ClientDirectoryCacheEntry>()
+let clientDirectoryCacheScope = -1
+export const clearClientDirectoryCache = () => { clientDirectoryCache.clear() }
+async function clientDirectoryRows(path: string, options: ClientDirectoryOptions = {}) {
+  const scope = clientDirectoryScopeVersion()
+  if (scope !== clientDirectoryCacheScope) { clearClientDirectoryCache(); clientDirectoryCacheScope = scope }
+  const cached = clientDirectoryCache.get(path)
+  if (cached && cached.expires > Date.now()) return cached.pending
+  const entry: ClientDirectoryCacheEntry = { expires: Infinity, pending: Promise.resolve(null) }
+  entry.pending = getJsonResult<EmployeeDirectoryClient[]>(path, [], { toast: false, ...options }).then(result => {
+    if (!result.ok) { if (clientDirectoryCache.get(path) === entry) clientDirectoryCache.delete(path); return null }
+    entry.expires = Date.now() + 60_000
+    return normalizeClientDirectoryRows(result.data)
+  }).catch(() => { if (clientDirectoryCache.get(path) === entry) clientDirectoryCache.delete(path); return null })
+  clientDirectoryCache.set(path, entry)
+  return entry.pending
+}
+export const getClients = async (lookup = false, includeAssigned = false, options: ClientDirectoryOptions = {}) => filterActiveClientOptions(await clientDirectoryRows(`/api/clients${lookup ? '?lookup=true' : ''}`, options) || [], includeAssigned)
+export const getClientsResult = async (lookup = false, includeAssigned = false, options: ClientDirectoryOptions = {}) => {
+  const result = await getJsonResult<EmployeeDirectoryClient[]>(`/api/clients${lookup ? '?lookup=true' : ''}`, [], { toast: false, ...options })
+  if (!result.ok) return result
+  if (!Array.isArray(result.data)) return { ...result, ok: false, data: [], error: 'Unable to read clients. Try loading settings again.' }
+  return { ...result, data: filterActiveClientOptions(normalizeClientDirectoryRows(result.data), includeAssigned) }
+}
 export const getEmployees = () => getJson<Employee[]>('/api/employees', [])
 export type SettingsEmployeeReference = Pick<Employee, 'id' | 'clientId' | 'department' | 'designation' | 'workLocationId' | 'isActive'>
 export const getSettingsEmployeeReferences = () => getJson<SettingsEmployeeReference[]>('/api/employees?lookup=true', [])
+export const getSettingsEmployeeReferencesResult = () => getJsonResult<SettingsEmployeeReference[]>('/api/employees?lookup=true', [], { toast: false })
 export type EmployeeDirectoryClient = Client & { activeEmployeeCount?: number }
 export const getEmployeeDirectoryClients = async () => {
-  const result = await getJsonResult<EmployeeDirectoryClient[]>('/api/employees/clients', [], { loader: false })
+  const rows = await clientDirectoryRows('/api/employees/clients', { loader: false })
   // The count summary is optional: keep the existing picker usable while an
   // older API is running or if only the summary request is unavailable.
-  if (!result.ok) return getClients(true)
-  return filterActiveClientOptions(result.data.map(client => ({ ...client, id: Number(client.id) }))
-    .filter(client => client.isActive && Number.isSafeInteger(client.id) && client.id > 0))
+  if (!rows) return getClients(true, false, { loader: false })
+  return filterActiveClientOptions(rows)
 }
 export const getPayrollEmployeeOptions = () => getJson<Employee[]>('/api/payroll/employee-options', [])
 export const getPayRuns = () => getJson<PayRun[]>('/api/pay-runs', [])
@@ -25,6 +49,7 @@ export const getPayRunDiagnostics = (id: number) => getJson<PayRunDiagnostics | 
 export const createPayRun = (body: { clientId: number; payPeriod: string; payDate: string; totalWorkingDays: number; runType?: string; runName?: string; reason?: string; attendanceGroupId?: number; attendanceGroupIds?: number[]; attendancePolicyBatchId?: string; attendanceGroupName?: string; excludedEmployeeIds?: number[]; includedEmployeeIds?: number[]; adjustmentIds?: number[] }) => postJson<typeof body, PayRun | null>('/api/pay-runs', body, null, { timeoutMs: 180000 })
 export type CreatePayRunRequest = Parameters<typeof createPayRun>[0] & { adjustmentSourceReviewAcknowledgement?: { expectedFingerprint: string; confirmed: true } }
 export const createSelectedPayRunDraft = (body: CreatePayRunRequest) => postJson<CreatePayRunRequest, PayRun | null>('/api/pay-runs/selected-draft', body, null, { timeoutMs: 180000, toast: false })
+export const retryPayRun = (id: number) => postEmpty<PayRun | null>(`/api/pay-runs/${id}/retry`, null, { timeoutMs: 180000, toast: false })
 export const updatePayRunEmployee = (payRunId: number, employee: RunEmployee) => putJson(`/api/pay-runs/${payRunId}/employees/${employee.employeeId}`, { presentDays: employee.presentDays, oneTimeEarnings: employee.oneTimeEarnings, oneTimeDeductions: employee.oneTimeDeductions, manualTds: employee.manualTds, isSkipped: employee.isSkipped }, null, { timeoutMs: 180000, timeoutMessage: 'Draft update could not be confirmed. Refresh this run before retrying.' })
 export const runPayRunAction = (id: number, path: string) => postEmpty<PayRun | null>(`/api/pay-runs/${id}/${path}`, null, { timeoutMs: 120000 })
 export const recordPayRunPayments = (id: number, body: { employeeIds: number[]; paymentDate: string }) => postJson<typeof body, PayRun | null>(`/api/pay-runs/${id}/payments`, body, null)

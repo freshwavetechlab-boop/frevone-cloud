@@ -19,6 +19,35 @@ const result = { clientId: 7, employeeId: 11, employeeCode: 'EMP-11', employeeNa
 
 const configuredContext = { ...context, template: { lines: [{ componentId: '1', formula: '10000' }, { componentId: '2', formula: 'BASIC * 40 / 100' }, { componentId: '3', formula: 'BASIC * 12 / 100' }, { componentId: '404', formula: '17' }] }, components: [{ id: 1, code: 'BASIC', name: 'Basic salary', category: 'Earning', active: true }, { id: 2, code: 'HRA', name: 'House rent', category: 'Earning', active: true }, { id: 3, code: 'PF', name: 'Provident fund', category: 'Deduction', active: false }] }
 
+test('location-controlled monthly inputs are read-only both before and after native calculation', () => {
+  const ctx = { ...context, template: { lines: [{ componentId: '1', value: '0', calculationType: 'Fixed Amount' }] }, components: [{ id: 1, code: 'BASIC', name: 'Basic salary', category: 'Earning', calculationType: 'Fixed Amount', active: true }] }
+  for (const complete of [false, true]) {
+    const managed = { ...result, mode: 'EmployeeTemplate', complete, locationComponentIds: ['1'], lines: complete ? [line()] : [], componentInputs: { 1: 10000 } }
+    const summary = load('salarySimulationWorksheet').salarySimulationSummary(managed, ctx)
+    assert.equal(summary.cells[0].inputKey, undefined)
+    assert.equal(summary.cells[0].ruleComponentId, undefined)
+    assert.match(summary.cells[0].source, /read-only/)
+    assert.equal(summary.cells[0].value, complete ? 8833.33 : null)
+  }
+})
+
+test('a native location formula keeps the Main fallback amount editable without presenting its formula output as input', () => {
+  const ctx = { ...context, template: { lines: [{ componentId: '2', value: '0', calculationType: 'Fixed Amount' }] }, components: [{ id: 2, code: 'HRA', name: 'House rent', category: 'Earning', calculationType: 'Fixed Amount', active: true }] }
+  const calculated = { ...result, mode: 'Template', locationComponentIds: [], locationAllocations: { origin: 'MainLocationRules', parts: [] },
+    lines: [line({ code: 'HRA', componentId: '2', formula: 'BASIC*20%', calculationType: 'Formula', raw: 2000, monthly: 2000, earned: 1600, locationParts: [{ workLocationId: 1, formula: 'BASIC*20%', earned: 1600 }] })] }
+  const summary = load('salarySimulationWorksheet').salarySimulationSummary(calculated, ctx)
+  assert.equal(summary.cells[0].inputKey, 'COMPONENT:2')
+  assert.equal(summary.cells[0].inputValue, 0)
+  assert.equal(summary.cells[0].value, 1600)
+  assert.match(summary.cells[0].source, /only where no location formula/)
+  const employee = load('salarySimulationWorksheet').salarySimulationSummary({ ...calculated, mode: 'EmployeeTemplate', componentInputs: { 2: 500 } }, ctx)
+  assert.equal(employee.cells[0].inputValue, 500)
+  const saved = load('salarySimulationWorksheet').salarySimulationSummary({ ...calculated, mode: 'Employee', componentInputs: { 2: 700 } }, ctx)
+  assert.equal(saved.cells[0].inputValue, 700)
+  const unknown = load('salarySimulationWorksheet').salarySimulationSummary({ ...calculated, mode: 'Employee' }, ctx)
+  assert.equal(unknown.cells[0].inputValue, null, 'a missing saved Main input is not the location formula result or an invented zero')
+})
+
 test('empty failed native result still exposes every configured component and formula without invented amounts', () => {
   const r = { ...result, complete: false, lines: [], inputs: [], gross: null, deductions: null, benefits: null, net: null, issues: [{ message: 'Different salary assignment' }] }
   const before = JSON.stringify(r)

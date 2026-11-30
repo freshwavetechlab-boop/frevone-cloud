@@ -10,6 +10,10 @@ public sealed class PayrollLocationPartPeriod
     public string PayPeriod { get; set; } = "";
     public string? ReferenceAssignmentId { get; set; }
     public List<PayrollLocationPart> Parts { get; set; } = [];
+    public string Origin { get; set; } = "ReviewedSource";
+    public long LocationRulesRevision { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ManagedRules => Origin == "MainLocationRules";
 }
 
 public sealed class PayrollLocationPart
@@ -27,6 +31,12 @@ public sealed class PayrollLocationPart
     public decimal PayableDays { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public NamedFormulaInputContext? NamedInputs { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<string, decimal> LocationOperands { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<string, string> LocationFormulas { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesMainTemplateInputs { get; set; }
 }
 
 public sealed record PayrollLocationComponentPart(string PartKey, string AssignmentId, int WorkLocationId,
@@ -35,4 +45,8 @@ public sealed record PayrollLocationComponentPart(string PartKey, string Assignm
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public NamedFormulaInputContext? NamedOperands {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, decimal>? LocationOperands { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? LocationRulesRevision { get; init; }
 }

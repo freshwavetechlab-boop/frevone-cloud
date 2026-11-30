@@ -4,6 +4,16 @@ namespace Payroll.API.Repositories;
 
 public partial class EmployeeRepository
 {
+    internal const string EmployeeSummaryImportRowMessage = "This looks like a TOTAL/subtotal footer, not a new employee. Skip this row or review its source identity before importing.";
+    internal const string EmployeeNameOnlyCodeReviewMessage = "Employee Master has the same name but no verified identity match. Choose the existing employee or explicitly confirm a different new employee before generating a code.";
+    internal const string EmployeeMissingNameImportRowMessage = "Enter the new employee's first or last name before generating an employee code. Amount-only or unnamed rows are not employee identities.";
+
+    internal static bool IsEmployeeSummaryImportName(string? firstName, string? lastName)
+    {
+        var label = new string($"{firstName} {lastName}".Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+        return label is "TOTAL" or "GRANDTOTAL" or "SUBTOTAL";
+    }
+
     internal static string PreviewIdentityKey(string field,string? value) => field switch {
         "Employee Code"=>NormalizeCode(value),
         "Phone"=>IsScientificBankAccount(value)?"":NormalizeMobile(value),
@@ -15,7 +25,8 @@ public partial class EmployeeRepository
     // The same pure identity rules feed recruitment, salary-preview and locked Apply.
     // Results expose masked evidence and employee codes, never raw identifier values.
     internal static List<EmployeeImportPreflightRow> BuildImportIdentityPreflightRows(
-        EmployeeImportWorkbook workbook, string importMode, IReadOnlyList<Employee> existing, bool includeFieldChanges = true, bool allowEmployeeCodeCorrection = false)
+        EmployeeImportWorkbook workbook, string importMode, IReadOnlyList<Employee> existing, bool includeFieldChanges = true, bool allowEmployeeCodeCorrection = false,
+        bool allowDuplicateRowChoice = false)
     {
         var byId = existing.ToDictionary(employee => employee.Id);
         var byCode = BuildIdentityMap(existing, employee => NormalizeCode(employee.EmployeeCode));
@@ -132,6 +143,26 @@ public partial class EmployeeRepository
                 ? reasons.Contains("Exact Employee ID") ? "MatchedByEmployeeId" : "MatchedByEmployeeCode"
                 : "MatchedByIdentifiers";
 
+            if (stableMatch is null && reviewCandidates.Count == 0 && string.IsNullOrWhiteSpace(code)
+                && string.IsNullOrWhiteSpace(NormalizeWords($"{Cell(source, map, "First Name")} {Cell(source, map, "Last Name")}")))
+            {
+                blocking.Add(EmployeeMissingNameImportRowMessage);
+                hardConflict = true;
+            }
+
+            // Canonical new rows retain the footer label even if an older
+            // mapper already allocated a code. Never remove an existing match
+            // or infer that an ordinary person's name containing Total is a footer.
+            var summaryRow = stableMatch is null && reviewCandidates.Count == 0
+                && (IsEmployeeSummaryImportName(Cell(source, map, "First Name"), Cell(source, map, "Last Name"))
+                    || string.IsNullOrWhiteSpace(NormalizeWords($"{Cell(source, map, "First Name")} {Cell(source, map, "Last Name")}"))
+                        && IsEmployeeSummaryImportName(code, null));
+            if (summaryRow)
+            {
+                blocking.Add(EmployeeSummaryImportRowMessage);
+                hardConflict = true;
+            }
+
             if (blocking.Count == 0 && stableMatch is null)
             {
                 var probable = FindNameAddressMatches(existing, source, map);
@@ -148,6 +179,18 @@ public partial class EmployeeRepository
                     reasons.Add("Same normalized name and address; manual decision required");
                     AddReviewCandidate(reviewCandidates, stableMatch, "Same normalized name and address");
                 }
+            }
+
+            // A fresh code must not erase the opportunity to identify an
+            // existing person on a repeated source upload. Names remain hints,
+            // never an automatic match or permission to merge employee records.
+            var nameOnlyCodeReview = blocking.Count == 0 && stableMatch is null && reviewCandidates.Count == 0
+                && string.IsNullOrWhiteSpace(code)
+                && LookupIdentity(byName, NormalizeWords($"{Cell(source, map, "First Name")} {Cell(source, map, "Last Name")}")).Count > 0;
+            if (nameOnlyCodeReview)
+            {
+                blocking.Add(EmployeeNameOnlyCodeReviewMessage);
+                hardConflict = true;
             }
 
             var needsNewCode = importMode != UpdateImportMode && stableMatch is null && reviewCandidates.Count == 0
@@ -177,6 +220,7 @@ public partial class EmployeeRepository
             var canResolveConflict = alternateIdentifierConflict && !hardConflict && importMode != InsertImportMode && reviewCandidates.Count > 0;
             if (canResolveConflict) matchStatus = "IdentityConflict";
             else if (blocking.Count > 0) matchStatus = "Blocked";
+            if (nameOnlyCodeReview) matchStatus = "NameOnlyMatch";
             var displayedMatch = canResolveConflict ? null : stableMatch;
             var changes = !includeFieldChanges || displayedMatch is null ? [] : BuildImportChanges(source, map, displayedMatch, annualCtc);
             var candidateEmployees = reviewCandidates.Values.Select(candidate => new EmployeeImportCandidate(
@@ -205,6 +249,12 @@ public partial class EmployeeRepository
                         ? BuildCodeSuggestions(reviewCandidates, LookupIdentity(byName, NormalizeWords($"{Cell(source, map, "First Name")} {Cell(source, map, "Last Name")}")))
                         : null
                 });
+            if (allowDuplicateRowChoice)
+            {
+                TrackWorkbookIdentifier(workbookIdentifiers, "Employee Code", NormalizeCode(code), resultRows.Count - 1);
+                if (stableMatch is not null)
+                    TrackWorkbookIdentifier(workbookIdentifiers, "Matched employee", stableMatch.Id.ToString(), resultRows.Count - 1);
+            }
             TrackWorkbookIdentifier(workbookIdentifiers, "Mobile", NormalizeMobile(Cell(source, map, "Mobile")), resultRows.Count - 1);
             TrackWorkbookIdentifier(workbookIdentifiers, "Work email", Cell(source, map, "Work Email").Trim().ToLowerInvariant(), resultRows.Count - 1);
             TrackWorkbookIdentifier(workbookIdentifiers, "Aadhaar", NormalizeAadhaar(Cell(source, map, "Aadhaar")), resultRows.Count - 1);
@@ -212,21 +262,7 @@ public partial class EmployeeRepository
             TrackWorkbookIdentifier(workbookIdentifiers, "Bank Account", NormalizeBankAccount(Cell(source, map, "Bank Account No")), resultRows.Count - 1);
         }
 
-        foreach (var duplicate in workbookIdentifiers.Where(item => item.Value.Distinct().Count() > 1))
-        {
-            var separator = duplicate.Key.IndexOf(':');
-            var label = separator > 0 ? duplicate.Key[..separator] : "Identifier";
-            foreach (var rowIndex in duplicate.Value.Distinct())
-            {
-                var row = resultRows[rowIndex];
-                var otherRows = duplicate.Value.Distinct().Where(index => index != rowIndex).Select(index => resultRows[index].RowNumber);
-                var blockingReasons = row.BlockingReasons
-                    .Append($"{label} is also supplied on workbook row(s) {string.Join(", ", otherRows)}. One person must not be inserted or updated twice.")
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                resultRows[rowIndex] = row with { MatchStatus = "Blocked", BlockingReasons = blockingReasons, CanResolveConflict = false, CanGenerateEmployeeCode = false };
-            }
-        }
+        ReviewDuplicateImportRows(resultRows, workbookIdentifiers, rows, map, allowDuplicateRowChoice && includeFieldChanges && importMode != InsertImportMode);
 
         return resultRows;
     }

@@ -6,7 +6,7 @@ export type RosterExchangeTemplate = { version: string; clientId: number; client
 export type RosterExchangeSettings = { clientId: number; templateId: number; sourceGroup: string; mode: RosterExchangeMode; sourceRows: number[]; previewToken: string }
 export type RosterExchangeRow = { sourceRow: number; profileCode: string; employeeCode: string; employeeName: string; action: 'Insert' | 'Update' | 'Unchanged' | 'Skip' | 'Inserted' | 'Updated'; reason: string; changedFields: string[]; values: Record<string, string> }
 export type RosterExchangePreview = { fileName: string; previewToken: string; rows: RosterExchangeRow[] }
-export type RosterExchangeResult = { inserted: number; updated: number; unchanged: number; skipped: number; items: RosterExchangeRow[] }
+export type RosterExchangeResult = { inserted: number; updated: number; unchanged: number; skipped: number; items: RosterExchangeRow[]; savedRosterIds?: number[] }
 const root = '/api/recruitment/document-roster/standard'
 export const getStandardRosterTemplate = (settings: Pick<RosterExchangeSettings, 'clientId' | 'templateId' | 'sourceGroup' | 'mode'>) =>
   getJsonResult<RosterExchangeTemplate | null>(`${root}/template?${new URLSearchParams(Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, String(value)])))}`, null, { toast: false, loader: false })

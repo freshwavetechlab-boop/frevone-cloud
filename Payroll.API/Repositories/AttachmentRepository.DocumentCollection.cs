@@ -7,7 +7,7 @@ namespace Payroll.API.Repositories;
 public partial class AttachmentRepository
 {
     internal sealed record DocumentCollectionUpload(AttachmentFieldConfiguration Field, AttachmentUploadMetadata Metadata, IFormFile File);
-    internal sealed record DocumentCollectionStored(long AttachmentId, long FieldConfigurationId);
+    internal sealed record DocumentCollectionStored(long AttachmentId, long FieldConfigurationId, Guid PublicId, int VersionNumber);
     internal sealed class DocumentCollectionBatch
     {
         public List<DocumentCollectionStored> Attachments { get; } = [];
@@ -92,7 +92,7 @@ VALUES(@PublicId,@ClientId,@AttributeId,@FieldId,@StorageId,'CANDIDATE',@Candida
                             Key = written.StorageKey, item.Extension, DeclaredMime = file.ContentType ?? "", DetectedMime = item.Inspection.DetectedMimeType,
                             Size = file.Length, Hash = item.Inspection.Sha256Hash, Version = version++, metadata.DocumentNumber,
                             metadata.IssueDate, metadata.ExpiryDate, Verification = field.RequiresVerification ? "Pending" : "NotRequired" }, tx);
-                    batch.Attachments.Add(new(id, field.Id));
+                    batch.Attachments.Add(new(id, field.Id, publicId, version - 1));
                     await WriteAuditAsync(db, tx, id, clientId, "CANDIDATE", candidateId, "EXTERNAL_DOCUMENT_UPLOAD", null, true, "",
                         (ipAddress ?? "")[..Math.Min(ipAddress?.Length ?? 0, 80)], (userAgent ?? "")[..Math.Min(userAgent?.Length ?? 0, 500)],
                         new { publicId, field.FieldKey, file.Length });

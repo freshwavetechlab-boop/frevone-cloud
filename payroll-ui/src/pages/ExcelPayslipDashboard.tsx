@@ -1,4 +1,4 @@
-import { clientChoice, clientSelectProps } from '../components/ClientOption'
+import { clientChoice, clientSelectProps, ClientOptionLabel } from '../components/ClientOption'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Alert, Button, Empty, Select, Tag } from 'antd'
@@ -97,7 +97,7 @@ export default function ExcelPayslipDashboard() {
   if (!canRead) return <Alert type="warning" showIcon message="Excel Payslips dashboard is not available for your role." />
   return <section className="hrms-dashboard excel-payslip-dashboard" aria-label="Excel Payslips dashboard">
     <PageHeaderPortal slot="dashboard-client-controls">
-      {!clientScoped && (clients.length === 1 ? <span className="scoped-client-chip">{currentClient?.name || (clientsLoading ? 'Loading client…' : 'No accessible client')}</span> : <Select aria-label="Excel dashboard client" placeholder="Search or select client" value={clientId || undefined} loading={clientsLoading} disabled={clientsLoading} {...clientSelectProps(clients.map(clientChoice))} onChange={setPreferredClient} style={{ width: 250, maxWidth: '100%' }} />)}
+      {!clientScoped && (clients.length === 1 ? <span className="scoped-client-chip">{currentClient ? <ClientOptionLabel choice={clientChoice(currentClient)} selected /> : clientsLoading ? 'Loading client…' : 'No accessible client'}</span> : <Select className="app-search-select" aria-label="Excel dashboard client" placeholder="Search or select client" value={clientId || undefined} loading={clientsLoading} disabled={clientsLoading} {...clientSelectProps(clients.map(clientChoice))} onChange={setPreferredClient} style={{ width: 250, maxWidth: '100%' }} />)}
     </PageHeaderPortal>
     <PageHeaderPortal slot="dashboard-page-controls"><div className="excel-dashboard-controls">
       <Select aria-label="Salary month" placeholder="Salary month" value={pendingSelection?.month} disabled={loading || !months.length} options={months.map(month => ({ value: month, label: monthLabel(month) }))} onChange={month => { const batch = history.find(item => item.month === month); if (batch) setPreferredBatch(batch.id) }} className="excel-dashboard-month" />

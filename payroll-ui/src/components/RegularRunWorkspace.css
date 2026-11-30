@@ -43,8 +43,20 @@
 .regular-location-summary > .ant-btn { padding-left: 0; }
 .regular-location-available { color: #208457; }
 .regular-workspace-content > .card { margin-bottom: 14px; }
-.regular-workspace-content .payroll-roster { min-width: 0; }
+.regular-workspace-content .payroll-roster { min-width: 0; max-height: none; overflow: visible; }
+.regular-workspace-content > .card,
+.regular-workspace-content .enterprise-review { width: 100%; max-width: none; border: 1px solid #e9e5f4; border-radius: 18px; background: #fff; padding: 18px 20px; box-shadow: none; }
 .regular-workspace-content .enterprise-review { display: block; height: auto; }
+.regular-workspace-content > .card > header,
+.regular-workspace-content .enterprise-review > header { align-items: center; gap: 10px; padding: 0 0 14px; margin-bottom: 14px; border-bottom: 1px solid #f0edf6; }
+.regular-workspace-content :is(.payroll-roster, .payroll-review-runs, .enterprise-review) > header h3 { font-size: 13px; font-weight: 650; margin: 0 0 4px; color: #19152c; }
+.regular-workspace-content :is(.payroll-roster, .payroll-review-runs, .enterprise-review) > header p { margin: 0; font-size: 11px; color: #756e85; line-height: 1.5; }
+.regular-workspace-content .enterprise-review .pay-run-actions { position: sticky; top: 0; z-index: 3; padding: 8px 0 12px; background: #fff; }
+.regular-workspace-content .enterprise-review :is(.pay-run-summary, .variance-strip) { gap: 10px; }
+.regular-workspace-content .enterprise-review .pay-run-summary > div { padding: 12px; border-radius: 10px; border: 1px solid #eee9f5; background: #faf9fd; }
+.regular-workspace-content .enterprise-review .pay-run-table { width: 100%; min-width: 0; margin-top: 16px; }
+.regular-workspace-content .enterprise-review .payroll-diagnostics { gap: 16px; margin-top: 20px; padding-top: 18px; border-color: #e9e5f4; }
+.regular-workspace-content .enterprise-review .payroll-diagnostics > .ant-smart-table { min-width: 0; }
 .regular-workspace-content .pay-run-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 1000px) {
   .regular-context-bar { grid-template-columns: minmax(135px, .8fr) minmax(180px, 1.6fr) auto; }
@@ -61,4 +73,8 @@
   .regular-header-client { width: min(320px, 100%); }
   .regular-header-client .app-search-select { width: 100% !important; }
   .regular-run-workspace { gap: 12px; }
+  .regular-workspace-content > .card,
+  .regular-workspace-content .enterprise-review { padding: 14px; border-radius: 14px; }
+  .regular-review-toolbar { align-items: stretch; }
+  .regular-review-toolbar > span { flex-basis: 100%; }
 }

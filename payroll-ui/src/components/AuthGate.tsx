@@ -5,6 +5,7 @@ import { EyeInvisibleOutlined, EyeOutlined } from '@ant-design/icons'
 import { changePassword, getCurrentUser, login as authenticate, logout as endSession } from '../services/authService'
 import type { AuthUser } from '../types/payroll'
 import { recruitmentLoginPath } from '../utils/recruitmentDashboardAccess'
+import { navigationIsVisible } from '../utils/navigationVisibility'
 import { useToast } from './ToastProvider'
 import { assignedClients, isSelectedClientUser, projectClientAccess } from '../utils/clientAccess'
 import { configureClientRequestScope, setActiveClientRequestScope } from '../services/clientRequestScope'
@@ -71,7 +72,10 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     localStorage.removeItem('payroll.auth.user')
     acceptUser(response.data.user)
     toast('Signed in successfully.', 'success')
-    navigate(recruitmentLoginPath(response.data.user.permissions), { replace: true })
+    const preferred = recruitmentLoginPath(response.data.user.permissions)
+    // The shell resolves a hidden default destination to the first visible
+    // permitted workspace. Explicit feature links remain permission-controlled.
+    navigate(navigationIsVisible(response.data.user.hiddenNavigationIds, preferred) ? preferred : `/?workspace=${preferred.startsWith('/recruitment/') ? 'TalentAcquisition' : 'Dashboard'}`, { replace: true })
   }
 
   const logout = async () => {

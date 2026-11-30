@@ -14,7 +14,8 @@ export default function AppPageHeader({ title, description, icon, breadcrumbs, a
   externalClientScope?: boolean
 }) {
   const slots = workspace || (recruitment ? 'recruitment' : '')
-  return <header className={`hrms-page-header${slots ? ' recruitment-page-header' : ''}`}>
+  const attendance = slots === 'attendance-review'
+  return <header className={`hrms-page-header${slots ? ' recruitment-page-header' : ''}${attendance ? ' attendance-review-header' : ''}`}>
     <div className="hrms-page-heading">
       <span className="hrms-page-icon" aria-hidden="true">{icon}</span>
       <div className="hrms-page-copy">
@@ -22,7 +23,7 @@ export default function AppPageHeader({ title, description, icon, breadcrumbs, a
           <Breadcrumb className="hrms-page-breadcrumb" items={breadcrumbs} />
           <div className="hrms-page-actions">{actions}{slots && !externalClientScope && <span id={`${slots}-client-controls`} />}</div>
         </div>
-        <h1>{title}</h1>
+        {attendance ? <div className="attendance-review-title-row"><h1>{title}</h1><span id="attendance-review-navigation-controls" /></div> : <h1>{title}</h1>}
         {slots ? <div className="recruitment-title-controls"><span id={`${slots}-view-controls`} /><span id={`${slots}-page-controls`} /></div> : <p>{description}</p>}
       </div>
     </div>

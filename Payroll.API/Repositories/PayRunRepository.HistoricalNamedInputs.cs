@@ -15,13 +15,13 @@ public partial class PayRunRepository
         {
             var templates=group.Select(e=>e.SalaryStructureId).Distinct(StringComparer.Ordinal).ToArray();
             var profiles=await NamedFormulaInputStore.ReadProfilesAsync(db,tx,configuration,group.Key,templates);
-            var keys=group.Where(e=>e.EffectiveSalaryHistoryId>0).Select(e=>HistoricalNamedFormulaInputStore.Key(e.EffectiveSalaryHistoryId)).Distinct().ToArray();
+            var keys=group.Where(e=>e.UsesMatchingSalaryHistory&&e.EffectiveSalaryHistoryId>0).Select(e=>HistoricalNamedFormulaInputStore.Key(e.EffectiveSalaryHistoryId)).Distinct().ToArray();
             var rows=keys.Length==0?[]:(await db.QueryAsync<HistoricalNamedSetting>("SELECT ModuleCode Code,IsEnabled Enabled,CAST(SettingsJson AS CHAR) Json FROM modulesettings WHERE client_id=@Client AND ModuleCode IN @Keys",new{Client=group.Key,Keys=keys},tx)).ToArray();
             var manifests=rows.ToDictionary(r=>r.Code,StringComparer.Ordinal);
             foreach(var employee in group)
             {
                 profiles.TryGetValue(employee.SalaryStructureId,out var profile);
-                var key=HistoricalNamedFormulaInputStore.Key(employee.EffectiveSalaryHistoryId);
+                var key=employee.UsesMatchingSalaryHistory?HistoricalNamedFormulaInputStore.Key(employee.EffectiveSalaryHistoryId):"";
                 manifests.TryGetValue(key,out var manifest);
                 if(profile is null&&manifest is null)continue;
                 if(profile is null||manifest is null||!manifest.Enabled||employee.EffectiveSalaryHistoryId<=0)

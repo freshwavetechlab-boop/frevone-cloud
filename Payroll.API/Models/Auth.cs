@@ -16,6 +16,7 @@ public class AuthUser
     public bool MustChangePassword { get; set; }
     public List<string> Roles { get; set; } = [];
     public List<string> Permissions { get; set; } = [];
+    public List<string> HiddenNavigationIds { get; set; } = [];
     public List<DashboardAccessItem> DashboardAccess { get; set; } = [];
     public string DefaultDashboardCode { get; set; } = string.Empty;
 }
@@ -74,6 +75,8 @@ public class SaveAuthRoleRequest
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public List<string> Permissions { get; set; } = [];
+    // Omission preserves the role's existing presentation preferences.
+    public List<string>? HiddenNavigationIds { get; set; }
 }
 
 public class EmployeeLoginProvisionPreview
@@ -142,6 +145,7 @@ public class AuthRole
     public string Description { get; set; } = string.Empty;
     public bool IsSystem { get; set; }
     public string Permissions { get; set; } = string.Empty;
+    public List<string> HiddenNavigationIds { get; set; } = [];
 }
 
 public class LoginRequest

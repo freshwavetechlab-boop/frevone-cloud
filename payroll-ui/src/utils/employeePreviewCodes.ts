@@ -19,11 +19,21 @@ export function captureEmployeeCodeHints(clientId: number, sheet: ImportPreviewD
   }) }
 }
 
-export function employeeCodeHintsForRow(snapshot: EmployeeCodeHintSnapshot | null, clientId: number, sheet: ImportPreviewData & { name: string }, rowIndex: number): EmployeeImportCodeSuggestion[] {
-  if (!snapshot || snapshot.clientId !== clientId || snapshot.sheetName !== sheet.name || snapshot.headers !== sheet.headers) return []
+function employeeCodeReviewForRow(snapshot: EmployeeCodeHintSnapshot | null, clientId: number, sheet: ImportPreviewData & { name: string }, rowIndex: number) {
+  if (!snapshot || snapshot.clientId !== clientId || snapshot.sheetName !== sheet.name || snapshot.headers !== sheet.headers) return undefined
   const source = sheet.rows[rowIndex], column = employeeCodeColumn(sheet.headers)
-  if (!source || column < 0 || source[column]?.trim()) return []
-  const review = snapshot.entries.find(entry => entry.source === source)?.review
+  if (!source || column < 0 || source[column]?.trim()) return undefined
+  return snapshot.entries.find(entry => entry.source === source)?.review
+}
+
+export function canConfirmNewEmployeeFromHints(snapshot: EmployeeCodeHintSnapshot | null, clientId: number, sheet: ImportPreviewData & { name: string }, rowIndex: number) {
+  const review = employeeCodeReviewForRow(snapshot, clientId, sheet, rowIndex)
+  return review?.matchStatus === 'NameOnlyMatch' && !review.matchedEmployeeId
+    && !review.candidateEmployees?.length && !!review.codeSuggestions?.length
+}
+
+export function employeeCodeHintsForRow(snapshot: EmployeeCodeHintSnapshot | null, clientId: number, sheet: ImportPreviewData & { name: string }, rowIndex: number): EmployeeImportCodeSuggestion[] {
+  const review = employeeCodeReviewForRow(snapshot, clientId, sheet, rowIndex)
   const seen = new Set<number>()
   return (review?.codeSuggestions ?? []).filter(item => {
     if (!(item.employeeId > 0) || !item.employeeCode?.trim() || seen.has(item.employeeId)) return false
@@ -48,7 +58,7 @@ export function employeeDraftPrefix(codes: string[], fallback: string) {
   return options.length && options[0][1] !== options[1]?.[1] ? options[0][0] : fallback.toUpperCase()
 }
 
-export function resolveDraftEmployeeCodes(sheet: ImportPreviewData, review: EmployeeImportReviewRow[], mode: BulkImportOperation, prefix: string, reserved: string[]) {
+export function resolveDraftEmployeeCodes(sheet: ImportPreviewData, review: EmployeeImportReviewRow[], mode: BulkImportOperation, prefix: string, reserved: string[], digits?: number) {
   const column = employeeCodeColumn(sheet.headers)
   const changes = new Map<number, string>()
   const newRows: number[] = []
@@ -65,7 +75,7 @@ export function resolveDraftEmployeeCodes(sheet: ImportPreviewData, review: Empl
     const number = index + 2
     const row = byRow.get(number)
     const code = row?.matchedEmployeeCode?.trim()
-    if (row?.canGenerateEmployeeCode === true && !row.matchedEmployeeId && !row.candidateEmployees?.length) {
+    if (row?.canGenerateEmployeeCode === true && !row.matchedEmployeeId && !row.candidateEmployees?.length && !row.codeSuggestions?.length) {
       newRows.push(index)
     } else if (mode !== 'insert' && code && row?.matchedEmployeeId && ['MatchedByEmployeeId', 'MatchedByIdentifiers'].includes(row.matchStatus)
         && !row.blockingReasons.length && !taken.has(code.toUpperCase()) && matchedCounts.get(code.toUpperCase()) === 1) {
@@ -77,7 +87,7 @@ export function resolveDraftEmployeeCodes(sheet: ImportPreviewData, review: Empl
   const recovered = changes.size
   if (mode !== 'update' && prefix.trim() && newRows.length) {
     const existingCodes = [...reserved, ...changes.values(), ...taken]
-    const codes = buildEmployeeCodes(newRows.map(() => []), undefined, { enabled: true, prefix, digits: inferEmployeeCodeDigits(prefix, existingCodes), existingCodes })
+    const codes = buildEmployeeCodes(newRows.map(() => []), undefined, { enabled: true, prefix, digits: digits ?? inferEmployeeCodeDigits(prefix, existingCodes), existingCodes })
     newRows.forEach((index, position) => changes.set(index, codes[position]))
   }
   const rows = changes.size ? sheet.rows.map((row, index) => {

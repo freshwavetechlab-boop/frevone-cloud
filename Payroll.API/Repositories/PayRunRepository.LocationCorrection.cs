@@ -23,7 +23,7 @@ public partial class PayRunRepository
             + EmployeeEmploymentRules.EligibleInMonth("e", "@PayPeriod"),
             new { parts.EmployeeId, parts.ClientId, parts.PayPeriod }, tx)
             ?? throw new InvalidOperationException("The selected source employee is unavailable for this client and period.");
-        await LoadEmployeeTablesAsync(db, tx, [employee], run.PayPeriod);
+        await LoadEmployeeTablesAsync(db, tx, [employee], run.PayPeriod, applyTemplatePolicy: false);
         if (requirePersistedParts && !SameLocationCorrectionPeriod(employee.LocationParts,parts))
             throw new InvalidOperationException("The saved location allocation differs from the complete reviewed period; no Draft projection was replaced.");
         var attendance = (await GetPayRunAttendanceAsync(db, tx, run.ClientId, run.PayPeriod, employee.Id)).SingleOrDefault()

@@ -39,9 +39,9 @@ CREATE TABLE IF NOT EXISTS payroll_config_review_events (
 
     public async Task<PayrollReviewJob> QueueAsync(PayrollReviewSnapshot snapshot, AuthUser user, CancellationToken ct)
     {
-        var report = PayrollAdvisorService.Check(snapshot);
         await using var db = Db(); await db.OpenAsync(ct);
         if (snapshot.ClientId > 0 && !await db.ExecuteScalarAsync<bool>("SELECT EXISTS(SELECT 1 FROM clients WHERE Id=@Id)", new { Id = snapshot.ClientId })) throw new InvalidOperationException("Select an existing client.");
+        var report = PayrollAdvisorService.Check(snapshot, await ReadLocationOperandsAsync(db, snapshot));
         if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('payroll_config_reviews','payroll_config_review_events')") != 2)
             await db.ExecuteAsync(Schema);
         var key = $"payroll-advisor-user-{user.Id}";
@@ -78,13 +78,26 @@ CREATE TABLE IF NOT EXISTS payroll_config_review_events (
 
     public async Task DecideAsync(PayrollReviewJob row, PayrollReviewDecision decision, int userId)
     {
+        await using var db = Db(); await db.OpenAsync();
+        PayrollAdvisorService.Validate(decision.Snapshot, await ReadLocationOperandsAsync(db, decision.Snapshot));
         if (row.Status is not ("NeedsReview" or "Failed") || decision.Decision is not ("ApplyToDraft" or "KeepExisting") || row.SnapshotHash != PayrollAdvisorService.Hash(decision.Snapshot) || row.CreatedAt < DateTime.UtcNow.AddDays(-1))
             throw new InvalidOperationException("This review no longer matches the draft, or is not ready. Run a new review.");
         var report = JsonSerializer.Deserialize<PayrollReviewReport>(row.ResultJson ?? "{}", PayrollAdvisorService.Json);
         var finding = report?.Findings.FirstOrDefault(f => f.Id == decision.FindingId) ?? throw new InvalidOperationException("Finding not found.");
         if (decision.Decision == "ApplyToDraft" && !finding.CanDisableProration) throw new InvalidOperationException("This suggestion needs a manual configuration review; it cannot be applied automatically.");
-        await using var db = Db(); await db.OpenAsync();
         await db.ExecuteAsync("INSERT INTO payroll_config_review_events(review_id,user_id,finding_id,decision,created_at) VALUES(@Id,@userId,@FindingId,@Decision,UTC_TIMESTAMP(6))", new { row.Id, userId, decision.FindingId, decision.Decision });
+    }
+
+    private static async Task<IReadOnlySet<string>?> ReadLocationOperandsAsync(MySqlConnection db, PayrollReviewSnapshot snapshot)
+    {
+        if (snapshot.Components is null || snapshot.Lines is null || snapshot.Components.Any(c => c is null) || snapshot.Lines.Any(l => l is null))
+        { PayrollAdvisorService.Validate(snapshot); return null; }
+        if (LocationSalaryRules.ReferencedOperands(snapshot.Components.SelectMany(c => new[] { c.Formula, c.Value })
+            .Concat(snapshot.Lines.SelectMany(l => new[] { l.Formula, l.Value }))).Count == 0) return null;
+        if (snapshot.ClientId <= 0) throw new InvalidOperationException("Select the client before reviewing location salary operands.");
+        return await LocationSalaryRulesRepository.ReadDeclaredOperandsAsync(db, null, snapshot.ClientId,
+            snapshot.Components.Select(c => new PayrollCatalogueComponent(c.Id, c.Code, c.Code, c.Active)).ToArray(),
+            snapshot.Mode == "Template" ? snapshot.Lines.Select(l => l.ComponentId).ToArray() : null);
     }
 
     private static Task<bool> Exists(MySqlConnection db) => db.ExecuteScalarAsync<bool>("SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='payroll_config_reviews')");
@@ -105,7 +118,7 @@ CREATE TABLE IF NOT EXISTS payroll_config_review_events (
                 if (owner is null || !PayrollAdvisorService.CanAccess(owner, job.ClientId)) throw new InvalidOperationException("Review access was revoked. No configuration was sent to AI.");
                 using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct); budget.CancelAfter(TimeSpan.FromMinutes(3));
                 var snapshot = JsonSerializer.Deserialize<PayrollReviewSnapshot>(job.SnapshotJson, PayrollAdvisorService.Json)!;
-                var report = await advisor.ReviewAsync(snapshot, budget.Token);
+                var report = await advisor.ReviewAsync(snapshot, budget.Token, await ReadLocationOperandsAsync(db, snapshot));
                 await db.ExecuteAsync("UPDATE payroll_config_reviews SET status='NeedsReview',result_json=@result,finished_at=UTC_TIMESTAMP(6) WHERE id=@Id AND status='Processing'", new { job.Id, result = JsonSerializer.Serialize(report, PayrollAdvisorService.Json) });
             }
             catch (Exception error)

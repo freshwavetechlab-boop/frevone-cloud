@@ -77,31 +77,38 @@ export function salarySimulationSummary(result: SimulationResult, context: Param
     // Template value precedes the component's default formula in the engine.
     // In particular a Formula with value "0" is a numeric monthly input, not
     // the component's inherited BASIC/GROSS formula.
-    const expression = native ? native.formula.trim() : firstSalaryRuleText(configuredRule?.formula, configuredRule?.value, component?.formula, component?.value)
-    const literal = expression.replace(/^=/, '').trim()
+    const mainExpression = firstSalaryRuleText(configuredRule?.formula, configuredRule?.value, component?.formula, component?.value)
+    const expression = native ? native.formula.trim() : mainExpression
+    const locationControlled = result.locationComponentIds?.includes(id) ?? false
+    const mainFallback = !!context.template && result.locationAllocations?.origin === 'MainLocationRules' && !!native?.locationParts?.length && !locationControlled && !policy
+    const inputExpression = mainFallback ? mainExpression : expression
+    const inputMethod = mainFallback ? salaryCalculationKind(configuredType) : method
+    const literal = inputExpression.replace(/^=/, '').trim()
     const numericConstant = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(literal)
       && Number.isFinite(Number(literal))
     const employeeTemplate = result.mode === 'EmployeeTemplate'
-    const manual = salaryInputMethodIsEditable(method, configuredType, numericConstant)
-      && !!component?.active && !policy && (employeeTemplate || !component.statutoryType?.trim() || component.statutoryType.trim().toLowerCase() === 'none')
-    const inputKey = !policy && component?.active ? raw?.inputKey || (manual ? `COMPONENT:${id}` : undefined) : undefined
-    const initialValue = ['Fixed Amount', 'Daily Rate'].includes(method) ? literal.replaceAll(',', '') : literal
-    const inputValue = employeeTemplate
+    const manual = salaryInputMethodIsEditable(inputMethod, configuredType, numericConstant)
+      && !!component?.active && !policy && !locationControlled && (employeeTemplate || !component.statutoryType?.trim() || component.statutoryType.trim().toLowerCase() === 'none')
+    const inputKey = !policy && !locationControlled && component?.active ? mainFallback ? manual ? `COMPONENT:${id}` : undefined : raw?.inputKey || (manual ? `COMPONENT:${id}` : undefined) : undefined
+    const initialValue = ['Fixed Amount', 'Daily Rate'].includes(inputMethod) ? literal.replaceAll(',', '') : literal
+    const inputValue = employeeTemplate || mainFallback && result.mode !== 'Template'
       ? result.componentInputs && Object.hasOwn(result.componentInputs, id) ? result.componentInputs[id] : null
+      : mainFallback ? initialValue !== '' && Number.isFinite(Number(initialValue)) ? Number(initialValue) : null
       : raw?.value ?? (native ? native.dailyRate ?? native.raw : initialValue !== '' && Number.isFinite(Number(initialValue)) ? Number(initialValue) : null)
-    const daily = method === 'Daily Rate' || native?.dailyRate != null
-    const configuredFormula = manual ? undefined : expression || rule?.configuredFormula
+    const daily = inputMethod === 'Daily Rate' || !mainFallback && native?.dailyRate != null
+    const configuredFormula = manual ? undefined : (mainFallback ? mainExpression : expression) || rule?.configuredFormula
     const pending = !native || !Number.isFinite(native.earned)
     const description = [code, component?.category || native?.category,
       native ? `${native.source} · Full-period amount: ${native.monthly}. Payable amount: ${native.earned}.` : 'Native calculation pending; no amount assumed.',
       native?.substituted,
       native && Object.keys(native.inputs).length ? `Resolved inputs: ${Object.entries(native.inputs).map(([key, value]) => `${key} = ${value}`).join('; ')}` : '',
-      inputKey ? `Editable ${daily ? 'daily rate' : 'monthly amount'}; payable result is calculated by the native engine.` : '',
+      inputKey ? `Editable ${daily ? 'daily rate' : 'monthly amount'}; payable result is calculated by the native engine.` : locationControlled ? 'Saved Work Location rule · amounts/rates are read-only here.' : '',
+      mainFallback ? 'Main input/formula is used only where no location formula applies. Open the location breakdown for the formulas used.' : '',
       component && !component.active ? 'Component is inactive.' : ''].filter(Boolean).join(' · ')
     cells.push({ label, value: native && !pending ? native.earned : null, formula: '', category: component?.category || native?.category,
       pending, configuredFormula: policy ? undefined : configuredFormula,
       source: description, inputKey, inputValue, inputUnit: inputKey ? daily ? 'Daily rate' : 'Monthly amount' : undefined,
-      ruleComponentId: policy ? undefined : rule?.ruleComponentId })
+      ruleComponentId: policy || locationControlled || mainFallback ? undefined : rule?.ruleComponentId })
   }
   const extra = result.lines.filter(line => !consumed.has(line) && line.category !== 'Summary' && line.earned !== 0)
   const notice = [extra.length ? `Additional payroll items included in totals: ${extra.map(line => `${line.name} (${line.code}): ${line.earned}`).join('; ')}.` : '', detail.notice ? 'Source inputs and dated policy outputs stay controlled by the payroll engine. Select a component to review its resolved calculation.' : ''].filter(Boolean).join(' ')
@@ -136,7 +143,8 @@ export function salarySimulationWorksheet(result: SimulationResult, context: { e
   // Schema comes from the selected template even when the native engine cannot
   // calculate yet. These are display-only blanks, never synthetic salary lines.
   const finish = (nativeCells: Omit<SalaryWorksheetCell, 'address'>[], notice: string) => {
-    const cells = [...nativeCells]
+    const controlled = new Set(result.locationComponentIds || [])
+    const cells = nativeCells.map(cell => controlled.has(cell.inputKey?.replace(/^COMPONENT:/, '') || '') || controlled.has(cell.ruleComponentId || '') ? { ...cell, inputKey: undefined, ruleComponentId: undefined } : cell)
     for (const configured of context.template?.lines ?? []) {
       const component = context.components?.find(item => String(item.id) === String(configured.componentId))
       const code = component?.code || `COMPONENT_${configured.componentId}`

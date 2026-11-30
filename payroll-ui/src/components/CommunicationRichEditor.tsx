@@ -12,6 +12,7 @@ type Props = {
   onFilesPasted?: (files: File[]) => void
   placeholder?: string
   compact?: boolean
+  disabled?: boolean
 }
 
 const fonts = ['Aptos', 'Calibri', 'Arial', 'Tahoma', 'Verdana', 'Georgia', 'Times New Roman', 'Courier New']
@@ -26,7 +27,7 @@ const colors = [
 const SunEditor = (((SunEditorModule as unknown as { default?: ComponentType<SunEditorReactProps> }).default)
   || SunEditorModule) as ComponentType<SunEditorReactProps>
 
-export default function CommunicationRichEditor({ value, onChange, onFilesPasted, placeholder = 'Write your message…', compact = false }: Props) {
+export default function CommunicationRichEditor({ value, onChange, onFilesPasted, placeholder = 'Write your message…', compact = false, disabled = false }: Props) {
   const options = useMemo<SunEditorOptions>(() => ({
     mode: 'classic' as const,
     resizingBar: false,
@@ -56,6 +57,7 @@ export default function CommunicationRichEditor({ value, onChange, onFilesPasted
   }), [compact])
 
   const captureImages = (files: File[]) => {
+    if (disabled) return
     const images = files.filter(file => file.type.startsWith('image/'))
     if (images.length) onFilesPasted?.(images)
   }
@@ -63,13 +65,16 @@ export default function CommunicationRichEditor({ value, onChange, onFilesPasted
   return <div className={`communication-rich-editor${compact ? ' compact' : ''}`} data-testid="communication-message-body">
     <SunEditor
       setContents={value}
+      disable={disabled}
+      readOnly={disabled}
       placeholder={placeholder}
       setOptions={options}
       setDefaultStyle="font-family: Aptos, Calibri, Arial, sans-serif; font-size: 14px; color: #172033; line-height: 1.65;"
-      onChange={onChange}
+      onChange={next => { if (!disabled) onChange(next) }}
       onPaste={event => captureImages(Array.from(event.clipboardData?.files || []))}
       onDrop={event => captureImages(Array.from(event.dataTransfer?.files || []))}
       onImageUploadBefore={(files, _info, uploadHandler) => {
+        if (disabled) return false
         captureImages(files)
         uploadHandler(files)
         return undefined

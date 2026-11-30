@@ -150,6 +150,8 @@ export default function RecruitmentResumeIntake({
 
   useEffect(() => {
     setPostings([])
+    setJobPostingId(null)
+    setJobDescriptionId(null)
     setResolvingPostings(false)
     if (!open || talentPoolOnly || !clientId) return
     let active = true
@@ -157,13 +159,13 @@ export default function RecruitmentResumeIntake({
     void getRecruitmentJobPostings(clientId).then(rows => {
       if (!active) return
       setPostings(rows)
-      if (initialJobPostingId && rows.some(row => row.id === initialJobPostingId && row.clientId === clientId && (!initialPositionId || row.positionId === initialPositionId))) {
+      if (initialJobPostingId && rows.some(row => row.id === initialJobPostingId && row.clientId === clientId && (!initialPositionId || row.positionId === initialPositionId) && !['Closed', 'Cancelled'].includes(row.status))) {
         const posting = rows.find(row => row.id === initialJobPostingId)!
         setJobPostingId(posting.id)
         setPositionId(posting.positionId)
         setJobDescriptionId(posting.jobDescriptionVersionId || null)
       } else if (initialPositionId) {
-        const matching = rows.filter(row => row.positionId === initialPositionId && row.status === 'Published')
+        const matching = rows.filter(row => row.clientId === clientId && row.positionId === initialPositionId && row.status === 'Published')
         if (matching.length === 1) {
           setJobPostingId(matching[0].id)
           setJobDescriptionId(matching[0].jobDescriptionVersionId || null)
@@ -186,7 +188,7 @@ export default function RecruitmentResumeIntake({
       if (!active) return
       const approved = rows.filter(row => row.status === 'Approved').sort((a, b) => b.versionNumber - a.versionNumber)
       setDescriptions(approved)
-      const posting = postings.find(row => row.id === jobPostingId)
+      const posting = postings.find(row => row.id === jobPostingId && row.clientId === clientId && row.positionId === positionId && !['Closed', 'Cancelled'].includes(row.status))
       // The open-position list exposes its newest JD, not the approved JD pointer
       // used by scoring. Only a posting gives us an exact version here.
       setJobDescriptionId(posting?.jobDescriptionVersionId || null)
@@ -198,10 +200,11 @@ export default function RecruitmentResumeIntake({
     .filter(row => !clientId || row.clientId === clientId)
     .filter(row => !['Closed', 'Cancelled', 'Filled'].includes(row.status)), [positions, clientId])
   const availablePostings = useMemo(() => postings
+    .filter(row => row.clientId === clientId)
     .filter(row => !positionId || row.positionId === positionId)
     .filter(row => !['Closed', 'Cancelled'].includes(row.status)), [postings, positionId])
   const selectedPosition = positions.find(row => row.id === positionId)
-  const selectedPosting = postings.find(row => row.id === jobPostingId)
+  const selectedPosting = postings.find(row => row.id === jobPostingId && row.clientId === clientId && row.positionId === positionId && !['Closed', 'Cancelled'].includes(row.status))
   const formVersionId = talentPoolOnly ? null : selectedPosting?.applicationFormVersionId
   useEffect(() => {
     let active = true
@@ -263,7 +266,7 @@ export default function RecruitmentResumeIntake({
     setPositionId(value)
     setDescriptions([])
     setContextExpanded(false)
-    const matching = postings.filter(row => row.positionId === value && row.status === 'Published')
+    const matching = postings.filter(row => row.clientId === clientId && row.positionId === value && row.status === 'Published')
     setJobPostingId(matching.length === 1 ? matching[0].id : null)
     setJobDescriptionId(matching.length === 1 ? matching[0].jobDescriptionVersionId || null : null)
     setResult(null)
@@ -271,8 +274,8 @@ export default function RecruitmentResumeIntake({
   }
   const changePosting = (value: number) => {
     const nextId = value || null
-    const posting = postings.find(row => row.id === nextId)
-    setJobPostingId(nextId)
+    const posting = postings.find(row => row.id === nextId && row.clientId === clientId && row.positionId === positionId && !['Closed', 'Cancelled'].includes(row.status))
+    setJobPostingId(posting?.id || null)
     if (posting) {
       setPositionId(posting.positionId)
       setJobDescriptionId(posting.jobDescriptionVersionId || null)
@@ -321,7 +324,7 @@ export default function RecruitmentResumeIntake({
       for (let index = 0; index < selectedFiles.length; index++) {
         const file = selectedFiles[index]
         setProgress(Math.round(index / selectedFiles.length * 100))
-        const response = await previewRecruitmentResume({ clientId, positionId, jobPostingId, talentPoolOnly, enableParsing: !parsingDisabled, file })
+        const response = await previewRecruitmentResume({ clientId, positionId, jobPostingId: selectedPosting?.id ?? null, talentPoolOnly, enableParsing: !parsingDisabled, file })
         if (!response.ok) {
           notify(`${file.name}: ${response.error || 'Preview could not be prepared.'}`, 'error')
           setDrafts([])
@@ -350,7 +353,7 @@ export default function RecruitmentResumeIntake({
     setProgressDetail({ percent: 0, completedFiles: 0, totalFiles: selectedFiles.length, activeFrom: 1, activeTo: Math.min(1, selectedFiles.length), phase: 'uploading' })
     setResult(null)
     try {
-      const response = await intakeRecruitmentResumes({ clientId, positionId, jobPostingId, talentPoolOnly, forceUpload: forceUpload || parsingDisabled, deferAtsScoring: mode === 'bulk', sourceType, files: selectedFiles, drafts }, detail => { setProgress(detail.percent); setProgressDetail(detail) })
+      const response = await intakeRecruitmentResumes({ clientId, positionId, jobPostingId: selectedPosting?.id ?? null, talentPoolOnly, forceUpload: forceUpload || parsingDisabled, deferAtsScoring: mode === 'bulk', sourceType, files: selectedFiles, drafts }, detail => { setProgress(detail.percent); setProgressDetail(detail) })
       if (!response.ok) return
       setProgress(100)
       setResult(response.data)

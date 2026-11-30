@@ -14,7 +14,7 @@ const numberFrom = (value: string | number | undefined) => {
 
 const hasFormulaSyntax = (value: string) => /[-+*/()%A-Z_]/i.test(value)
 const sourceFor = (line: Structure['lines'][number], component: Component) => {
-  const source = line.formula || line.value || component.formula || component.value || ''
+  const source = [line.formula, line.value, component.formula, component.value].find(value => value?.trim())?.trim() || ''
   const type = line.calculationType || component.calculationType
   if (/^\d+(\.\d+)?\s*%?$/.test(source.trim())) {
     const rate = source.trim().replace(/%$/, '').trim()
@@ -23,6 +23,9 @@ const sourceFor = (line: Structure['lines'][number], component: Component) => {
   }
   return source
 }
+// Editors use the same effective expression as the salary calculation, including
+// older percentage lines whose saved value contains only the rate.
+export const salaryTemplateLineFormula = sourceFor
 const lineCalculationType = (line: Structure['lines'][number], component: Component) => line.calculationType || component.calculationType
 const isSummaryCode = (code: string) => ['GROSS_EARNED', 'NET_PAY', 'EMPLOYER_COST'].includes(code.toUpperCase())
 const normalizeCalculationType = (value: string) =>

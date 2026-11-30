@@ -20,7 +20,7 @@ public class PayrollCalculationEndpointTests
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0"); builder.Logging.ClearProviders();
-        builder.Services.AddSingleton<TaxEngineRepository>(); builder.Services.AddSingleton<PayRunRepository>();
+        builder.Services.AddSingleton<TaxEngineRepository>(); builder.Services.AddSingleton<PayRunRepository>(); builder.Services.AddSingleton<SettingsRepository>();
         await using var app = builder.Build();
         app.Use(async (context, next) =>
         {
@@ -32,6 +32,10 @@ public class PayrollCalculationEndpointTests
         var catalogue = await http.PostAsJsonAsync("/api/payroll-calculation/catalogue", new PayrollCatalogueRequest([new("1", "WAGES", "Wages", true)]));
         Assert.Equal(HttpStatusCode.OK, catalogue.StatusCode); Assert.Contains("no-store", catalogue.Headers.CacheControl!.ToString());
         var defs = await catalogue.Content.ReadFromJsonAsync<List<PayrollValueDefinition>>(); Assert.Contains(defs!, d => d.Token == "WAGES_EARNED");
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsJsonAsync("/api/payroll-calculation/catalogue",
+            new PayrollCatalogueRequest([new("1", "WAGES", "Wages", true)], ClientId: 12))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.PostAsJsonAsync("/api/payroll-calculation/catalogue",
+            new PayrollCatalogueRequest([new("1", "LOCATION_HRA_RATE", "Untrusted operand", true)]))).StatusCode);
         var request = new PayrollSimulationRequest { ClientId = 11, PayrollDays = 30, PresentDays = 12, PayableDays = 15, AnnualCtc = 240000,
             Snapshot = new("Template", 11, "", 240000, [new("1", "WAGES", "Earning", "Regular Earning", "None", "Fixed Amount", "20000", "", "", true, true, true, 100, "Fixed Pay")], [new("1")]) };
         var response = await http.PostAsJsonAsync("/api/payroll-calculation/simulate", request);

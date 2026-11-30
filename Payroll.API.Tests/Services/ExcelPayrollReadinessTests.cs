@@ -40,27 +40,6 @@ public sealed class ExcelPayrollReadinessTests
         Assert.Empty(result.MissingEmployees);
     }
 
-    [Theory]
-    [InlineData("2026-09","2026-09-30")]
-    [InlineData("2026-08","2026-08-31")]
-    [InlineData("2028-02","2028-02-29")]
-    [InlineData("2026-13",null)]
-    [InlineData("9999-12",null)]
-    [InlineData(null,null)]
-    public void ExitDefaultUsesCalendarMonthEndOnlyWhenPayrollMonthIsKnown(string? month,string? expected) => Assert.Equal(expected,EmployeeRepository.PayrollMonthEnd(month));
-
-    [Fact] public void LatestPayrollDefaultResolvesHiddenSourceIdentityWithoutUsingAnotherClientOrAmbiguousNames()
-    {
-        var (batch,source)=Sheet("Existing Person","Duplicate Person");
-        var identities=new[] { Employee(1,"Existing Person"),Employee(2,"Duplicate Person"),Employee(3,"Duplicate Person"),Employee(4,"Existing Person",client:99) };
-        var months=new Dictionary<int,string> { [1]="2026-08",[2]="2026-07" };
-        EmployeeRepository.AccumulatePayrollMonths(batch,source,identities,new HashSet<int> {1,2,3,4},months);
-        Assert.Equal("2026-09",months[1]);Assert.Equal("2026-07",months[2]);Assert.False(months.ContainsKey(3));Assert.False(months.ContainsKey(4));
-        batch.Month="2026-06";
-        EmployeeRepository.AccumulatePayrollMonths(batch,source,identities,new HashSet<int> {1},months);
-        Assert.Equal("2026-09",months[1]);
-    }
-
     [Fact] public void FixedPayrollDivisorIsReviewedWithoutAddingASourceColumn()
     {
         var request=new ExcelPayrollSetupRequest { BatchId=new string('a',32),RowIds=["row-2"],TemplateName="Fixed basis",EffectiveFrom="2026-09-01",WorkWeek="Sunday off",

@@ -1,4 +1,5 @@
 import RecruitmentOfferClientSelect from './RecruitmentOfferClientSelect'
+import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import RecruitmentEligibilityBadge from './RecruitmentEligibilityBadge'
 import { recruitmentDuration, recruitmentJobSla } from '../utils/recruitmentSla'
 import { PageHeaderPortal } from './layout/AppPageHeader'
@@ -22,6 +23,7 @@ import type { RecruitmentPipelineDisplayMode } from '../types/recruitmentPipelin
 import { recruitmentPipelineDisplayOptions, recruitmentPipelineDisplayStorageKey } from '../types/recruitmentPipelineView'
 import { hiringTransitionLabel, isDivisionRejectionOutcome } from '../utils/recruitmentTransitions'
 import { usePipelineScroller } from '../utils/usePipelineScroller'
+import { usePipelineClock } from '../utils/usePipelineClock'
 import { recruitmentJourneyLanes } from '../utils/recruitmentPipelineJourney'
 import { pipelineStageOwnership, pipelineOwnershipLegend } from '../utils/recruitmentPipelineOwnership'
 import DataTable from './DataTable'
@@ -29,6 +31,8 @@ import { useAuthSession } from './AuthGate'
 import RecruitmentHiringTemplateManager from './RecruitmentAdminSettings'
 import RecruitmentPipelineBoard from './RecruitmentPipelineBoard'
 import RecruitmentPipelineDesigner from './RecruitmentPipelineDesigner'
+import RecruitmentImportedJourneys from './RecruitmentImportedJourneys'
+import { useRecruitmentAgenticTask } from './agentic/RecruitmentAgenticContext'
 import './RecruitmentPipelineWorkspace.css'
 
 type PipelineView = 'hiring' | 'candidates'
@@ -64,7 +68,7 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
   const [workLocationId, setWorkLocationId] = useSessionPreference(`recruitment.pipeline.location:${session?.user.id ?? 'guest'}:${initialClientId}`, 0)
   const workspaceRequest = useRef(0)
   const [workspaceSyncedAt, setWorkspaceSyncedAt] = useState(Date.now())
-  const [clockNow, setClockNow] = useState(Date.now())
+  const clockNow = workspaceSyncedAt
   const [loading, setLoading] = useState(canBrowse)
   const [designerOpen, setDesignerOpen] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('manage') === '1')
   const [managerTool, setManagerTool] = useState<PipelineManagerTool>(() => {
@@ -90,11 +94,11 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
     void getRecruitmentWorkLocations(initialClientId).then(rows => {
       if (!active) return
       setWorkLocations(rows)
-      if (workLocationId && !rows.some(row => row.id === workLocationId)) setWorkLocationId(0)
+      setWorkLocationId(current => current && !rows.some(row => row.id === current) ? 0 : current)
     })
     return () => { active = false }
-  }, [initialClientId, workLocationId])
-  const load = useCallback(async (silent = false) => {
+  }, [initialClientId])
+  const load = useCallback(async (silent = false, allowAutomaticStart = true, stillSafe: () => boolean = () => true) => {
     const request = ++workspaceRequest.current
     if (!canBrowse) {
       setWorkspace(emptyWorkspace)
@@ -105,7 +109,7 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
     try {
       let nextWorkspace = await getRecruitmentPipelineWorkspace(initialClientId, positionId, 0, hasClientScope ? workLocationId : 0)
       if (request !== workspaceRequest.current) return
-      const automaticStarts = hasClientScope && canOperateHiringJourney
+      const automaticStarts = allowAutomaticStart && hasClientScope && canOperateHiringJourney
         ? [...nextWorkspace.unassignedDemandCards, ...nextWorkspace.lanes.flatMap(lane => lane.demandCards)]
           .filter(card => card.hasWorkOrder && !card.hiringCaseId && card.requisitionId && card.pipelineVersionId && !card.needsPipelineSelection && !['Completed', 'Cancelled'].includes(card.status))
         : []
@@ -113,17 +117,14 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
         const results = await Promise.all(automaticStarts.map(card => startRecruitmentHiringCase(card.workOrderLineId, card.pipelineVersionId!, true)))
         if (results.some(result => result.ok && result.data)) nextWorkspace = await getRecruitmentPipelineWorkspace(initialClientId, positionId, 0, workLocationId)
       }
-      if (request !== workspaceRequest.current) return
+      if (request !== workspaceRequest.current || !stillSafe()) return false
       setWorkspace(nextWorkspace)
       setWorkspaceSyncedAt(Date.now())
     }
     finally { if (!silent && request === workspaceRequest.current) setLoading(false) }
   }, [canBrowse, hasClientScope, canOperateHiringJourney, initialClientId, positionId, workLocationId])
+  useRecruitmentRefresh(initialClientId, stillSafe => load(true, false, stillSafe), !designerOpen)
   useEffect(() => { void load(); return () => { ++workspaceRequest.current } }, [load])
-  useEffect(() => {
-    const timer = window.setInterval(() => setClockNow(Date.now()), 1_000)
-    return () => window.clearInterval(timer)
-  }, [])
   useEffect(() => {
     const refresh = () => void load(true)
     const timer = window.setInterval(refresh, 30_000)
@@ -171,8 +172,11 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
     navigate(`${window.location.pathname}?${query}`, { replace: true })
   }
 
+  const processTask = useRecruitmentAgenticTask({ id: 'pipeline-setup', clientId: initialClientId, enabled: canManagePipeline, ready: canBrowse && !loading,
+    run: () => { setManagerTool('pipeline'); setPipelineManagerOpen(true) },
+  })
   return <section className="unified-pipeline-workspace" data-testid="recruitment-unified-pipeline">
-    {sharedView && <PageHeaderPortal slot="recruitment-page-controls">{canManagePipeline && <Button data-testid="manage-hiring-pipeline" icon={<SettingOutlined />} disabled={!canBrowse} onClick={() => setPipelineManagerOpen(true)}>Manage pipeline</Button>}</PageHeaderPortal>}
+    {sharedView && <PageHeaderPortal slot="recruitment-page-controls"><RecruitmentImportedJourneys clientId={initialClientId} workLocationId={hasClientScope ? workLocationId : 0} onCompleted={async () => { await load(true) }} />{canManagePipeline && <Button data-testid="manage-hiring-pipeline" icon={<SettingOutlined />} disabled={!canBrowse} onClick={() => setPipelineManagerOpen(true)}>Manage pipeline</Button>}</PageHeaderPortal>}
     <div className="pipeline-workspace-toolbar">
       <Segmented
         aria-label="Pipeline workspace view"
@@ -185,7 +189,7 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
       />
       {view === 'hiring' && <Select aria-label="Configured hiring journey" className="pipeline-journey-select" disabled={!canBrowse || loading || !workspaceMatchesClient} showSearch optionFilterProp="label" value={pipelineVersionId} options={[{ value: 0, label: 'All configured journeys' }, ...pipelineChoices]} onChange={setPipelineVersionId} />}
       <Select aria-label="Hiring pipeline work location" style={{ minWidth: 220, maxWidth: 340 }} disabled={!hasClientScope} showSearch optionFilterProp="label" value={workLocationId} options={[{ value: 0, label: 'All permitted work locations' }, ...workLocations.map(row => ({ value: row.id, label: recruitmentWorkLocationLabel(row) }))]} onChange={setWorkLocationId} />
-      {!sharedView && <div className="pipeline-command-controls">{canManagePipeline && <Button data-testid="manage-hiring-pipeline" icon={<SettingOutlined />} disabled={!canBrowse} onClick={() => setPipelineManagerOpen(true)}>Manage pipeline</Button>}{canChooseClient && <RecruitmentOfferClientSelect includeSetup aria-label="Pipeline client scope" allowClear value={initialClientId || undefined} options={clientOptions} placeholder="All accessible clients" onChange={value => onClientChange?.(value)} />}<Select aria-label="Pipeline display view" value={displayMode} onChange={setDisplayMode} options={recruitmentPipelineDisplayOptions} /></div>}
+      {!sharedView && <div className="pipeline-command-controls"><RecruitmentImportedJourneys clientId={initialClientId} workLocationId={hasClientScope ? workLocationId : 0} onCompleted={async () => { await load(true) }} />{canManagePipeline && <Button data-testid="manage-hiring-pipeline" icon={<SettingOutlined />} disabled={!canBrowse} onClick={() => setPipelineManagerOpen(true)}>Manage pipeline</Button>}{canChooseClient && <RecruitmentOfferClientSelect includeSetup aria-label="Pipeline client scope" allowClear value={initialClientId || undefined} options={clientOptions} placeholder="All accessible clients" onChange={value => onClientChange?.(value)} />}<Select aria-label="Pipeline display view" value={displayMode} onChange={setDisplayMode} options={recruitmentPipelineDisplayOptions} /></div>}
     </div>
 
     {canBrowse && !loading && journeyLanes.length > 0 && <div className="pipeline-owner-legend" aria-label="Stage responsibility colors">{pipelineOwnershipLegend.map(owner => <span key={owner.ownerType} title={owner.description}><i style={{ background: owner.color }} />{owner.label}</span>)}<small>Responsibility colors · access follows assigned roles and users</small></div>}
@@ -211,9 +215,15 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
           onChanged={() => void load(true)}
         />)}
     {canBrowse && displayMode !== 'flow' && view === 'candidates' && <RecruitmentPipelineBoard embedded availableClients={clientOptions} key={`candidate-pipeline-${initialClientId}-${positionId}-${workLocationId}`} initialClientId={initialClientId} clientScopeManaged={clientScopeManaged} positionId={positionId} workLocationId={hasClientScope ? workLocationId : 0} displayMode={displayMode} onDisplayModeChange={setDisplayMode} clientPipelineCandidateCount={candidateCount} onCandidateCountChange={setSelectedCandidateCount} clientPipelineLanes={journeyLanes.filter(lane => lane.cardScope === 'Application')} />}
-    <Drawer className="recruitment-pipeline-manager-drawer" title="Manage pipeline" open={designerOpen && canManagePipeline && canBrowse} width="100%" onClose={() => setPipelineManagerOpen(false)} destroyOnClose>
+    <Drawer className="recruitment-pipeline-manager-drawer" title="Manage pipeline" open={designerOpen && canManagePipeline && canBrowse} width="100%" onClose={() => { setPipelineManagerOpen(false); processTask.cancel() }} destroyOnClose>
       <Tabs className="recruitment-automation-tabs" activeKey={managerTool} onChange={key => setPipelineManagerTool(key as PipelineManagerTool)} items={[
-        { key: 'pipeline', label: <span><BranchesOutlined aria-hidden /> Pipeline design</span>, children: <RecruitmentPipelineDesigner key={`pipeline-manager-${initialClientId}-${managerRevision}`} initialClientId={initialClientId} initialPipelineDefinitionId={selectedDefinitionId} initialPipelineVersionId={selectedVersionId} dropdowns={designerDropdowns} onDropdownsChange={setDesignerDropdowns} onSaved={() => void load(true)} /> },
+        { key: 'pipeline', label: <span><BranchesOutlined aria-hidden /> Pipeline design</span>, children: <RecruitmentPipelineDesigner key={`pipeline-manager-${initialClientId}-${managerRevision}`} initialClientId={initialClientId} initialPipelineDefinitionId={processTask.active ? processTask.context.pipelineDefinitionId : selectedDefinitionId} initialPipelineVersionId={processTask.active ? processTask.context.pipelineVersionId : selectedVersionId} dropdowns={designerDropdowns} onDropdownsChange={setDesignerDropdowns} onSaved={(definition, version) => {
+          void load(true)
+          if (processTask.active) {
+            setPipelineManagerOpen(false)
+            processTask.complete(version?.status === 'Published' ? 'Hiring process published.' : 'Hiring process draft saved. Review its configuration before publishing.', { pipelineDefinitionId: definition.id, pipelineVersionId: version?.id }, { suggestNext: version?.status === 'Published' })
+          }
+        }} /> },
         { key: 'templates', label: <span><FileTextOutlined aria-hidden /> Hiring templates</span>, children: <RecruitmentHiringTemplateManager initialClientId={initialClientId} onSaved={() => setManagerRevision(value => value + 1)} /> },
       ]} />
     </Drawer>
@@ -289,17 +299,15 @@ function FlowNode({ title, type, scope, count, demandCount, candidateCount, targ
 }
 
 function DemandBoard({ clientId, lanes, unassigned, displayMode, clockNow, workspaceSyncedAt, onOpenOrders, onOpenCandidates, onChanged }: { clientId: number; lanes: RecruitmentUnifiedPipelineLane[]; unassigned: RecruitmentPipelineDemandCard[]; displayMode: RecruitmentPipelineDisplayMode; clockNow: number; workspaceSyncedAt: number; onOpenOrders: () => void; onOpenCandidates: () => void; onChanged: () => void }) {
-  const scroller = usePipelineScroller<HTMLDivElement>()
-  if (!lanes.length && !unassigned.length) return <Card className="pipeline-empty-card"><Empty description="No hiring pipeline activity in this client scope."><Space wrap><Button type="primary" onClick={onOpenOrders}>Open work orders</Button><Button href={`/recruitment/requisitions?new=1&clientId=${clientId}`}>New hiring request</Button></Space></Empty></Card>
-
-
-  const tableRows = [
+  const scroller = usePipelineScroller<HTMLDivElement>({ pageScrollsVertically: displayMode === 'both' })
+  const tableRows = useMemo(() => [
     ...unassigned.map(card => ({ id: `unassigned-${card.workOrderLineId}`, card, candidate: null as RecruitmentPipelineBoardCard | null, stageName: 'Work-order intake', stageType: 'Position', owner: pipelineStageOwnership() })),
     ...lanes.flatMap(lane => [
       ...lane.demandCards.map(card => ({ id: `${lane.stageId}-demand-${card.workOrderLineId}`, card, candidate: null as RecruitmentPipelineBoardCard | null, stageName: lane.stageName, stageType: lane.stageType, owner: pipelineStageOwnership(lane) })),
       ...lane.applications.map(candidate => ({ id: `${lane.stageId}-candidate-${candidate.applicationId}`, card: null as RecruitmentPipelineDemandCard | null, candidate, stageName: lane.stageName, stageType: lane.stageType, owner: pipelineStageOwnership(lane) })),
     ]),
-  ]
+  ], [lanes, unassigned])
+  if (!lanes.length && !unassigned.length) return <Card className="pipeline-empty-card"><Empty description="No hiring pipeline activity in this client scope."><Space wrap><Button type="primary" onClick={onOpenOrders}>Open work orders</Button><Button href={`/recruitment/requisitions?new=1&clientId=${clientId}`}>New hiring request</Button></Space></Empty></Card>
   return <div className={`pipeline-results${displayMode === 'both' ? ' is-both' : ''}`}>
     {displayMode !== 'table' && <div ref={scroller.ref} className="demand-pipeline-board" data-testid="pipeline-hiring-flow" tabIndex={0} onKeyDown={scroller.onKeyDown} aria-label="Scrollable hiring pipeline">
       <div className="demand-pipeline-columns">
@@ -335,7 +343,7 @@ function DemandBoard({ clientId, lanes, unassigned, displayMode, clockNow, works
         { key: 'jd', label: 'JD', width: '130px', value: row => row.card ? row.card.jobDescriptionStatus || 'Not started' : '', render: row => row.card ? <Tag color={statusColor(row.card.jobDescriptionStatus || '')}>{row.card.jobDescriptionStatus || 'Not started'}</Tag> : '—' },
         { key: 'posting', label: 'Posting', width: '130px', value: row => row.card ? row.card.jobPostingStatus || 'Not started' : '', render: row => row.card ? <Tag color={statusColor(row.card.jobPostingStatus || '')}>{row.card.jobPostingStatus || 'Not started'}</Tag> : '—' },
         { key: 'candidates', label: 'Candidates', width: '110px', value: row => row.card ? row.card.candidateCount || 0 : 1 },
-        { key: 'sla', label: 'Live SLA', width: '260px', value: row => row.card ? demandSla(row.card, clockNow, workspaceSyncedAt) : row.candidate ? candidateSla(row.candidate, clockNow, workspaceSyncedAt) : '' },
+        { key: 'sla', label: 'Live SLA', width: '260px', value: row => row.card ? demandSla(row.card, Date.now(), workspaceSyncedAt) : row.candidate ? candidateSla(row.candidate, Date.now(), workspaceSyncedAt) : '', render: row => row.card ? <DemandSlaText card={row.card} syncedAt={workspaceSyncedAt} /> : row.candidate ? <CandidateSlaText card={row.candidate} syncedAt={workspaceSyncedAt} /> : '' },
         { key: 'actions', label: 'Actions', width: '420px', sortable: false, filterable: false, render: row => row.card ? <DemandActions card={row.card} clientId={row.card.clientId || clientId} compact onChanged={onChanged} /> : <Button onClick={onOpenCandidates}>Manage candidate</Button> },
       ]}
     /></Card>}
@@ -355,30 +363,28 @@ function DemandLane({ clientId, title, color, cards, applications, helper, conte
 }
 
 function JourneyCandidateCard({ card, clockNow, workspaceSyncedAt, onOpen }: { card: RecruitmentPipelineBoardCard; clockNow: number; workspaceSyncedAt: number; onOpen: () => void }) {
-  const sla = candidateSla(card, clockNow, workspaceSyncedAt)
   return <Card size="small" className={`journey-candidate-card ${card.isSlaBreached ? 'is-breached' : ''}`} data-testid={`journey-candidate-${card.applicationId}`}>
     <RecruitmentInterviewRounds applicationId={card.applicationId} editable={false} />
     <div className="journey-candidate-heading"><div><strong title={card.candidateName}>{card.candidateName}</strong><span>{card.applicationCode}</span></div><Space size={4} wrap><RecruitmentEligibilityBadge row={card} showScore />{card.interviewScore != null && <Tag color={card.interviewScore >= 60 ? 'green' : 'orange'}>Interview {card.interviewScore.toFixed(1)}</Tag>}</Space></div>
     <div data-testid="candidate-job" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', marginBlock: 8 }}><strong>{card.positionTitle || 'Job details unavailable'}</strong>{card.positionCode && <div>{card.positionCode}</div>}</div>
-    <div className="journey-candidate-meta"><span><TeamOutlined /> Candidate</span>{card.candidateEmail && <span title={card.candidateEmail}>{card.candidateEmail}</span>}{card.rejectedFromStageName && <span><BranchesOutlined /> Rejected after {card.rejectedFromStageName}</span>}<span><ClockCircleOutlined /> {sla}</span></div>
+    <div className="journey-candidate-meta"><span><TeamOutlined /> Candidate</span>{card.candidateEmail && <span title={card.candidateEmail}>{card.candidateEmail}</span>}{card.rejectedFromStageName && <span><BranchesOutlined /> Rejected after {card.rejectedFromStageName}</span>}<span><ClockCircleOutlined /> <CandidateSlaText card={card} syncedAt={workspaceSyncedAt} /></span></div>
     <div className="journey-candidate-footer"><Tag color={statusColor(card.stageStatus)}>{card.stageStatus}</Tag><Button size="small" type="link" onClick={onOpen}>Manage candidate</Button></div>
   </Card>
 }
 
 function DemandCard({ card, clientId, clockNow, workspaceSyncedAt, onChanged }: { card: RecruitmentPipelineDemandCard; clientId: number; clockNow: number; workspaceSyncedAt: number; onChanged: () => void }) {
-  const sla = demandSla(card, clockNow, workspaceSyncedAt)
   const jobSla = recruitmentJobSla(card, clockNow, workspaceSyncedAt)
   return <Card size="small" className={`demand-card ${jobSla.breached ? 'is-breached' : ''}`} data-testid={`pipeline-demand-${card.workOrderLineId}`}>
     <div className="demand-card-heading">
       <div><strong title={card.positionName}>{card.positionName}</strong><span>{card.workOrderNumber}{card.payBandLevelCode ? ` · ${card.payBandLevelCode}` : ''}</span></div>
-      <div className="demand-card-statuses">{card.hiringCaseId && <Tag color={!card.overallDueAtUtc ? 'default' : jobSla.breached ? 'error' : 'success'}>{jobSla.label}</Tag>}</div>
+      <div className="demand-card-statuses">{card.hiringCaseId && <DemandSlaBadge card={card} syncedAt={workspaceSyncedAt} />}</div>
     </div>
     <div className="demand-card-context">
       {card.workLocationName && <Tag>{card.workLocationName}</Tag>}
       {card.division && <span><ApartmentOutlined /> {card.division}</span>}
       <Tag color="cyan"><TeamOutlined /> {card.candidateCount || 0} candidate{card.candidateCount === 1 ? '' : 's'}</Tag>
       <Tag>Required: {card.requiredCandidateCount ?? '—'}</Tag><Tag color="blue">In panel: {card.inPanelCount ?? 0}</Tag><Tag color="green">Selected: {card.selectedCandidateCount ?? 0}</Tag>
-      <span className="demand-live-sla" data-testid={`demand-sla-timer-${card.workOrderLineId}`}><ClockCircleOutlined /> {sla}</span>
+      <span className="demand-live-sla" data-testid={`demand-sla-timer-${card.workOrderLineId}`}><ClockCircleOutlined /> <DemandSlaText card={card} syncedAt={workspaceSyncedAt} /></span>
     </div>
     <RecruitmentHiringProgress progress={card.hiringProgress} />
     {card.interviewRoundsApplicationId && /interview|panel/i.test(card.currentStageName || '') && <RecruitmentInterviewRounds applicationId={card.interviewRoundsApplicationId} editable={false} jobOnly />}
@@ -523,6 +529,19 @@ function statusColor(value: string) {
 function demandSla(card: RecruitmentPipelineDemandCard, now: number, syncedAt: number) {
   if (!card.hiringCaseId) return card.hasWorkOrder ? 'Starts after request save' : 'Awaiting work-order link'
   return `Overall SLA: ${recruitmentJobSla(card, now, syncedAt).text}`
+}
+function DemandSlaText({ card, syncedAt }: { card: RecruitmentPipelineDemandCard; syncedAt: number }) {
+  const now = usePipelineClock(Boolean(card.hiringCaseId) && !card.isPaused)
+  return <>{demandSla(card, now, syncedAt)}</>
+}
+function DemandSlaBadge({ card, syncedAt }: { card: RecruitmentPipelineDemandCard; syncedAt: number }) {
+  const now = usePipelineClock(!card.isPaused)
+  const sla = recruitmentJobSla(card, now, syncedAt)
+  return <Tag color={!card.overallDueAtUtc ? 'default' : sla.breached ? 'error' : 'success'}>{sla.label}</Tag>
+}
+function CandidateSlaText({ card, syncedAt }: { card: RecruitmentPipelineBoardCard; syncedAt: number }) {
+  const now = usePipelineClock(card.stageStatus !== 'Paused')
+  return <>{candidateSla(card, now, syncedAt)}</>
 }
 function candidateSla(card: RecruitmentPipelineBoardCard, now: number, syncedAt: number) {
   const elapsed = Math.max(0, card.elapsedSeconds || 0) + (card.stageStatus !== 'Paused' ? Math.max(0, Math.floor((now - syncedAt) / 1000)) : 0)

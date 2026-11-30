@@ -1,5 +1,5 @@
 import { useMemo, useState, type DragEvent, type KeyboardEvent } from 'react'
-import { ArrowDownOutlined, ArrowUpOutlined, CheckOutlined, DeleteOutlined, HolderOutlined, PlusOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons'
+import { ArrowDownOutlined, ArrowUpOutlined, CheckOutlined, DeleteOutlined, EnvironmentOutlined, HolderOutlined, PlusOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons'
 import { Button, Drawer, Input } from 'antd'
 import type { Component, StructureLine } from '../types/payroll'
 import type { PayrollValue } from '../services/payrollCalculationService'
@@ -21,11 +21,12 @@ type Props = {
   reviewTokens?: Set<string>
   onCreateComponent?: (category: string, onCreated: (component: Component) => void) => void
   disabled?: boolean
+  onOpenLocationRules?: () => void
 }
 
 const categories = [{ key: 'All', label: 'All' }, { key: 'Earning', label: 'Earnings' }, { key: 'Deduction', label: 'Deductions' }, { key: 'Reimbursement', label: 'Reimbursements' }, { key: 'Benefit', label: 'Benefits' }, { key: 'Correction', label: 'Corrections' }] as const
 
-export default function SalaryTemplateComponents({ components, lines, selectedLineId, onSelect, onAdd, onRemove, onMove, onUpdate, onConfigure, formulaValues = [], reviewTokens, onCreateComponent, disabled = false }: Props) {
+export default function SalaryTemplateComponents({ components, lines, selectedLineId, onSelect, onAdd, onRemove, onMove, onUpdate, onConfigure, formulaValues = [], reviewTokens, onCreateComponent, disabled = false, onOpenLocationRules }: Props) {
   const [category, setCategory] = useState<string>('All'), [search, setSearch] = useState('')
   const [lineSearch, setLineSearch] = useState(''), [libraryOpen, setLibraryOpen] = useState(false)
   const [drag, setDrag] = useState<{ kind: 'library' | 'line'; id: string } | null>(null), [dropTarget, setDropTarget] = useState('')
@@ -80,7 +81,7 @@ export default function SalaryTemplateComponents({ components, lines, selectedLi
     <section className={`salary-component-workspace${drag ? ' is-dragging' : ''}${dropTarget === 'canvas' ? ' is-drop-target' : ''}`} aria-label="Template components" onDragOver={event => over(event)} onDrop={event => drop(event)} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget('') }}>
       <header>
         <div className="salary-component-heading"><h3>Components <span>{lines.length}</span></h3><p>Calculated in the order shown. Type a component code or a function such as IF, MIN or MAX in the ƒx box.</p></div>
-        <div className="salary-component-toolbar"><Input aria-label="Find template component" placeholder="Find a component or formula" prefix={<SearchOutlined />} allowClear value={lineSearch} onChange={event => setLineSearch(event.target.value)} /><Button icon={<PlusOutlined />} onClick={() => setLibraryOpen(true)} disabled={disabled}>Add components</Button></div>
+        <div className="salary-component-toolbar"><Input aria-label="Find template component" placeholder="Find a component or formula" prefix={<SearchOutlined />} allowClear value={lineSearch} onChange={event => setLineSearch(event.target.value)} /><Button icon={<PlusOutlined />} onClick={() => setLibraryOpen(true)} disabled={disabled}>Add components</Button>{onOpenLocationRules && <Button type="primary" className="salary-component-location-rules-action" icon={<EnvironmentOutlined />} disabled={disabled || !lines.length} onClick={onOpenLocationRules}>Location rules</Button>}</div>
       </header>
       {!!lines.length && <div className="salary-component-summary">{categories.filter(item => item.key !== 'All').map(item => { const count = lines.filter(line => componentMap.get(String(line.componentId))?.category === item.key).length; return count ? <span key={item.key} className={`salary-component-summary-item is-${item.key.toLowerCase()}`}><b>{count}</b> {item.label}</span> : null })}<span className="salary-component-order-label">Drag a handle or use the arrows to reorder</span></div>}
       {!!lines.length && <div className="salary-component-line-head" aria-hidden="true"><span>#</span><span>Component</span><span>Type</span><span>Formula / value</span><span>Actions</span></div>}
@@ -105,7 +106,8 @@ export default function SalaryTemplateComponents({ components, lines, selectedLi
             <div className="salary-component-formula"><span className="salary-component-mobile-label">{daily ? 'Daily rate' : 'Formula / value'}</span>
               {daily ? <input aria-label={`${name} daily rate`} disabled={disabled || unavailable} value={formula || masterDefault} placeholder="0" title="Daily rate × attendance payable days" onFocus={event => { onSelect(id); if (event.target.value === '0') event.target.select() }} onChange={event => onUpdate(id, { calculationType: 'Daily Rate', value: event.target.value || '0', formula: '', proRataOverride: 'false' })} />
                 : <SalaryFormulaInput reviewSyntax={selectedLineId === id} reviewTokens={selectedLineId === id ? reviewTokens : undefined} defaultOnClear label={`${name} formula or value`} disabled={disabled || unavailable} value={formula} values={formulaValues} includedComponentIds={ids} excludeComponentId={id} title={requiresEmployeeAmount ? 'Each employee supplies their own salary amount in Employee Master; the imported sample is not a shared default.' : formula || masterDefault} onFocus={() => onSelect(id)} onChange={value => onUpdate(id, { calculationType: 'Formula', formula: value, value: '' })} />}
-              <span>{amountHint}</span></div>
+              <span>{amountHint}</span>
+            </div>
             <div className="salary-component-line-actions"><Button size="small" type="text" icon={<SettingOutlined />} title={`Configure ${name}`} aria-label={`Configure ${name}`} disabled={disabled || unavailable} onClick={() => { onSelect(id); onConfigure(id) }} /><span className="salary-component-order-actions"><Button size="small" type="text" icon={<ArrowUpOutlined />} disabled={disabled || index === 0} aria-label={`Move ${name} up`} title="Move up" onClick={() => move(id, ids[index - 1])} /><Button size="small" type="text" icon={<ArrowDownOutlined />} disabled={disabled || index === lines.length - 1} aria-label={`Move ${name} down`} title="Move down" onClick={() => move(id, ids[index + 1])} /><Button size="small" type="text" danger icon={<DeleteOutlined />} disabled={disabled} aria-label={`Remove ${name}`} title={`Remove ${name}`} onClick={() => { onRemove(id); setAnnouncement(`${name} removed from the template.`) }} /></span></div>
           </article>
         })}

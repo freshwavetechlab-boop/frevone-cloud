@@ -112,6 +112,35 @@ test('employee salary input keeps raw typing until blur then rounds the draft to
   assert.equal(source.rows[0][1], '0')
 })
 
+test('employee duplicate codes proceed only to explicit identity review with every source row preserved', () => {
+  const rows = [['TEST-1', '120000', '10000', '001234'], ['TEST-1', '1200', '100', '001234']]
+  const source = { ...preview(), rows, issues: [{ rowNumber: 3, column: 'Employee Code', message: 'Employees: Employee Code duplicates row 2.' }] }
+  const before = structuredClone(source)
+  const drawer = previewDrawer(source, true, { reviewEmployeeDuplicates: true })
+  const button = drawer.control('bulk-preview-import')
+  assert.equal(button.disabled, false)
+  assert.equal(button.children, 'Review duplicate rows')
+  assert.deepEqual(drawer.save().rows, rows)
+  assert.deepEqual(source, before)
+  assert.equal(previewDrawer(source, false).control('bulk-preview-import').disabled, true)
+})
+
+test('duplicate review does not bypass missing codes, salary errors or unrelated module uniqueness checks', () => {
+  const duplicate = { rowNumber: 3, column: 'Employee Code', message: 'Employee Code duplicates row 2.' }
+  for (const issue of [
+    { rowNumber: 4, column: 'Employee Code', message: 'Employee Code is required.' },
+    { rowNumber: 2, column: 'Annual CTC', message: 'Enter a valid amount.' },
+    { rowNumber: 2, column: 'Client', message: 'Select a client.' },
+    { rowNumber: 3, column: 'Work Email', message: 'Work Email duplicates row 2.' },
+  ]) {
+    const drawer = previewDrawer({ ...preview(), issues: [duplicate, issue] }, true, { reviewEmployeeDuplicates: true })
+    assert.equal(drawer.control('bulk-preview-import').disabled, true)
+    assert.equal(drawer.control('bulk-preview-import').children, 'Import')
+  }
+  const empty = previewDrawer({ ...preview(), rows: [], issues: [duplicate] }, true, { reviewEmployeeDuplicates: true })
+  assert.equal(empty.control('bulk-preview-import').disabled, true)
+})
+
 test('choosing an existing employee code through a cell accessory edits only that draft cell and reruns import validation', () => {
   const required = { column: 'Employee Code', rowNumber: 2, message: 'Employee Code is required.' }
   const first = { name: 'Employees', headers, rows: [['', '120000', '10000', '001234']], issues: [required] }

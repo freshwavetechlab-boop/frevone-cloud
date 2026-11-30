@@ -596,12 +596,12 @@ WHERE Id = @Id;";
         }
     }
 
-    public async Task<IEnumerable<WorkLocation>> GetWorkLocationsAsync(int? clientId = null)
+    public async Task<IEnumerable<WorkLocation>> GetWorkLocationsAsync(int? clientId = null, Func<int, bool>? canAccessClient = null)
     {
         await using var connection = CreateConnection();
         await connection.OpenAsync();
         await PrepareDatabaseAsync(connection);
-        return await connection.QueryAsync<WorkLocation>(@"SELECT
+        var locations = (await connection.QueryAsync<WorkLocation>(@"SELECT
     w.Id,
     w.ClientId,
     COALESCE(c.Name, w.ClientName, '') AS ClientName,
@@ -616,25 +616,35 @@ WHERE Id = @Id;";
 FROM worklocations w
 LEFT JOIN clients c ON c.Id = w.ClientId
 WHERE (@ClientId IS NULL OR w.ClientId=@ClientId)
-ORDER BY COALESCE(c.Name, w.ClientName, ''), w.IsPrimary DESC, w.Name", new { ClientId = clientId });
+ORDER BY COALESCE(c.Name, w.ClientName, ''), w.IsPrimary DESC, w.Name", new { ClientId = clientId })).Where(location => canAccessClient?.Invoke(location.ClientId) != false).ToList();
+        var categories = await LocationSalaryRulesRepository.ReadWorkLocationCategoriesAsync(connection, locations.Select(location => location.ClientId).Distinct().ToArray());
+        WorkLocationSalaryCategory.Project(locations, categories.Documents, categories.Errors);
+        return locations;
     }
 
-    public async Task<int> SaveWorkLocationAsync(WorkLocation location)
+    public async Task<int> SaveWorkLocationAsync(WorkLocation location, int actorId = 0)
     {
         await using var connection = CreateConnection();
         await connection.OpenAsync();
         await PrepareDatabaseAsync(connection);
-        location.ClientName = await connection.ExecuteScalarAsync<string?>("SELECT Name FROM clients WHERE Id=@ClientId", new { location.ClientId }) ?? location.ClientName;
+        await using var tx = await connection.BeginTransactionAsync();
+        location.ClientName = await connection.ExecuteScalarAsync<string?>("SELECT Name FROM clients WHERE Id=@ClientId FOR UPDATE", new { location.ClientId }, tx)
+            ?? throw new InvalidOperationException("Select the existing client for this Work Location.");
+        if (location.Id > 0)
+        {
+            var owner = await connection.ExecuteScalarAsync<int?>("SELECT ClientId FROM worklocations WHERE Id=@Id FOR UPDATE", new { location.Id }, tx);
+            if (owner != location.ClientId) throw new InvalidOperationException("This Work Location does not belong to the selected client. Reload its original client master before saving.");
+        }
         if (location.IsPrimary)
-            await connection.ExecuteAsync("UPDATE worklocations SET IsPrimary = FALSE WHERE ClientId=@ClientId", new { location.ClientId });
+            await connection.ExecuteAsync("UPDATE worklocations SET IsPrimary = FALSE WHERE ClientId=@ClientId", new { location.ClientId }, tx);
         if (location.Id == 0)
         {
-            var id = (int)await connection.ExecuteScalarAsync<long>("INSERT INTO worklocations (ClientId, ClientName, Name, Address, City, State, PostalCode, GSTIN, IsPrimary, IsActive) VALUES (@ClientId, @ClientName, @Name, @Address, @City, @State, @PostalCode, @Gstin, @IsPrimary, @IsActive); SELECT LAST_INSERT_ID();", location);
-            await EnsureLocationDropdownMastersAsync(connection, location.State, location.City);
-            return id;
+            location.Id = (int)await connection.ExecuteScalarAsync<long>("INSERT INTO worklocations (ClientId, ClientName, Name, Address, City, State, PostalCode, GSTIN, IsPrimary, IsActive) VALUES (@ClientId, @ClientName, @Name, @Address, @City, @State, @PostalCode, @Gstin, @IsPrimary, @IsActive); SELECT LAST_INSERT_ID();", location, tx);
         }
-        await connection.ExecuteAsync("UPDATE worklocations SET ClientId=@ClientId, ClientName=@ClientName, Name=@Name, Address=@Address, City=@City, State=@State, PostalCode=@PostalCode, GSTIN=@Gstin, IsPrimary=@IsPrimary, IsActive=@IsActive WHERE Id=@Id", location);
-        await EnsureLocationDropdownMastersAsync(connection, location.State, location.City);
+        else await connection.ExecuteAsync("UPDATE worklocations SET ClientName=@ClientName, Name=@Name, Address=@Address, City=@City, State=@State, PostalCode=@PostalCode, GSTIN=@Gstin, IsPrimary=@IsPrimary, IsActive=@IsActive WHERE Id=@Id AND ClientId=@ClientId", location, tx);
+        await LocationSalaryRulesRepository.SaveWorkLocationCategoryAsync(connection, tx, location, actorId);
+        await EnsureLocationDropdownMastersAsync(connection, location.State, location.City, tx);
+        await tx.CommitAsync();
         return location.Id;
     }
 

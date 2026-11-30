@@ -61,10 +61,9 @@ WHERE ClientId=@ClientId AND CandidateId=@CandidateId FOR UPDATE", new { ClientI
         var available = await AttachmentRepository.LoadJoiningDocumentConfigurationsAsync(db, tx, clientId, includeAll: existing is not null);
         var previousRequirements = existing is null ? null : ReadRequirements(existing.RequirementsJson);
         var selections = documentRequests ?? previousRequirements?.Select(r => new RecruitmentRequestedDocument { FieldConfigurationId = r.FieldConfigurationId, Required = r.Required }).ToArray()
-            ?? available.Select(f => new RecruitmentRequestedDocument { FieldConfigurationId = f.Id, Required = true }).ToArray();
+            ?? available.Select(f => new RecruitmentRequestedDocument { FieldConfigurationId = f.Id, Required = AttachmentRepository.JoiningDocumentKind(f) != "RESUME" }).ToArray();
         ValidateSelections(selections, available.Select(f => f.Id));
-        if (previousRequirements is not null && !previousRequirements.Select(r => (r.FieldConfigurationId, r.Required)).OrderBy(r => r.FieldConfigurationId)
-            .SequenceEqual(selections.Select(s => (s.FieldConfigurationId, s.Required)).OrderBy(s => s.FieldConfigurationId)))
+        if (previousRequirements is not null && !PreservesRequestedDocuments(previousRequirements, selections, available))
             throw new RecruitmentDocumentCollectionValidationException("This recipient already has an open document request. Keep the originally requested documents and mandatory settings when resending the offer.");
         var snapshots = selections.Select(s =>
         {
@@ -98,6 +97,7 @@ TokenCipherText=VALUES(TokenCipherText),RequirementsJson=VALUES(RequirementsJson
         var requirements = ReadRequirements(row.RequirementsJson);
         var fields = await AttachmentRepository.LoadJoiningDocumentConfigurationsAsync(db, null, row.ClientId, includeAll: true);
         if (requirements.Count == 0 || requirements.Any(r => !fields.Any(f => f.Id == r.FieldConfigurationId))) return State("Unavailable");
+        requirements = WithOptionalResume(requirements, fields, row.ClientId);
         return new PublicRecruitmentDocumentRequest { ExpiresAtUtc = row.ExpiresAtUtc,
             Documents = requirements.Select(r => PublicDocument(r, fields.Single(f => f.Id == r.FieldConfigurationId))).ToArray() };
     }
@@ -129,9 +129,10 @@ TokenCipherText=VALUES(TokenCipherText),RequirementsJson=VALUES(RequirementsJson
             var fields = await AttachmentRepository.LoadJoiningDocumentConfigurationsAsync(db, tx, row.ClientId, includeAll: true);
             if (requirements.Count == 0 || requirements.Any(r => !fields.Any(f => f.Id == r.FieldConfigurationId)))
                 throw new RecruitmentDocumentCollectionValidationException("Document collection is unavailable. Please contact HR.");
+            requirements = WithOptionalResume(requirements, fields, row.ClientId);
             ValidateSubmission(requirements.Select(r => (Id: r.FieldConfigurationId.ToString(CultureInfo.InvariantCulture), r.Required,
                 Minimum: Math.Max(1, fields.Single(f => f.Id == r.FieldConfigurationId).MinimumFileCount),
-                Maximum: fields.Single(f => f.Id == r.FieldConfigurationId).AllowMultiple ? fields.Single(f => f.Id == r.FieldConfigurationId).MaximumFileCount : 1)).ToArray(), metadata, files);
+                Maximum: DocumentMaximum(fields.Single(f => f.Id == r.FieldConfigurationId)))).ToArray(), metadata, files);
             var uploads = files.Select(file =>
             {
                 var id = file.Name[6..];
@@ -141,12 +142,20 @@ TokenCipherText=VALUES(TokenCipherText),RequirementsJson=VALUES(RequirementsJson
                 { FieldConfigurationId = field.Id, EntityType = "CANDIDATE", EntityId = row.CandidateId,
                     DocumentNumber = item?.DocumentNumber?.Trim() ?? "", IssueDate = item?.IssueDate, ExpiryDate = item?.ExpiryDate }, file);
             }).ToArray();
+            var resumeFieldIds = uploads.Where(upload => AttachmentRepository.JoiningDocumentKind(upload.Field) == "RESUME")
+                .Select(upload => upload.Field.Id).ToHashSet();
+            if (resumeFieldIds.Count > 0) await ValidateCollectedResumeCandidateAsync(db, tx, row.CandidateId);
             batch = await attachments.StoreDocumentCollectionAsync(db, tx, row.ClientId, row.CandidateId, uploads, ipAddress, userAgent, cancellationToken);
+            var resumeIds = new List<long>();
             foreach (var stored in batch.Attachments)
+            {
                 await db.ExecuteAsync("INSERT INTO recruitment_document_collection_files(RequestId,AttachmentId,FieldConfigurationId) VALUES(@RequestId,@AttachmentId,@FieldId)",
                     new { RequestId = row.Id, AttachmentId = stored.AttachmentId, FieldId = stored.FieldConfigurationId }, tx);
+                if (resumeFieldIds.Contains(stored.FieldConfigurationId))
+                    resumeIds.Add(await RecruitmentTalentRepository.RegisterResumeAttachmentAsync(db, tx, row.CandidateId, stored.PublicId, stored.VersionNumber));
+            }
             await db.ExecuteAsync("UPDATE recruitment_document_collection_requests SET Status='Completed',CompletedAtUtc=UTC_TIMESTAMP(6),UpdatedAtUtc=UTC_TIMESTAMP(6) WHERE Id=@Id AND Status='Open'", new { row.Id }, tx);
-            var activityMetadata = JsonSerializer.Serialize(new { requestId = row.Id, attachmentCount = batch.Attachments.Count }, Json);
+            var activityMetadata = JsonSerializer.Serialize(new { requestId = row.Id, attachmentCount = batch.Attachments.Count, resumeIds }, Json);
             await db.ExecuteAsync(@"INSERT INTO person_activity_events
 (ClientId,CandidateId,EmployeeId,ModuleCode,EventType,EventTitle,EventSummary,ResourceType,ResourceId,ActorUserId,Visibility,IsSensitive,MetadataJson,OccurredAt)
 SELECT @ClientId,c.Id,c.EmployeeId,'RECRUITMENT','OFFER_DOCUMENTS_SUBMITTED','Candidate submitted joining documents',
@@ -223,7 +232,7 @@ AND (c.ClientId=@ClientId OR EXISTS(SELECT 1 FROM recruitment_candidate_applicat
     private static PublicRecruitmentRequestedDocument PublicDocument(RequirementSnapshot r, AttachmentFieldConfiguration f) => new()
     {
         Id = f.Id.ToString(CultureInfo.InvariantCulture), Label = r.Label, Required = r.Required,
-        MinimumFileCount = r.Required ? Math.Max(1, f.MinimumFileCount) : 0, MaximumFileCount = f.AllowMultiple ? f.MaximumFileCount : 1,
+        MinimumFileCount = r.Required ? Math.Max(1, f.MinimumFileCount) : 0, MaximumFileCount = DocumentMaximum(f),
         MaximumFileSizeBytes = f.MaximumFileSizeBytes, AllowedExtensions = JsonSerializer.Deserialize<string[]>(f.AllowedExtensionsJson) ?? [],
         RequiresDocumentNumber = f.RequiresDocumentNumber, RequiresIssueDate = f.RequiresIssueDate, RequiresExpiryDate = f.RequiresExpiryDate
     };

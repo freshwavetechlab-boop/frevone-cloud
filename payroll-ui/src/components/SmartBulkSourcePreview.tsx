@@ -29,6 +29,9 @@ type Props = {
   mappings: BulkImportMapping
   headerRowSelector?: ReactNode
   salaryControls?: ReactNode
+  suggestionControls?: ReactNode
+  suggestionNotice?: ReactNode
+  suggestedTargets?: ReadonlySet<string>
   split?: PreviewNameSplit
   onMap?: (sourceColumnIndex: number, targetCode: string) => void
   onUnmapSource?: (sourceColumnIndex: number) => void
@@ -69,8 +72,9 @@ export default function SmartBulkSourcePreview(p: Props) {
       <div className="smart-bulk-source-preview-help">
         <div><b>{p.adapter?.helpTitle || 'Split and map directly in this grid'}</b><span>{p.adapter?.helpDescription || 'Use Split name on a source column to create two real working columns. The values visible here are the values sent to the final import review.'}</span></div>
         {!p.adapter && p.headerRowSelector}
-        <Space wrap><Tag color="blue">{p.adapter ? p.adapter.columns.filter(c => c.mapped).length : mappedSourceColumns.size} mapped</Tag><Tag>{Math.max(0, p.sheet.headers.length - (p.adapter ? p.adapter.columns.filter(c => c.mapped).length : mappedSourceColumns.size))} skipped</Tag></Space>
+        <Space wrap>{!p.adapter && p.suggestionControls}<Tag color="blue">{p.adapter ? p.adapter.columns.filter(c => c.mapped).length : mappedSourceColumns.size} mapped</Tag><Tag>{Math.max(0, p.sheet.headers.length - (p.adapter ? p.adapter.columns.filter(c => c.mapped).length : mappedSourceColumns.size))} skipped</Tag></Space>
       </div>
+      {!p.adapter && p.suggestionNotice}
 
       {p.split && <div className="smart-bulk-preview-split-summary" data-testid="smart-bulk-preview-split-summary">
         <div><ScissorOutlined /><span><b>{p.split.sourceHeader}</b><small>is now two independently mappable working columns.</small></span></div>
@@ -109,6 +113,7 @@ export default function SmartBulkSourcePreview(p: Props) {
             >
               <div className="smart-bulk-preview-column-head">
                 <span title={header}>{header || `Unnamed column ${sourceIndex + 1}`}</span>
+                {field && p.suggestedTargets?.has(field.code) && <Tag className="smart-bulk-preview-suggested-tag" color="purple">Suggested · review</Tag>}
                 {splitRole && <Tag className="smart-bulk-preview-derived-tag" color="purple">{splitRole} · split result</Tag>}
                 {canSplit && <Dropdown
                   trigger={['click']}

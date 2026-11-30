@@ -21,11 +21,15 @@ public sealed class PayrollLocationAttendanceRow
     public string EmployeeName { get; set; } = "";
     public int WorkLocationId { get; set; }
     public string WorkLocationName { get; set; } = "";
+    // Native parts retain the source assignment template; the employee policy is separate.
     public string TemplateId { get; set; } = "";
     public string TemplateName { get; set; } = "";
+    public string EmployeeTemplateId { get; set; } = "";
+    public string EmployeeTemplateName { get; set; } = "";
     public string RulesHash { get; set; } = "";
     public string InputVersion { get; set; } = "";
     public bool NativePart { get; set; }
+    public bool UsesEmployeeTemplatePolicy { get; set; }
     public int PayrollDays { get; set; }
     public int MonthlyPayrollDays { get; set; }
     public decimal? PresentDays { get; set; }

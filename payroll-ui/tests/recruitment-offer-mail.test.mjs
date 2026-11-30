@@ -21,6 +21,9 @@ test('offer email review and send bind the explicit client, selection, immutable
   assert.deepEqual(first[1], { ids: [11, 13], requestId, retryFailed: true, documentRequests, releaseIds: { 11: 123, 13: 0 } })
   service.sendOfferMail(7, [11, 13], requestId, recipients, true, documentRequests)
   assert.deepEqual(calls.pop()[1], first[1], 'an uncertain response can replay the same id without another send')
+  const compose = { subject: 'Your offer', body: '<p>Welcome</p>', cc: ['hr@example.invalid'], bcc: ['audit@example.invalid'], draftId: 22 }
+  service.sendOfferMail(7, [11, 13], requestId, recipients, true, documentRequests, compose)
+  assert.deepEqual(calls.pop()[1], { ...first[1], compose }, 'copies and shared attachment draft stay in the same per-candidate send request')
 })
 
 test('document choices use the selected client catalog without configuring new document masters', () => {

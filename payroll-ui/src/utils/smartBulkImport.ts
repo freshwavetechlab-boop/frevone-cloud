@@ -71,6 +71,8 @@ export type PreparedBulkImport = {
   operation: BulkImportOperation
   generatedEmployeeCodes: number
   splitNames: number
+  deferredEmployeeCodeGeneration?: { prefix: string; digits: number }
+  excludedEmployeeRows?: { rowNumber: number; label: string; reason: string }[]
 }
 
 export type PreparedBulkImportColumn = {
@@ -84,6 +86,33 @@ export type PreparedBulkImportColumn = {
 
 export function normalizeBulkImportHeader(value: string) {
   return value.trim().toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '')
+}
+
+/** A footer is excluded only with an exact summary label and no supplied person identity. */
+export function filterEmployeeSummaryRows<T extends ImportPreviewSheet>(sheet: T, mappings?: BulkImportMapping, nameColumn?: number) {
+  const canonical = new Map(sheet.headers.map((header, index) => [normalizeBulkImportHeader(header), index]))
+  const index = (code: string) => mappings?.[code] ?? canonical.get(code.toLowerCase())
+  const value = (row: string[], code: string) => { const column = index(code); return column === undefined ? '' : (row[column] || '').trim() }
+  const sourceIdentityColumns = sheet.headers.flatMap((header, column) => /^(?:employeeid|employeecode|empid|empcode|staffid|workemail|email|mobile|phone|pan|aadhaar|aadhar|bankaccountno|bankaccount|uannumber|uan|esicnumber)$/.test(normalizeBulkImportHeader(header)) ? [column] : [])
+  const sourceNameColumns = sheet.headers.flatMap((header, column) => /^(?:firstname|lastname|employeename|empname|fullname|name)$/.test(normalizeBulkImportHeader(header)) ? [column] : [])
+  const isSummary = (name: string) => /^(?:TOTAL|GRANDTOTAL|SUBTOTAL)$/.test(name.toUpperCase().replace(/[\s\p{P}\p{S}]/gu, ''))
+  const excluded: { rowNumber: number; label: string; reason: string }[] = []
+  const keptOffsets = new Set<number>()
+  const rows = sheet.rows.filter((row, offset) => {
+    const suppliedIdentity = ['EmployeeId', 'EmployeeCode', 'WorkEmail', 'Mobile', 'PAN', 'Aadhaar', 'BankAccountNo', 'UanNumber', 'EsicNumber'].some(code => value(row, code))
+      || sourceIdentityColumns.some(column => row[column]?.trim())
+    const sourceName = sourceNameColumns.map(column => row[column]?.trim() || '').filter(Boolean).join(' ')
+    const textCells = row.filter(cell => cell.trim() && !/^[+-]?[\d,.\s]+%?$/.test(cell.trim()))
+    const name = [value(row, 'FirstName'), value(row, 'LastName')].filter(Boolean).join(' ')
+      || (nameColumn === undefined ? '' : row[nameColumn]?.trim() || '')
+      || sourceName || (textCells.length === 1 ? textCells[0].trim() : '')
+    const summary = isSummary(name) && (!sourceName || isSummary(sourceName))
+    if (!summary || suppliedIdentity) { keptOffsets.add(offset); return true }
+    excluded.push({ rowNumber: sheet.sourceRowNumbers?.[offset] ?? offset + 2, label: name,
+      reason: 'Summary/footer row with no employee identity; excluded before employee code generation.' })
+    return false
+  })
+  return { sheet: excluded.length ? { ...sheet, rows, ...(sheet.sourceRowNumbers ? { sourceRowNumbers: sheet.sourceRowNumbers.filter((_, offset) => keptOffsets.has(offset)) } : {}) } as T : sheet, excluded }
 }
 
 export function employeeCodeSourceColumns(headers: string[], definition: BulkImportDefinition) {
@@ -107,6 +136,7 @@ function bestEmployeeCodeColumn(rows: string[][], indices: number[], existingCod
 
 export function autoMapBulkImportColumns(sheet: ImportPreviewSheet, definition: BulkImportDefinition, existingEmployeeCodes: readonly string[] = []): BulkImportMapping {
   const source = sheet.headers.map((header, index) => ({ index, normalized: normalizeBulkImportHeader(header.match(/\[(CUSTOM:[A-Z0-9_]+:[A-Z0-9_]+:[A-Z0-9_]+|SALARY_INPUT:\d+)\]\s*$/i)?.[1] || header) }))
+    .filter(column => definition.moduleCode !== 'EMPLOYEE' || !/\[SALARY_(?:CALC|PREVIEW):[^\]]+\]\s*$/i.test(sheet.headers[column.index]))
   const used = new Set<number>()
   const result: BulkImportMapping = {}
   const salaryAliases = new Map<string, number>()
@@ -147,9 +177,22 @@ export function mapBulkImportColumn(current: BulkImportMapping, targetCode: stri
 }
 
 export function prepareMappedBulkImport(file: File, sheet: ImportPreviewSheet, definition: BulkImportDefinition, mappings: BulkImportMapping, options: BulkImportTransformOptions = {}): PreparedBulkImport {
+  if (definition.moduleCode === 'EMPLOYEE' && Object.values(mappings).some(index => /\[SALARY_(?:CALC|PREVIEW):[^\]]+\]\s*$/i.test(sheet.headers[index] || '')))
+    throw new Error('Calculated salary columns are preview only. Map the editable salary input columns instead.')
+  if (definition.moduleCode === 'EMPLOYEE' && sheet.headers.some(header => /\[SALARY_(?:CALC|PREVIEW):[^\]]+\]\s*$/i.test(header))) {
+    const materialColumns = sheet.headers.map((header, index) => ({ header, index })).filter(({ header }) =>
+      !/\[SALARY_(?:CALC|PREVIEW):[^\]]+\]\s*$/i.test(header) && !/^salary(?:templateid|effectivefrom)$/.test(normalizeBulkImportHeader(header))).map(({ index }) => index)
+    sheet = { ...sheet, rows: sheet.rows.filter(row => materialColumns.some(index => (row[index] || '').trim())) }
+  }
+  const employeeRows = definition.moduleCode === 'EMPLOYEE' ? filterEmployeeSummaryRows(sheet, mappings, options.nameSplit?.sourceColumnIndex) : { sheet, excluded: [] }
+  sheet = employeeRows.sheet
+  if (employeeRows.excluded.length && !sheet.rows.length) throw new Error('No employee rows remain. Summary/footer rows were excluded; select the employee data rows.')
   const operation = options.operation ?? 'upsert'
-  const codeGeneration = options.employeeCodeGeneration?.enabled && operation !== 'update' ? options.employeeCodeGeneration : undefined
-  if (codeGeneration && mappings.EmployeeCode === undefined && employeeCodeSourceColumns(sheet.headers, definition).length > 1) {
+  const requestedCodeGeneration = options.employeeCodeGeneration?.enabled && operation !== 'update' ? options.employeeCodeGeneration : undefined
+  // Employee identities must reach server preflight with their original blank
+  // codes. Allocating a fresh code here hides same-name existing-person hints.
+  const codeGeneration = definition.moduleCode === 'EMPLOYEE' ? undefined : requestedCodeGeneration
+  if (requestedCodeGeneration && mappings.EmployeeCode === undefined && employeeCodeSourceColumns(sheet.headers, definition).length > 1) {
     throw new Error('Select the Employee Code source column before generating blank employee codes.')
   }
   const split = options.nameSplit
@@ -158,7 +201,7 @@ export function prepareMappedBulkImport(file: File, sheet: ImportPreviewSheet, d
   const transformedCodes = new Set<string>()
   if (split && mappings[firstNameCode] === undefined) transformedCodes.add(firstNameCode)
   if (split && mappings[lastNameCode] === undefined) transformedCodes.add(lastNameCode)
-  if (codeGeneration) transformedCodes.add('EmployeeCode')
+  if (requestedCodeGeneration) transformedCodes.add('EmployeeCode')
   const mapEmployeeCtc = definition.moduleCode === 'EMPLOYEE' && (mappings.AnnualCtc !== undefined || mappings.MonthlyCtc !== undefined)
   const isCtcField = (code: string) => mapEmployeeCtc && (code === 'AnnualCtc' || code === 'MonthlyCtc')
   // Upsert must remain sparse: an unmapped default such as Active or Portal
@@ -215,13 +258,14 @@ export function prepareMappedBulkImport(file: File, sheet: ImportPreviewSheet, d
     const mapped = sourceColumnIndex !== undefined
     const derivedCtc = !mapped && isCtcField(field.code)
     const generated = derivedCtc || field.code === 'EmployeeCode' && Boolean(codeGeneration)
+    const deferredCode = field.code === 'EmployeeCode' && definition.moduleCode === 'EMPLOYEE' && Boolean(requestedCodeGeneration)
     const sourceTransform = sourceColumnIndex === undefined ? undefined : options.sourceColumnTransforms?.[sourceColumnIndex]
     const transformed = (transformedCodes.has(field.code) || Boolean(sourceTransform)) && !generated
     return {
       targetCode: field.code,
       targetHeader: field.header,
       sourceColumnIndex,
-      sourceHeader: derivedCtc
+      sourceHeader: deferredCode && !mapped ? 'Blank codes · identity review pending' : derivedCtc
         ? field.code === 'MonthlyCtc' ? 'Annual CTC ÷ 12' : 'Monthly CTC × 12'
         : sourceTransform
         ? sourceTransform
@@ -255,7 +299,9 @@ export function prepareMappedBulkImport(file: File, sheet: ImportPreviewSheet, d
     columns,
     operation,
     generatedEmployeeCodes: generatedCodes.filter(Boolean).length,
-    splitNames
+    splitNames,
+    ...(definition.moduleCode === 'EMPLOYEE' && requestedCodeGeneration ? { deferredEmployeeCodeGeneration: { prefix: requestedCodeGeneration.prefix, digits: requestedCodeGeneration.digits } } : {}),
+    ...(employeeRows.excluded.length ? { excludedEmployeeRows: employeeRows.excluded } : {})
   }
 }
 

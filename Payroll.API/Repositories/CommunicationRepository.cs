@@ -10,7 +10,7 @@ using Payroll.API.Models;
 
 namespace Payroll.API.Repositories;
 
-public sealed class CommunicationRepository
+public sealed partial class CommunicationRepository
 {
     internal const int MaxRecipients = 5000;
     private static readonly Regex CodePattern = new("^[A-Za-z0-9._-]{2,120}$", RegexOptions.Compiled);
@@ -286,6 +286,8 @@ CREATE TABLE IF NOT EXISTS communication_delivery_events (
         await EnsureForeignKeyAsync(db, "employee_communication_message_attachments", "FK_CommunicationMessageAttachment_Entity", "FOREIGN KEY (EntityAttachmentId) REFERENCES entity_attachments(id)");
         await EnsureForeignKeyAsync(db, "communication_delivery_events", "FK_CommunicationEvent_Message", "FOREIGN KEY (MessageId) REFERENCES employee_communication_messages(Id) ON DELETE CASCADE");
         await EnsureForeignKeyAsync(db, "communication_delivery_events", "FK_CommunicationEvent_Provider", "FOREIGN KEY (ProviderAccountId) REFERENCES communication_provider_accounts(Id) ON DELETE SET NULL");
+        await EnsureRecruitmentMailSchemaAsync(db);
+        await BackfillRecruitmentMailHistoryAsync(db);
         await SeedDefaultTemplateAsync(db);
         await db.ExecuteAsync(@"INSERT IGNORE INTO schema_migrations (MigrationKey)
 VALUES ('20260728.employee-communication.normalized-storage.v3')");
@@ -628,7 +630,7 @@ FROM employee_communication_recipients r JOIN employees e ON e.Id=r.EmployeeId W
         return (await db.QueryAsync<EmployeeCommunicationConversation>(@"
 SELECT cv.*,e.EmployeeCode,TRIM(CONCAT(e.FirstName,' ',e.LastName)) EmployeeName,COALESCE(u.DisplayName,'') AssignedUserName
 FROM employee_communication_conversations cv JOIN employees e ON e.Id=cv.EmployeeId LEFT JOIN authusers u ON u.Id=cv.AssignedUserId
-WHERE (@ClientId IS NULL OR cv.ClientId=@ClientId) AND (@Channel='' OR cv.Channel=@Channel) AND (@Status='' OR cv.Status=@Status)
+WHERE cv.EmployeeId IS NOT NULL AND (@ClientId IS NULL OR cv.ClientId=@ClientId) AND (@Channel='' OR cv.Channel=@Channel) AND (@Status='' OR cv.Status=@Status)
 AND (@Search='' OR e.EmployeeCode LIKE CONCAT('%',@Search,'%') OR e.FirstName LIKE CONCAT('%',@Search,'%') OR e.LastName LIKE CONCAT('%',@Search,'%') OR cv.Destination LIKE CONCAT('%',@Search,'%'))
 ORDER BY COALESCE(cv.LastMessageAtUtc,cv.CreatedAtUtc) DESC LIMIT 300",
             new { ClientId = scopedClientId, Channel = normalizedChannel, Status = status?.Trim() ?? string.Empty, Search = search?.Trim() ?? string.Empty })).ToList();
@@ -639,7 +641,7 @@ ORDER BY COALESCE(cv.LastMessageAtUtc,cv.CreatedAtUtc) DESC LIMIT 300",
         await using var db = Db();
         await db.OpenAsync();
         var item = await db.QueryFirstOrDefaultAsync<EmployeeCommunicationConversation>(@"SELECT cv.*,e.EmployeeCode,TRIM(CONCAT(e.FirstName,' ',e.LastName)) EmployeeName,COALESCE(u.DisplayName,'') AssignedUserName
-FROM employee_communication_conversations cv JOIN employees e ON e.Id=cv.EmployeeId LEFT JOIN authusers u ON u.Id=cv.AssignedUserId WHERE cv.Id=@id", new { id });
+FROM employee_communication_conversations cv JOIN employees e ON e.Id=cv.EmployeeId LEFT JOIN authusers u ON u.Id=cv.AssignedUserId WHERE cv.Id=@id AND cv.EmployeeId IS NOT NULL", new { id });
         if (item is null || !CanAccessClient(user, item.ClientId)) return null;
         await db.ExecuteAsync("UPDATE employee_communication_conversations SET UnreadCount=0 WHERE Id=@id AND UnreadCount<>0", new { id });
         item.UnreadCount = 0;
@@ -671,7 +673,7 @@ ORDER BY ma.Id", new { MessageIds = messageIds })).ToList();
         if (existing.HasValue) return (await GetConversationAsync(existing.Value, user), string.Empty);
         var template = request.TemplateId.HasValue ? await LoadTemplateAsync(db, request.TemplateId.Value, conversation.ClientId, conversation.Channel) : null;
         if (request.TemplateId.HasValue && template is null) return (null, "Template is inactive, unavailable or belongs to another channel.");
-        var employee = (await QueryRecipientsAsync(db, new(conversation.ClientId, string.Empty, [], [], [], [conversation.EmployeeId], []), 1)).FirstOrDefault();
+        var employee = (await QueryRecipientsAsync(db, new(conversation.ClientId, string.Empty, [], [], [], [conversation.EmployeeId!.Value], []), 1)).FirstOrDefault();
         if (employee is null) return (null, "Employee is no longer active.");
         var subjectTemplate = !string.IsNullOrWhiteSpace(request.Subject) ? request.Subject : template?.SubjectTemplate ?? string.Empty;
         var bodyTemplate = !string.IsNullOrWhiteSpace(request.Body) ? request.Body : template?.BodyTemplate ?? string.Empty;
@@ -1006,7 +1008,7 @@ WHERE m.Direction='Outbound' AND m.EmailQueueId IS NOT NULL AND m.Status IN ('Qu
         foreach (var row in rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var status = row.Status switch { "Sent" => "Sent", "Failed" => "Failed", "Processing" => "Processing", _ => "Queued" };
+            var status = row.Status switch { "Sent" => "Sent", "Failed" => "Failed", "Cancelled" => "Cancelled", "Processing" or "Sending" => "Processing", _ => "Queued" };
             await db.ExecuteAsync("UPDATE employee_communication_messages SET Status=@status,RetryCount=@RetryCount,ErrorMessage=@Error,SentAtUtc=IF(@status='Sent',COALESCE(@SentAt,UTC_TIMESTAMP()),SentAtUtc) WHERE Id=@MessageId", new { status, row.RetryCount, Error = row.ErrorMessage ?? string.Empty, row.SentAt, row.MessageId });
             if (row.CampaignRecipientId.HasValue)
             {

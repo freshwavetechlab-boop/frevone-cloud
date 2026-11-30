@@ -40,6 +40,11 @@ public sealed class SelectedClientScopeMiddleware(RequestDelegate next)
         if (HttpMethods.IsGet(context.Request.Method) && path.Equals("/api/employees/email-reminders", StringComparison.OrdinalIgnoreCase)
             && !context.Request.Headers.ContainsKey(Header) && !context.Request.Query.Keys.Any(IsClientKey))
         { await next(context); return; }
+        // Incoming mail notices resolve existing record contexts and reapply
+        // client, work-location and pipeline access before returning metadata.
+        if (HttpMethods.IsGet(context.Request.Method) && path.Equals("/api/communication/mail-notifications", StringComparison.OrdinalIgnoreCase)
+            && !context.Request.Headers.ContainsKey(Header) && !context.Request.Query.Keys.Any(IsClientKey))
+        { await next(context); return; }
         // This read-only picker summary checks assigned clients and exact work
         // locations itself. Preserve the authenticated identity so selecting a
         // client does not hide the other clients' permitted availability.
@@ -193,6 +198,8 @@ public sealed class SelectedClientScopeMiddleware(RequestDelegate next)
 
     private static bool IsRecruitmentConfigurationCommand(string method, string path) => HttpMethods.IsPost(method)
         && (path.Equals("/api/recruitment-orchestration/pipeline-configurations", StringComparison.OrdinalIgnoreCase)
+            || path.TrimEnd('/').Equals("/api/recruitment/document-roster/setup/options", StringComparison.OrdinalIgnoreCase)
+            || path.TrimEnd('/').Equals("/api/recruitment/document-roster/setup/pipeline", StringComparison.OrdinalIgnoreCase)
             || System.Text.RegularExpressions.Regex.IsMatch(path, @"^/api/recruitment-orchestration/(?:pipelines|forms)/[1-9]\d*/create-similar/?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
             || System.Text.RegularExpressions.Regex.IsMatch(path, @"^/api/recruitment-admin/templates/[1-9]\d*/create-similar/?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
 
@@ -227,7 +234,44 @@ public sealed class SelectedClientScopeMiddleware(RequestDelegate next)
             JsonNode? Get(JsonObject value, string name) => value.FirstOrDefault(p => p.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
             int Client(JsonNode? value) => int.TryParse(value?.ToString(), out var id) && SelectedClientAccess.Allows(identity, id) ? id : throw new InvalidOperationException();
             var references = new HashSet<ScopeOwnershipReference>();
-            if (path.TrimEnd('/').Equals("/api/recruitment-orchestration/pipeline-configurations", StringComparison.OrdinalIgnoreCase))
+            if (path.TrimEnd('/').Equals("/api/recruitment/document-roster/setup/options", StringComparison.OrdinalIgnoreCase))
+            {
+                // A read-only selector can include source pipelines from the user's
+                // other assigned clients. Business rows remain confined to this target.
+                var clientId = Client(Get(body, "clientId"));
+                foreach (var pair in context.Request.Query.Where(pair => IsClientKey(pair.Key)))
+                    if (Client(JsonValue.Create(pair.Value.ToString())) != clientId) throw new InvalidOperationException();
+                if (Get(body, "rosterIds") is JsonArray rosterIds)
+                    foreach (var rosterId in rosterIds) AddIdentity(rosterId, "document-roster");
+                if (ownership is SelectedClientOwnershipStore store) { store.ScopeClientId = clientId; await store.PrimeAsync(references, context.RequestAborted); }
+                foreach (var reference in references)
+                    if (await ownership.ClientIdAsync(reference, context.RequestAborted) != clientId) throw new InvalidOperationException();
+            }
+            else if (path.TrimEnd('/').Equals("/api/recruitment/document-roster/setup/pipeline", StringComparison.OrdinalIgnoreCase))
+            {
+                var clientId = Client(JsonValue.Create(context.Request.Query["clientId"].ToString()));
+                if (Get(body, "clientId") is { } submittedClient && Client(submittedClient) != clientId) throw new InvalidOperationException();
+                var mode = Get(body, "mode")?.ToString();
+                if (string.Equals(mode, "Copy", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!long.TryParse(Get(body, "sourcePipelineId")?.ToString(), out var sourceId) || sourceId <= 0
+                        || !long.TryParse(Get(body, "sourceVersionId")?.ToString(), out var versionId) || versionId <= 0)
+                        throw new InvalidOperationException();
+                    var source = new ScopeOwnershipReference("pipeline", sourceId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    var version = new ScopeOwnershipReference("pipeline-version", versionId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    if (ownership is SelectedClientOwnershipStore store) await store.PrimeAsync([source, version], context.RequestAborted);
+                    var owner = await ownership.ClientIdAsync(source, context.RequestAborted);
+                    if (owner is not > 0 || !SelectedClientAccess.Allows(identity, owner.Value)
+                        || await ownership.ClientIdAsync(version, context.RequestAborted) != owner) throw new InvalidOperationException();
+                }
+                else if (Get(body, "pipelineVersionId") is { } versionValue && long.TryParse(versionValue.ToString(), out var versionId) && versionId > 0)
+                {
+                    var version = new ScopeOwnershipReference("pipeline-version", versionId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    if (ownership is SelectedClientOwnershipStore store) await store.PrimeAsync([version], context.RequestAborted);
+                    if (await ownership.ClientIdAsync(version, context.RequestAborted) != clientId) throw new InvalidOperationException();
+                }
+            }
+            else if (path.TrimEnd('/').Equals("/api/recruitment-orchestration/pipeline-configurations", StringComparison.OrdinalIgnoreCase))
             {
                 if (Get(body, "definition") is not JsonObject definition || Get(body, "configuration") is not JsonObject configuration) throw new InvalidOperationException();
                 var clientId = Client(Get(definition, "clientId"));

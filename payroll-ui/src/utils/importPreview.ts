@@ -17,6 +17,9 @@ export type ImportPreviewRules = {
 
 const textDecoder = new TextDecoder()
 const norm = (value: string) => value.replace(/[\s_-]/g, '').toLowerCase()
+// SpreadsheetML and package XML may use either a default namespace or any
+// qualified prefix. Prefix spelling does not change an element's local name.
+const xmlElements = (parent: Document | Element, localName: string) => Array.from(parent.getElementsByTagNameNS('*', localName))
 
 export async function parseImportPreviewFile(file: File): Promise<ImportPreviewData> {
   const [sheet] = await parseImportSourceSheets(file)
@@ -178,17 +181,19 @@ async function inflateRaw(data: Uint8Array) {
 function parseSharedStrings(xml = '') {
   if (!xml) return []
   const doc = new DOMParser().parseFromString(xml, 'application/xml')
-  return Array.from(doc.getElementsByTagName('si')).map(item => Array.from(item.getElementsByTagName('t')).map(text => text.textContent ?? '').join(''))
+  return xmlElements(doc, 'si').map(item => xmlElements(item, 't').map(text => text.textContent ?? '').join(''))
 }
 
 function parseWorkbookSheets(workbookXml = '', relsXml = '') {
   if (!workbookXml) return []
   const workbook = new DOMParser().parseFromString(workbookXml, 'application/xml')
   const rels = relsXml ? new DOMParser().parseFromString(relsXml, 'application/xml') : null
-  const relMap = new Map(Array.from(rels?.getElementsByTagName('Relationship') ?? []).map(rel => [rel.getAttribute('Id') ?? '', rel.getAttribute('Target') ?? '']))
-  return Array.from(workbook.getElementsByTagName('sheet')).map((sheet, index) => {
+  const relMap = new Map((rels ? xmlElements(rels, 'Relationship') : []).map(rel => [rel.getAttribute('Id') ?? '', rel.getAttribute('Target') ?? '']))
+  return xmlElements(workbook, 'sheet').map((sheet, index) => {
     const name = sheet.getAttribute('name') || `Sheet ${index + 1}`
-    const relId = sheet.getAttribute('r:id') || sheet.getAttribute('id') || `rId${index + 1}`
+    const relId = sheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')
+      || sheet.getAttributeNS('http://purl.oclc.org/ooxml/officeDocument/relationships', 'id')
+      || sheet.getAttribute('r:id') || sheet.getAttribute('id') || `rId${index + 1}`
     const target = relMap.get(relId) || `worksheets/sheet${index + 1}.xml`
     const path = target.startsWith('/') ? target.slice(1) : target.startsWith('xl/') ? target : `xl/${target}`
     return { name, path }
@@ -198,9 +203,9 @@ function parseWorkbookSheets(workbookXml = '', relsXml = '') {
 function parseSheet(xml: string, shared: string[]) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml')
   let previousRow = 0
-  return Array.from(doc.getElementsByTagName('row')).map(row => {
+  return xmlElements(doc, 'row').map(row => {
     const values: string[] = []
-    const cells = Array.from(row.getElementsByTagName('c'))
+    const cells = xmlElements(row, 'c')
     const position = Number(row.getAttribute('r') || cells[0]?.getAttribute('r')?.match(/\d+$/)?.[0])
     const rowNumber = Number.isSafeInteger(position) && position > 0 ? position : previousRow + 1
     previousRow = rowNumber
@@ -208,7 +213,7 @@ function parseSheet(xml: string, shared: string[]) {
       const index = cellIndex(cell.getAttribute('r') ?? 'A1')
       while (values.length < index) values.push('')
       const type = cell.getAttribute('t') ?? ''
-      const raw = type === 'inlineStr' ? cell.getElementsByTagName('t')[0]?.textContent ?? '' : cell.getElementsByTagName('v')[0]?.textContent ?? ''
+      const raw = type === 'inlineStr' ? xmlElements(cell, 't')[0]?.textContent ?? '' : xmlElements(cell, 'v')[0]?.textContent ?? ''
       values.push(type === 's' ? shared[Number(raw)] ?? '' : raw)
     })
     return { rowNumber, values }

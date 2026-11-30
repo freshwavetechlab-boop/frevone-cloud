@@ -89,6 +89,16 @@ test('the email reminder bell aggregates assigned clients without changing expli
   assert.equal(requests.activeClientHeader('/api/employees'), '20')
 })
 
+test('incoming email bell preserves the original assigned identity without widening scoped mailbox calls', () => {
+  const requests = {}
+  new Function('exports', 'require', 'sessionStorage', compile('../src/services/clientRequestScope.ts'))(requests, () => access, { getItem: () => null, setItem() {} })
+  requests.configureClientRequestScope(selected, 20)
+  assert.equal(requests.activeClientHeader('/api/communication/mail-notifications?offset=0&limit=20'), undefined)
+  for (const path of ['/api/communication/mail-notifications?clientId=55', '/api/communication/mail-notifications/1', '/api/communication/mailbox/messages']) assert.equal(requests.activeClientHeader(path), '20')
+  assert.equal(requests.activeClientHeader('/api/communication/mail-notifications', 'POST'), '20')
+  assert.equal(requests.activeClientHeader('/api/recruitment/document-roster/rows/9/mailbox/messages?clientId=55'), undefined)
+})
+
 test('deleting a pipeline from All uses its explicit owning client and retains ordinary write scoping', () => {
   const requests = {}
   const sessionStorage = { getItem: () => null, setItem: () => {} }

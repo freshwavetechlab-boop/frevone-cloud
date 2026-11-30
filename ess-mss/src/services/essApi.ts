@@ -1,4 +1,4 @@
-import type { AdminMaintenanceResult, AttachmentAccessTicket, AttachmentFieldConfiguration, AttendanceBatchJob, AttendanceGroup, AttendanceSummary, Birthday, DailyAttendance, EntityAttachment, ExpenseClaim, ExpenseDashboard, ExpenseOptions, FeatureAccess, Holiday, LeaveBalance, LeaveRequest, ManagedDailyAttendance, ManagedMonthlyAttendance, OrganizationBrand, Payslip, PayslipDocument, ProfileData, RecruitmentDashboard, RecruitmentEmployeeReferral, RecruitmentInternalOpening, RecruitmentOptions, RecruitmentRequisition, SaveEmployeeReferral, SaveExpenseClaim, SaveProfileData, SaveRecruitmentRequisition, SaveTravelRequest, Task, TaxPortal, TravelDashboard, TravelOptions, TravelRequest, User, WorkflowTrail } from '../types'
+import type { AdminMaintenanceResult, AttachmentAccessTicket, AttachmentFieldConfiguration, AttendanceBatchJob, AttendanceGroup, AttendanceSummary, Birthday, DailyAttendance, EmployeeProfileDocuments, EntityAttachment, ExpenseClaim, ExpenseDashboard, ExpenseOptions, FeatureAccess, Holiday, LeaveBalance, LeaveRequest, ManagedDailyAttendance, ManagedMonthlyAttendance, OrganizationBrand, Payslip, PayslipDocument, ProfileData, RecruitmentDashboard, RecruitmentEmployeeReferral, RecruitmentInternalOpening, RecruitmentOptions, RecruitmentRequisition, SaveEmployeeReferral, SaveExpenseClaim, SaveProfileData, SaveRecruitmentRequisition, SaveTravelRequest, Task, TaxPortal, TravelDashboard, TravelOptions, TravelRequest, User, WorkflowTrail } from '../types'
 
 export const apiBase = import.meta.env.VITE_API_URL ?? 'http://localhost:5062'
 const tokenKey = 'ess.auth.token'
@@ -43,6 +43,45 @@ export async function login(email: string, password: string) {
   return jsonOrThrow<{ token: string; user: User }>(response)
 }
 
+export type EssActivationChallenge = { challengeToken: string; message: string; retryAfterSeconds: number; codeSent: boolean }
+export type EssActivationVerification = { resetToken: string; message: string }
+export type EssActivationCompletion = { loginId: string; message: string }
+export type EssRegisteredEmailHint = { maskedEmail?: string; message: string }
+export class EssActivationRequestError extends Error {
+  readonly status: number
+  readonly errorCode: string
+  readonly retryAfterSeconds: number
+  constructor(message: string, status: number, errorCode = '', retryAfterSeconds = 0) {
+    super(message)
+    this.name = 'EssActivationRequestError'
+    this.status = status
+    this.errorCode = errorCode
+    this.retryAfterSeconds = retryAfterSeconds
+  }
+}
+async function essActivationRequest<T>(action: string, body: unknown, signal?: AbortSignal) {
+  // Public ESS activation must not carry a stale login token or admin cookie.
+  const response = await fetch(`${apiBase}/api/auth/ess-activation/${action}`, {
+    method: 'POST', credentials: 'omit', cache: 'no-store', signal,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const retry = Number(data?.retryAfterSeconds ?? response.headers.get('Retry-After'))
+    throw new EssActivationRequestError(data?.error || data?.message || 'Unable to continue. Please try again.', response.status,
+      typeof data?.errorCode === 'string' ? data.errorCode : '', Number.isFinite(retry) && retry > 0 ? Math.ceil(retry) : 0)
+  }
+  return data as T
+}
+export const requestEssActivation = (email: string, signal?: AbortSignal) =>
+  essActivationRequest<EssActivationChallenge>('request', { email }, signal)
+export const verifyEssActivation = (challengeToken: string, code: string, signal?: AbortSignal) =>
+  essActivationRequest<EssActivationVerification>('verify', { challengeToken, code }, signal)
+export const completeEssActivation = (resetToken: string, password: string, signal?: AbortSignal) =>
+  essActivationRequest<EssActivationCompletion>('complete', { resetToken, password }, signal)
+export const lookupEssRegisteredEmail = (identifierType: 'EmployeeCode' | 'Aadhaar', identifier: string, signal?: AbortSignal) =>
+  essActivationRequest<EssRegisteredEmailHint>('lookup-email', { identifierType, identifier }, signal)
+
 export async function me() {
   const response = await essFetch('/api/auth/me')
   return response.ok ? (response.json() as Promise<User>) : null
@@ -72,6 +111,11 @@ export const essApi = {
   profile: () => essFetch('/api/ess/profile').then(r => r.ok ? r.json() as Promise<ProfileData> : null),
   requestProfileEdit: (comment: string) => essFetch('/api/ess/profile/edit-request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ comment }) }).then(jsonOrThrow<ProfileData>),
   saveProfile: (request: SaveProfileData) => essFetch('/api/ess/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) }).then(jsonOrThrow<ProfileData>),
+  profileDocuments: async () => {
+    const response = await essFetch('/api/ess/profile/documents', { cache: 'no-store' })
+    if (response.status === 404) throw new Error('Your employee document list is unavailable. Please contact HR or retry.')
+    return jsonOrThrow<EmployeeProfileDocuments>(response)
+  },
   attachmentConfigurations: async (clientId: number) => {
     const forms = ['EMPLOYEE_PROFILE', 'EMPLOYEE_CREATE_EDIT']
     const responses = await Promise.all(forms.map(formCode =>

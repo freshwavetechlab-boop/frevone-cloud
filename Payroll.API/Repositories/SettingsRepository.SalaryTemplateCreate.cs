@@ -35,7 +35,9 @@ public partial class SettingsRepository
         if (oldRows.Any(row => ReadClientRefs(row) is { } ids && (ids.Count == 0 || ids.Contains(clientId))
                 && string.Equals(ReadProperty(row, "name")?.ToString().Trim(), name, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("A salary template with this name already exists for this client. Choose another name; the saved template has not been overwritten.");
-        ValidateNewTemplateLines(request.Lines, before["salaryComponents"] as JsonArray ?? []);
+        var dailyPlaceholders = await LocationDailyPlaceholdersAsync(db, tx, clientId, request.Lines, before["salaryComponents"] as JsonArray ?? []);
+        ValidateNewTemplateLines(request.Lines, before["salaryComponents"] as JsonArray ?? [], dailyPlaceholders);
+        await ValidateLocationTemplateOperandsAsync(db, tx, clientId, request.Lines, before["salaryComponents"] as JsonArray);
         var lastId = oldRows.Select(ReadRowId).DefaultIfEmpty(0).Max();
         var id = await PayrollDataTableStore.NextSalaryTemplateIdAsync(db, tx, lastId);
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
@@ -58,7 +60,7 @@ public partial class SettingsRepository
         return result;
     }
 
-    private static void ValidateNewTemplateLines(List<SalaryTemplateCreateLine> lines, JsonArray masters)
+    private static void ValidateNewTemplateLines(List<SalaryTemplateCreateLine> lines, JsonArray masters, IReadOnlySet<string>? locationDailyPlaceholders = null)
     {
         var components = masters.OfType<JsonObject>().ToDictionary(ReadRowId);
         var seen = new HashSet<long>();
@@ -68,6 +70,8 @@ public partial class SettingsRepository
                 || id <= 0 || line.ComponentId != id.ToString(CultureInfo.InvariantCulture) || !seen.Add(id)
                 || !components.TryGetValue(id, out var component) || component["active"]?.GetValue<bool>() != true)
                 throw new InvalidOperationException("Use each active, saved salary component at most once. Create new component masters through their existing configuration flow.");
+            if (LocationSalaryRules.IsReservedOperandToken(component["code"]?.ToString()))
+                throw new InvalidOperationException("LOCATION_<component>_RATE and LOCATION_<component>_VALUE are reserved for server-configured formula operands, not salary component codes.");
             if (line.Value is null || line.Value.Length > 1000 || line.Formula is null || line.Formula.Length > 4096
                 || line.CalculationType is null || line.CalculationType.Length > 80 || line.BaseComponent is null || line.BaseComponent.Length > 80
                 || line.ProRataOverride is null || line.ProRataOverride.Length > 20 || line.RoundingMode is null || line.RoundingMode.Length > 40)
@@ -78,7 +82,7 @@ public partial class SettingsRepository
                 throw new InvalidOperationException("Existing salary components cannot be converted between monthly and daily rates. Create a separate component to preserve employee salary amounts.");
             var source = new[] { line.Formula, line.Value, component["formula"]?.ToString(), component["value"]?.ToString() }.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? "";
             if (type == "Daily Rate" && (component["category"]?.ToString() != "Earning"
-                || !decimal.TryParse(source, NumberStyles.Number, CultureInfo.InvariantCulture, out var rate) || rate <= 0))
+                || !decimal.TryParse(source, NumberStyles.Number, CultureInfo.InvariantCulture, out var rate) || rate < 0 || rate == 0 && locationDailyPlaceholders?.Contains(line.ComponentId) != true))
                 throw new InvalidOperationException("A Daily Rate component must be an earning with a positive numeric daily rate.");
             if (type == "Formula") PayrollFormulaEvaluator.Validate(source);
         }

@@ -21,7 +21,7 @@ public sealed class PayrollAdvisorService(RecruitmentAiScoringService ai)
     public static string Serialize(PayrollReviewSnapshot snapshot) => JsonSerializer.Serialize(snapshot, Json);
     public static string Hash(PayrollReviewSnapshot snapshot) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Serialize(snapshot))));
 
-    public static void Validate(PayrollReviewSnapshot snapshot)
+    public static void Validate(PayrollReviewSnapshot snapshot, IReadOnlySet<string>? locationOperands = null)
     {
         if (snapshot is null || snapshot.Components is null || snapshot.Lines is null || snapshot.Mode is not ("Component" or "Template")
             || snapshot.Components.Count is < 1 or > 100 || snapshot.Lines.Count > 100 || snapshot.ClientId < 0
@@ -35,6 +35,7 @@ public sealed class PayrollAdvisorService(RecruitmentAiScoringService ai)
         foreach (var c in snapshot.Components)
         {
             if (string.IsNullOrWhiteSpace(c.Id) || c.Id.Length > 40 || !Regex.IsMatch(c.Code ?? "", @"^[A-Za-z][A-Za-z0-9_]{0,79}$")
+                || LocationSalaryRules.IsReservedOperandToken(c.Code)
                 || c.Category is not ("Earning" or "Deduction" or "Benefit" or "Reimbursement" or "Correction")
                 || new[] { c.Value, c.Formula, c.BaseComponent, c.CalculationType, c.ComponentRole, c.StatutoryType, c.PayType }.Any(s => s is null || s.Length > 2000))
                 throw new InvalidOperationException("Use valid component codes and bounded calculation fields. Do not include employee data.");
@@ -43,11 +44,13 @@ public sealed class PayrollAdvisorService(RecruitmentAiScoringService ai)
         if (snapshot.Lines.Select(l => l.ComponentId).Distinct().Count() != snapshot.Lines.Count || snapshot.Lines.Any(l => !snapshot.Components.Any(c => c.Id == l.ComponentId)
             || new[] { l.Value, l.Formula, l.BaseComponent, l.CalculationType, l.ProRataOverride }.Any(s => s is null || s.Length > 2000)))
             throw new InvalidOperationException("Template lines must use known, unique components and valid calculation fields.");
+        LocationSalaryRules.RequireDeclaredOperands(snapshot.Components.SelectMany(c => new[] { c.Formula, c.Value })
+            .Concat(snapshot.Lines.SelectMany(l => new[] { l.Formula, l.Value })), locationOperands);
     }
 
-    public static PayrollReviewReport Check(PayrollReviewSnapshot snapshot)
+    public static PayrollReviewReport Check(PayrollReviewSnapshot snapshot, IReadOnlySet<string>? locationOperands = null)
     {
-        Validate(snapshot);
+        Validate(snapshot, locationOperands);
         var findings = new List<PayrollReviewFinding>();
         var focus = snapshot.Mode == "Component" ? snapshot.Components.Where(c => c.Code == snapshot.FocusCode) : snapshot.Components.Where(c => snapshot.Lines.Any(l => l.ComponentId == c.Id));
         foreach (var component in focus)
@@ -88,6 +91,12 @@ public sealed class PayrollAdvisorService(RecruitmentAiScoringService ai)
         {
             foreach (var (label, period, days) in new[] { ("Full month", 30, 30m), ("Partial month", 30, 15m), ("Zero payable days", 30, 0m), ("Half-day units", 30, 22.5m), ("28-day period", 28, 28m), ("31-day period", 31, 31m) })
             {
+                if (LocationSalaryRules.ReferencedOperands(snapshot.Components.SelectMany(c => new[] { c.Formula, c.Value })
+                    .Concat(snapshot.Lines.SelectMany(l => new[] { l.Formula, l.Value }))).Count > 0)
+                {
+                    scenarios.Add(new(label, period, days, [], "Select a work location in the payroll simulator to calculate the configured location amounts/rates. The configuration review does not invent a location rate."));
+                    continue;
+                }
                 try { scenarios.Add(new(label, period, days, PayRunRepository.PreviewAdvisorTemplate(snapshot, period, days), null)); }
                 catch (Exception error) when (error is InvalidOperationException or FormatException or OverflowException or ArgumentException) { scenarios.Add(new(label, period, days, [], "Calculation failed: " + error.Message)); }
             }
@@ -95,9 +104,9 @@ public sealed class PayrollAdvisorService(RecruitmentAiScoringService ai)
         return new("NeedsReview", Coverage, findings, scenarios);
     }
 
-    public async Task<PayrollReviewReport> ReviewAsync(PayrollReviewSnapshot snapshot, CancellationToken ct)
+    public async Task<PayrollReviewReport> ReviewAsync(PayrollReviewSnapshot snapshot, CancellationToken ct, IReadOnlySet<string>? locationOperands = null)
     {
-        var report = Check(snapshot);
+        var report = Check(snapshot, locationOperands);
         var result = await ai.GeneratePayrollReviewAsync(JsonSerializer.Serialize(new { configuration = snapshot, engineFindings = report.Findings, scenarios = report.Scenarios, coverage = Coverage }, Json), Instruction, ct);
         return report with { Findings = [.. report.Findings, .. ReadAiFindings(result.Payload, snapshot)], Model = result.Model, Provider = result.Provider };
     }

@@ -10,11 +10,14 @@ import { simulationUsesCtc } from '../utils/salarySimulationWorksheet'
 import SalarySimulationWorksheet, { type SalaryWorksheetEmployeeRow } from './SalarySimulationWorksheet'
 import type { PayrollSimulationProps } from './PayrollSimulation'
 import SalarySimulationPayslipPreview from './SalarySimulationPayslipPreview'
+import type { LocationSalaryBinding } from '../types/locationSalaryRules'
+import LocationSimulationControls, { LocationSimulationBreakdown, useLocationSimulationContext } from './LocationSimulationControls'
+import { managedLocationSimulation, parseLocationSimulationRows, prepareLocationSimulation, savedLocationSimulationRows, type LocationSimulationRow } from '../utils/locationSimulation'
 
 type EmployeeMode = Extract<SimulationMode, 'Employee' | 'EmployeeTemplate'>
 type RowState = { baseline: SimulationResult | null; result: SimulationResult | null; loading: boolean; current: boolean; error: string; requestKey?: string }
 const EMPTY_ROW: RowState = { baseline: null, result: null, loading: true, current: false, error: '' }
-const contextKey = (mode: EmployeeMode, clientId: number | undefined, employeeId: number, payPeriod: string, template: PayrollSimulationProps['template'], components: PayrollSimulationProps['components']) => JSON.stringify({ mode, clientId, employeeId, payPeriod, template, components })
+const contextKey = (mode: EmployeeMode, clientId: number | undefined, employeeId: number, payPeriod: string, template: PayrollSimulationProps['template'], components: PayrollSimulationProps['components'], locationBindings?: LocationSalaryBinding[], locationRulesRevision?: number) => JSON.stringify({ mode, clientId, employeeId, payPeriod, template, components, ...(mode === 'EmployeeTemplate' && locationBindings ? { locationBindings } : {}), ...(locationRulesRevision == null ? {} : { locationRulesRevision }) })
 const owns = (values: Record<string, string>, key: string) => Object.prototype.hasOwnProperty.call(values, key)
 function convertedCtc(value: string, factor: number): string {
   if (!value.trim()) return ''
@@ -30,14 +33,15 @@ function limited<T>(run: () => Promise<T>): Promise<T> {
   })
 }
 
-function EmployeeRowCalculation({ mode, clientId, employeeId, payPeriod, template, components, edits, onState }: {
+function EmployeeRowCalculation({ mode, clientId, employeeId, payPeriod, template, components, edits, onState, locationBindings, locationRulesRevision, locationComponentIds = [] }: {
   mode: EmployeeMode; clientId: number; employeeId: number; payPeriod: string; template: PayrollSimulationProps['template']; components: PayrollSimulationProps['components']; edits: Record<string, string>; onState: (state: RowState) => void;
+  locationBindings?: LocationSalaryBinding[]; locationRulesRevision?: number; locationComponentIds?: string[];
 }) {
   const callback = useRef(onState); callback.current = onState
   const [baseline, setBaseline] = useState<SimulationResult | null>(null)
   const baselineContext = useRef('')
   const lastResult = useRef<SimulationResult | null>(null)
-  const context = contextKey(mode, clientId, employeeId, payPeriod, template, components)
+  const context = contextKey(mode, clientId, employeeId, payPeriod, template, components, locationBindings, locationRulesRevision)
   const editsKey = JSON.stringify(edits), requestKey = `${context}:${editsKey}`
   const report = (state: RowState) => callback.current({ ...state, requestKey })
   const matches = (data: SimulationResult) => data.mode === mode && data.clientId === clientId && data.employeeId === employeeId && data.payPeriod === payPeriod && (!data.complete || !template.id || String(data.templateId).split(';').map(id => id.trim()).includes(String(template.id)))
@@ -47,7 +51,7 @@ function EmployeeRowCalculation({ mode, clientId, employeeId, payPeriod, templat
     if (mode === 'Employee' && !template.id) { report({ baseline: null, result: null, loading: false, current: false, error: 'Choose a saved template for saved employee payroll, or use Current template what-if.' }); return }
     let active = true
     report(EMPTY_ROW)
-    void limited(async () => active ? simulateSalary({ mode, clientId, employeeId, template, components, payPeriod, payrollDays: null, presentDays: null, payableDays: null, annualCtc: null, amountOverrides: {} }) : null).then(response => {
+    void limited(async () => active ? simulateSalary({ mode, clientId, employeeId, template, components, payPeriod, payrollDays: null, presentDays: null, payableDays: null, annualCtc: null, amountOverrides: {}, ...(mode === 'EmployeeTemplate' && locationBindings ? { locationBindings } : {}) }) : null).then(response => {
       if (!active || !response) return
       if (response.ok && response.data && matches(response.data)) { baselineContext.current = context; lastResult.current = response.data; setBaseline(response.data); report({ baseline: response.data, result: response.data, loading: true, current: false, error: '' }) }
       else report({ baseline: null, result: null, loading: false, current: false, error: response.error || 'Could not load this employee’s effective salary.' })
@@ -62,9 +66,18 @@ function EmployeeRowCalculation({ mode, clientId, employeeId, payPeriod, templat
     }
     const scenario = employeePresentScenario(baseline, payPeriod, edits)
     const payrollDays = scenario.payrollDays ?? baseline.inputs.find(value => value.name === 'PAYROLL_DAYS')?.value ?? calendarDaysForSimulation(payPeriod)
-    const input = employeeSimulationInput({ clientId, employeeId, payPeriod, payrollDays: payrollDays === null ? '' : String(payrollDays), presentDays: scenario.presentDays === null ? '' : String(scenario.presentDays), payableDays: scenario.payableDays === null ? '' : String(scenario.payableDays), annualCtc: scenario.annualCtc === null ? '' : String(scenario.annualCtc) })
-    const amountOverrides = Object.fromEntries(Object.entries(edits).filter(([key, value]) => key.startsWith('COMPONENT:') && value.trim() !== '').map(([key, value]) => [key.slice(10), Number(value)]))
-    const clearedComponentIds = Object.keys(edits).filter(key => key.startsWith('COMPONENT:') && !edits[key].trim()).map(key => key.slice(10))
+    let locationRows: LocationSimulationRow[] | undefined
+    try { locationRows = parseLocationSimulationRows(edits.LOCATION_INPUTS) ?? (managedLocationSimulation(baseline) ? savedLocationSimulationRows(baseline) : undefined) }
+    catch (error) { report({ baseline, result: lastResult.current, loading: false, current: false, error: String(error) }); return }
+    const locationPrepared = locationRows ? prepareLocationSimulation(locationRows, payrollDays) : undefined
+    if (locationPrepared && !locationPrepared.valid) { report({ baseline, result: lastResult.current, loading: false, current: false, error: locationPrepared.error }); return }
+    const reference = baseline.workLocationId
+    const workLocationId = locationRows?.length === 1 ? locationRows[0].workLocationId : reference && locationRows?.some(row => row.workLocationId === reference) ? reference : undefined
+    const presentDays = locationPrepared?.presentDays ?? scenario.presentDays, payableDays = locationPrepared?.payableDays ?? scenario.payableDays
+    const input = employeeSimulationInput({ clientId, employeeId, payPeriod, payrollDays: payrollDays === null ? '' : String(payrollDays), presentDays: presentDays === null ? '' : String(presentDays), payableDays: payableDays === null ? '' : String(payableDays), annualCtc: scenario.annualCtc === null ? '' : String(scenario.annualCtc) })
+    const controlled = new Set([...(owns(edits, 'LOCATION_INPUTS') ? [] : baseline.locationComponentIds || []), ...locationComponentIds])
+    const amountOverrides = Object.fromEntries(Object.entries(edits).filter(([key, value]) => key.startsWith('COMPONENT:') && value.trim() !== '' && !controlled.has(key.slice(10))).map(([key, value]) => [key.slice(10), Number(value)]))
+    const clearedComponentIds = Object.keys(edits).filter(key => key.startsWith('COMPONENT:') && !edits[key].trim() && !controlled.has(key.slice(10))).map(key => key.slice(10))
     const invalidMonthlyCtc = !!edits.MONTHLY_CTC?.trim() && (!Number.isFinite(Number(edits.MONTHLY_CTC)) || Number(edits.MONTHLY_CTC) < 0)
     if (!input || invalidMonthlyCtc || Object.values(amountOverrides).some(value => !Number.isFinite(value) || value < 0)) {
       report({ baseline, result: lastResult.current, loading: false, current: false, error: 'Enter a whole payroll divisor from 1 to 31 and check the attendance days and amounts against it.' }); return
@@ -72,7 +85,7 @@ function EmployeeRowCalculation({ mode, clientId, employeeId, payPeriod, templat
     let active = true
     report({ baseline, result: lastResult.current, loading: true, current: false, error: '' })
     const timer = window.setTimeout(() => {
-      void limited(async () => active ? simulateSalary({ ...input, payrollDays: edits.PAYROLL_DAYS ? input.payrollDays : null, mode, amountOverrides, template, components, ...(mode === 'EmployeeTemplate' ? { clearedComponentIds, clearAnnualCtc: owns(edits, 'ANNUAL_CTC') && !edits.ANNUAL_CTC.trim() } : {}) }) : null).then(response => {
+      void limited(async () => active ? simulateSalary({ ...input, payrollDays: edits.PAYROLL_DAYS ? input.payrollDays : null, mode, amountOverrides, template, components, ...(locationPrepared?.valid ? { locationInputs: locationPrepared.inputs, workLocationId } : {}), ...(mode === 'EmployeeTemplate' ? { clearedComponentIds, clearAnnualCtc: owns(edits, 'ANNUAL_CTC') && !edits.ANNUAL_CTC.trim(), ...(locationBindings ? { locationBindings } : {}) } : {}) }) : null).then(response => {
         if (!active || !response) return
         const valid = response.ok && response.data !== null && matches(response.data)
         if (valid) lastResult.current = response.data
@@ -88,10 +101,12 @@ function pendingResult(employee: SimulationEmployee, clientId: number, payPeriod
   return { mode, clientId, employeeId: employee.id, employeeCode: employee.code, employeeName: employee.name, payPeriod, employee: employee.name, templateId: String(template.id || ''), complete: false, coverage: '', issues: [], inputs: [{ name: 'PRESENT_DAYS', value: null, source: 'Enter a temporary present-days value', unit: 'Days' }], ...(mode === 'EmployeeTemplate' ? { componentInputs: Object.fromEntries(template.lines.map(line => [String(line.componentId), null])) } : {}), lines: [], gross: null, deductions: null, benefits: null, net: null }
 }
 
-export default function EmployeePayrollSimulation({ template, components, clients, fixedClientId, payslipDesign, onClose, onTemplateMode }: PayrollSimulationProps & { onTemplateMode: () => void }) {
+export default function EmployeePayrollSimulation({ template, components, clients, fixedClientId, payslipDesign, locationBindings, onClose, onTemplateMode }: PayrollSimulationProps & { onTemplateMode: () => void }) {
   const ids = String(template.clientId || '').split(/[;,|]/).map(value => Number(value.split(':')[0])).filter(value => value > 0)
   const [clientId, setClientId] = useState<number | undefined>(fixedClientId || (ids.length === 1 ? ids[0] : undefined))
   const [mode, setMode] = useState<EmployeeMode>('EmployeeTemplate')
+  const effectiveBindings = mode === 'EmployeeTemplate' ? locationBindings : undefined
+  const locationContext = useLocationSimulationContext(clientId, template.id ? String(template.id) : undefined, effectiveBindings, template.lines.map(line => String(line.componentId)))
   const [selectedEmployees, setSelectedEmployees] = useState<SimulationEmployee[]>([]), [search, setSearch] = useState(''), [searching, setSearching] = useState(false)
   const [roster, setRoster] = useState<{ clientId?: number; search: string; items: SimulationEmployee[]; total: number | null; error: string }>({ search: '', items: [], total: null, error: '' })
   const [payPeriod, setPayPeriod] = useState(() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` })
@@ -139,11 +154,12 @@ export default function EmployeePayrollSimulation({ template, components, client
   const employeeSearchPending = !!clientId && (searching || !loadedRoster)
   const searchError = loadedRoster ? roster.error : ''
   const choices = [...new Map([...(previousClient.current === clientId ? selectedEmployees : []), ...(loadedRoster ? roster.items : [])].map(employee => [employee.id, employee])).values()]
-  const rowState = (employeeId: number) => states[employeeId]?.requestKey?.startsWith(`${contextKey(mode, clientId, employeeId, payPeriod, template, components)}:`) ? states[employeeId] : undefined
+  const rowContext = (employeeId: number) => contextKey(mode, clientId, employeeId, payPeriod, template, components, effectiveBindings, locationContext.revision)
+  const rowState = (employeeId: number) => states[employeeId]?.requestKey?.startsWith(`${rowContext(employeeId)}:`) ? states[employeeId] : undefined
   const activeEmployee = selectedEmployees.find(employee => employee.id === activeEmployeeId) ?? selectedEmployees[0]
   const activeState = activeEmployee ? rowState(activeEmployee.id) : undefined
   const result = activeState?.result
-  const employeeIsCurrent = (employeeId: number) => !!rowState(employeeId)?.current && rowState(employeeId)?.requestKey === `${contextKey(mode, clientId, employeeId, payPeriod, template, components)}:${JSON.stringify(editsByEmployee[employeeId] ?? {})}`
+  const employeeIsCurrent = (employeeId: number) => !!rowState(employeeId)?.current && rowState(employeeId)?.requestKey === `${rowContext(employeeId)}:${JSON.stringify(editsByEmployee[employeeId] ?? {})}`
   const edit = (id: number, field: string, value: string) => {
     periodChosen.current = true
     setActiveEmployeeId(id)
@@ -164,13 +180,23 @@ export default function EmployeePayrollSimulation({ template, components, client
   const rows: SalaryWorksheetEmployeeRow[] = selectedEmployees.map(employee => {
     const state = rowState(employee.id)
     const defaultPayrollDays = state?.baseline?.inputs.find(input => input.name === 'PAYROLL_DAYS')?.value ?? calendarDaysForSimulation(payPeriod)
-    return { key: String(employee.id), result: state?.result ?? pendingResult(employee, clientId!, payPeriod, mode, template), employeeCode: employee.code, employeeName: employee.name, defaultPayrollDays, edits: editsByEmployee[employee.id] ?? {}, onEdit: (field, value) => edit(employee.id, field, value), stale: !employeeIsCurrent(employee.id), status: state?.error || (state?.loading ? 'Calculating' : employeeIsCurrent(employee.id) && state?.result?.complete ? 'Ready' : 'Needs input') }
+    const originalEdits = editsByEmployee[employee.id] ?? {}
+    const calculation = state?.result ?? pendingResult(employee, clientId!, payPeriod, mode, template)
+    let locationRows: LocationSimulationRow[] = []
+    try { locationRows = parseLocationSimulationRows(originalEdits.LOCATION_INPUTS) ?? savedLocationSimulationRows(state?.baseline) } catch { /* The calculation row reports invalid edits. */ }
+    const prepared = prepareLocationSimulation(locationRows, originalEdits.PAYROLL_DAYS?.trim() ? Number(originalEdits.PAYROLL_DAYS) : defaultPayrollDays)
+    const managed = locationContext.enabled || managedLocationSimulation(calculation)
+    return { key: String(employee.id), result: { ...calculation, locationComponentIds: [...new Set([...(calculation.locationComponentIds || []), ...locationContext.locationComponentIds])] }, employeeCode: employee.code, employeeName: employee.name, defaultPayrollDays, edits: managed ? { ...originalEdits, PRESENT_DAYS: prepared.presentDays == null ? '' : String(prepared.presentDays), PAYABLE_DAYS: prepared.payableDays == null ? '' : String(prepared.payableDays) } : originalEdits, onEdit: (field, value) => edit(employee.id, field, value), stale: !employeeIsCurrent(employee.id), status: state?.error || (state?.loading ? 'Calculating' : employeeIsCurrent(employee.id) && state?.result?.complete ? 'Ready' : 'Needs input') }
   })
   const activeIssues = result?.issues.filter(issue => issue.severity !== 'Info') ?? []
   const emptyMaster = loadedRoster && !employeeSearchPending && !searchError && roster.total === 0
   const noSearchMatch = loadedRoster && !employeeSearchPending && !searchError && (roster.total ?? 0) > 0 && roster.items.length === 0
   const emptyEmployeeText = searchError ? 'Employee list unavailable. Use Retry below.' : employeeSearchPending ? 'Loading Employee Master…' : emptyMaster ? 'No Employee Master records for this client.' : 'No matching employees. Try another name or code.'
   const activeEdits = activeEmployee ? editsByEmployee[activeEmployee.id] ?? {} : {}
+  let activeLocationRows: LocationSimulationRow[] = []
+  try { activeLocationRows = parseLocationSimulationRows(activeEdits.LOCATION_INPUTS) ?? savedLocationSimulationRows(activeState?.baseline) } catch { /* The calculation row reports invalid edits. */ }
+  const activeLocationManaged = locationContext.enabled || managedLocationSimulation(result) || managedLocationSimulation(activeState?.baseline)
+  const activePayrollDays = activeEdits.PAYROLL_DAYS?.trim() ? Number(activeEdits.PAYROLL_DAYS) : activeState?.baseline?.inputs.find(input => input.name === 'PAYROLL_DAYS')?.value ?? calendarDaysForSimulation(payPeriod)
   const savedAnnualCtc = activeState?.baseline?.inputs.find(value => value.name === 'ANNUAL_CTC')?.value ?? null
   const annualCtc = owns(activeEdits, 'ANNUAL_CTC') ? activeEdits.ANNUAL_CTC : savedAnnualCtc === null ? '' : String(savedAnnualCtc)
   const monthlyCtc = owns(activeEdits, 'MONTHLY_CTC') ? activeEdits.MONTHLY_CTC : convertedCtc(annualCtc, 1 / 12)
@@ -201,9 +227,11 @@ export default function EmployeePayrollSimulation({ template, components, client
     {noSearchMatch && <Alert type="info" showIcon message="No matching employees" description="Try another employee name or code. The client has Employee Master records; salary assignments are not required for a current-template what-if." />}
     {!selectedEmployees.length ? <div className="salary-present-empty"><h3>Compare employee salaries in one worksheet</h3><p>Select up to 25 employees. Available salary inputs and attendance load automatically; missing inputs can be entered temporarily.</p></div> : <>
       <div className="salary-present-status"><Tag color="green">{complete} ready</Tag>{loading > 0 && <span role="status"><Spin size="small" /> Calculating {loading}…</span>}<span>{selectedEmployees.length - complete - loading > 0 ? `${selectedEmployees.length - complete - loading} need input or review` : `${selectedEmployees.length} selected`}</span><Button size="small" disabled={loading > 0} onClick={() => { setEditsByEmployee({}); setStates({}); setRetry(value => value + 1) }}>Reset to saved inputs</Button>{mode === 'Employee' && <Button size="small" type="text" onClick={() => setAdvanced(value => !value)}>{advanced ? 'Attendance only' : 'Advanced inputs'}</Button>}</div>
-      {clientId && selectedEmployees.map(employee => <EmployeeRowCalculation key={`${mode}:${clientId}:${payPeriod}:${employee.id}:${template.id}:${retry}`} mode={mode} clientId={clientId} employeeId={employee.id} payPeriod={payPeriod} template={template} components={components} edits={editsByEmployee[employee.id] ?? {}} onState={row => setStates(current => ({ ...current, [employee.id]: row }))} />)}
+      {clientId && selectedEmployees.map(employee => <EmployeeRowCalculation key={`${mode}:${clientId}:${payPeriod}:${employee.id}:${template.id}:${retry}`} mode={mode} clientId={clientId} employeeId={employee.id} payPeriod={payPeriod} template={template} components={components} edits={editsByEmployee[employee.id] ?? {}} locationBindings={effectiveBindings} locationRulesRevision={locationContext.revision} locationComponentIds={locationContext.locationComponentIds} onState={row => setStates(current => ({ ...current, [employee.id]: row }))} />)}
       {activeEmployee && (usesCtc || savedAnnualCtc !== null || owns(activeEdits, 'ANNUAL_CTC')) && <div className="payroll-simulation-controls"><label className="simulation-field">Annual CTC · {activeEmployee.code}<input aria-label="Selected employee annual CTC" inputMode="decimal" value={annualCtc} readOnly={mode === 'Employee' && !advanced} onChange={event => editCtc('ANNUAL_CTC', event.target.value)} /></label><label className="simulation-field">Monthly CTC<input aria-label="Selected employee monthly CTC" inputMode="decimal" value={monthlyCtc} readOnly={mode === 'Employee' && !advanced} onChange={event => editCtc('MONTHLY_CTC', event.target.value)} /><small>Annual ÷ 12 · temporary input for {activeEmployee.name}</small></label></div>}
-      <SalarySimulationWorksheet result={rows[0].result} template={template} components={components} month={payPeriod} clientName={clients.find(client => client.id === clientId)?.name || ''} edits={rows[0].edits} onEdit={rows[0].onEdit} rows={rows} presentOnly={mode === 'Employee' && !advanced} onRowSelect={key => setActiveEmployeeId(Number(key))} />
+      {activeEmployee && activeLocationManaged && <LocationSimulationControls locations={locationContext.locations} rows={activeLocationRows} onChange={locationRows => edit(activeEmployee.id, 'LOCATION_INPUTS', JSON.stringify(locationRows))} payrollDays={activePayrollDays} loading={locationContext.loading} error={locationContext.error} onRetry={locationContext.reload} employeeLabel={`${activeEmployee.code} · ${activeEmployee.name}`} defaultPresentDays={activeState?.baseline?.inputs.find(input => input.name === 'PRESENT_DAYS')?.value} defaultPayableDays={activeState?.baseline?.inputs.find(input => input.name === 'PAYABLE_DAYS')?.value} />}
+      <SalarySimulationWorksheet result={rows[0].result} template={template} components={components} month={payPeriod} clientName={clients.find(client => client.id === clientId)?.name || ''} edits={rows[0].edits} onEdit={rows[0].onEdit} rows={rows} presentOnly={mode === 'Employee' && !advanced} onRowSelect={key => setActiveEmployeeId(Number(key))} locationAttendanceManaged={activeLocationManaged} />
+      <LocationSimulationBreakdown result={result} locations={locationContext.locations} />
       <div className="salary-present-explanation">{mode === 'EmployeeTemplate' ? 'Only this simulation uses the selected template and your edited amounts. Employee salary assignments, attendance and payroll are not saved.' : 'These inputs are temporary. Saved payroll assignments remain unchanged.'} Known saved paid-credit / extra-duty differences are retained; a payable-only source keeps its reviewed salary units.</div>
       {activeEmployee && <section className="salary-present-selected" aria-label="Selected employee calculation details"><div><strong>{activeEmployee.code} · {activeEmployee.name}</strong><span>{activeState?.loading ? 'Recalculating' : employeeIsCurrent(activeEmployee.id) && result?.complete ? 'Ready' : 'Needs input or review'}</span></div>
         {activeState?.error && <Alert type="error" showIcon message={activeState.error} />}

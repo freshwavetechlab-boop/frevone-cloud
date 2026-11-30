@@ -3,21 +3,30 @@ import { assignedClients, chooseAssignedClient, isSelectedClientUser, type Clien
 let identity: ClientAccessIdentity | null = null
 let activeClientId = 0
 let pendingWrites = 0
+let directoryScopeVersion = 0
+let directoryIdentity = ''
 const preferenceKey = (user: ClientAccessIdentity) => `payroll.client-access.active:${user.id}`
 
 export function configureClientRequestScope(user: ClientAccessIdentity | null, requestedClientId?: number) {
+  const nextIdentity = user ? JSON.stringify([user.id, user.clientId, user.clientAccessMode, [...(user.assignedClientIds || [])].sort((a, b) => a - b), [...(user.permissions || [])].sort(), [...(user.roles || [])].sort()]) : ''
+  const previousClientId = activeClientId
+  if (nextIdentity !== directoryIdentity) { directoryIdentity = nextIdentity; directoryScopeVersion++ }
   identity = user
   activeClientId = user && isSelectedClientUser(user)
     ? chooseAssignedClient(user, assignedClients(user).includes(Number(requestedClientId)) ? requestedClientId : Number(sessionStorage.getItem(preferenceKey(user)))) : 0
   if (user && isSelectedClientUser(user) && activeClientId) sessionStorage.setItem(preferenceKey(user), String(activeClientId))
+  if (previousClientId !== activeClientId) directoryScopeVersion++
   return activeClientId
 }
 export function setActiveClientRequestScope(clientId: number) {
   if (!identity || !isSelectedClientUser(identity) || !assignedClients(identity).includes(clientId) || pendingWrites) return false
+  if (activeClientId !== clientId) directoryScopeVersion++
   activeClientId = clientId
   sessionStorage.setItem(preferenceKey(identity), String(clientId))
   return true
 }
+/** Opaque in-memory generation; identities and grants are never stored in directory cache keys. */
+export const clientDirectoryScopeVersion = () => directoryScopeVersion
 const recruitmentReadPaths = new Set([
   '/api/recruitment/dashboard', '/api/recruitment/requisitions', '/api/recruitment/open-positions',
   '/api/recruitment/applications', '/api/recruitment/interviews', '/api/recruitment/offers',
@@ -41,6 +50,7 @@ export function activeClientHeader(path: string, method = 'GET') {
     // Bell reminders aggregate only clients authorised by the original session.
     // Explicit client queries retain the ordinary shell validation.
     if (route === '/api/employees/email-reminders' && !hasExplicitClient) return undefined
+    if (route === '/api/communication/mail-notifications' && !hasExplicitClient) return undefined
     // An explicit TA picker may be editing a different assigned client from the
     // shell. The API validates that query instead of receiving a conflicting header.
     if (isRecruitment && hasExplicitClient) return undefined

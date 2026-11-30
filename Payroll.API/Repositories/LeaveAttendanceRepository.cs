@@ -855,7 +855,7 @@ LEFT JOIN (
     GROUP BY age.employee_id
 ) employee_group ON employee_group.employee_id=e.Id
 LEFT JOIN attendance_groups g ON g.id=employee_group.group_id
-WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInMonth("e", "@Month") + @"
+WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@Month") + @"
   AND (@ReportingManagerUserId IS NULL OR e.ReportingManagerUserId=@ReportingManagerUserId)
   AND (@WorkLocationId <= 0 OR e.WorkLocationId=@WorkLocationId)
 ORDER BY e.FirstName, e.LastName, e.EmployeeCode;", new { ClientId = clientId, Month = month, WorkLocationId = locationId, ReportingManagerUserId = reportingManagerUserId });
@@ -869,7 +869,7 @@ ORDER BY e.FirstName, e.LastName, e.EmployeeCode;", new { ClientId = clientId, M
         await connection.OpenAsync();
         var employmentError = await EmployeeAttendanceEligibility.ValidateMonthlyWithOptionalPresenceAsync(connection, null, request.ClientId, request.Month, request.Rows.Select(row => (row.EmployeeId, row.PresentDays, row.PayableDays)));
         if (employmentError is not null) return (null, employmentError);
-        var validEmployeeIds = (await connection.QueryAsync<int>("SELECT e.Id FROM employees e WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInMonth("e", "@Month"), new { request.ClientId, request.Month })).ToHashSet();
+        var validEmployeeIds = (await connection.QueryAsync<int>("SELECT e.Id FROM employees e WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@Month"), new { request.ClientId, request.Month })).ToHashSet();
         var rows = request.Rows.Where(row => validEmployeeIds.Contains(row.EmployeeId)).Select(row =>
         {
             var working = Math.Max(0, row.WorkingDays);
@@ -881,13 +881,23 @@ ORDER BY e.FirstName, e.LastName, e.EmployeeCode;", new { ClientId = clientId, M
         // Serialize with payroll and location uploads before touching the monthly
         // roll-up. Native parts must be edited through their reviewed locations.
         await connection.QueryAsync<int>("SELECT Id FROM clients WHERE Id=@ClientId FOR UPDATE", new { request.ClientId }, transaction);
-        var locationTables = await PayrollLocationTablesAsync(connection, transaction);
-        if (rows.Count > 0 && locationTables.Contains("employee_payroll_location_assignments") && locationTables.Contains("employee_payroll_location_allocations")
+        var manualLocations = await ManualLocationAttendance.ReadAsync(connection, transaction, request.ClientId, request.Month);
+        if (manualLocations.Rows.Any(part => rows.Any(row => row.EmployeeId == part.EmployeeId)))
+            return (null, "Use Location day grid for these employees. Their location days and monthly totals must be reviewed together.");
+        var templatePolicies = await EmployeeRepository.ReadTemplatePoliciesAsync(connection, request.ClientId, rows.Select(row => row.EmployeeId).Distinct().ToArray(), transaction);
+        error = PayrollLocationAttendanceTemplates.ValidateMonthlyPolicyInputs(request.Rows.Where(row => validEmployeeIds.Contains(row.EmployeeId)), templatePolicies);
+        if (error is not null) return (null, error);
+        var legacyEmployeeIds = PayrollLocationAttendanceTemplates.LegacyEmployeeIds(rows.Select(row => row.EmployeeId), templatePolicies);
+        var policyEmployeeIds = rows.Select(row => row.EmployeeId).Where(id => PayrollLocationAttendanceTemplates.HasEmployeePolicy(templatePolicies, id)).Distinct().ToArray();
+        var payrollLock = await CanonicalMonthlyPayrollLockAsync(connection, transaction, request.ClientId, request.Month, policyEmployeeIds);
+        if (payrollLock.HasValue) return (null, $"Payroll #{payrollLock} already covers this employee/month. Reopen or remove the reviewed payroll before changing attendance.");
+        var locationTables = legacyEmployeeIds.Length == 0 ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : await PayrollLocationTablesAsync(connection, transaction);
+        if (legacyEmployeeIds.Length > 0 && locationTables.Contains("employee_payroll_location_assignments") && locationTables.Contains("employee_payroll_location_allocations")
             && await connection.ExecuteScalarAsync<int>(@"SELECT EXISTS(SELECT 1 FROM employee_payroll_location_allocations
 WHERE client_id=@ClientId AND employee_id IN @Ids AND pay_period=@Month)
 OR EXISTS(SELECT 1 FROM employee_payroll_location_assignments WHERE client_id=@ClientId AND employee_id IN @Ids
 AND status='Active' AND configuration_effective_from<=LAST_DAY(CONCAT(@Month,'-01')))",
-                new { request.ClientId, request.Month, Ids = rows.Select(row => row.EmployeeId).ToArray() }, transaction) != 0)
+                new { request.ClientId, request.Month, Ids = legacyEmployeeIds }, transaction) != 0)
             return (null, "Use Policy + Location attendance for these employees. Their location wages and monthly totals must stay together.");
         employmentError = await EmployeeAttendanceEligibility.ValidateMonthlyAsync(connection, transaction, request.ClientId, request.Month, rows.Select(row => (row.EmployeeId, row.PresentDays, row.PayableDays)));
         if (employmentError is not null) return (null, employmentError);

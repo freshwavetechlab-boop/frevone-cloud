@@ -45,7 +45,8 @@ AND t.ActionType IN ('Resign','Retire','Terminate','Rehire') ORDER BY t.Effectiv
         }
     }
 
-    public async Task<BulkEmployeeResignationResult> MarkResignedAsync(BulkEmployeeResignationRequest request, string actor)
+    public async Task<BulkEmployeeResignationResult> MarkResignedAsync(BulkEmployeeResignationRequest request, string actor,
+        Func<MySqlConnection, MySqlTransaction, Task>? validateRoster = null)
     {
         if (request.ClientId <= 0 || request.EmployeeIds is null || request.EmployeeIds.Count is < 1 or > 1000 || request.EmployeeIds.Any(id => id <= 0) || request.EmployeeIds.Distinct().Count() != request.EmployeeIds.Count)
             throw new InvalidOperationException("Select 1–1,000 distinct employees from one client.");
@@ -58,6 +59,7 @@ AND t.ActionType IN ('Resign','Retire','Terminate','Rehire') ORDER BY t.Effectiv
         await using var tx = await db.BeginTransactionAsync();
         if (await db.ExecuteScalarAsync<int?>("SELECT Id FROM clients WHERE Id=@ClientId FOR UPDATE", new { request.ClientId }, tx) is null)
             throw new InvalidOperationException("Client not found.");
+        if (validateRoster is not null) await validateRoster(db, tx);
         var ids = request.EmployeeIds.Order().ToArray();
         var found = (await db.QueryAsync<int>("SELECT Id FROM employees WHERE ClientId=@ClientId AND Id IN @Ids ORDER BY Id FOR UPDATE", new { request.ClientId, Ids = ids }, tx)).ToArray();
         if (found.Length != ids.Length) throw new InvalidOperationException("Every selected employee must belong to this client.");
@@ -71,22 +73,7 @@ WHERE a.ClientId=@ClientId AND a.EmployeeId IN @Ids AND a.Status IN ('Active','H
             await tx.CommitAsync(); return new(0, ids.Length, request.LastWorkingDate, ids);
         }
         await AuthRepository.AssertEmployeeUserDeactivationSafeAsync(db, tx, pendingIds);
-        foreach (var dateGroup in pendingIds.GroupBy(id=>inactiveDates[id]))
-        {
-        var inactiveFrom=dateGroup.Key;
-        var dateIds=dateGroup.ToArray();
-        var payroll = await db.ExecuteScalarAsync<int>(@"SELECT COUNT(*) FROM payrunemployees pe JOIN payruns pr ON pr.Id=pe.PayRunId
-WHERE pe.EmployeeId IN @Ids AND pr.ClientId=@ClientId AND pe.IsSkipped=FALSE AND pr.PayPeriod>=@Month
-AND pr.Status IN ('Draft','Queued','Processing','Pending Approval','Approved','Partially Paid','Paid')",
-            new { Ids = dateIds, request.ClientId, Month = inactiveFrom.ToString("yyyy-MM", CultureInfo.InvariantCulture) }, tx);
-        if (payroll > 0) throw new InvalidOperationException("Selected employees have payroll in or after the exit period. Review that run before changing their employment dates; saved reports will not be rewritten.");
-        var attendance = await db.ExecuteScalarAsync<int>(@"SELECT
-(SELECT COUNT(*) FROM employee_daily_attendance WHERE client_id=@ClientId AND employee_id IN @Ids AND attendance_date>=@InactiveFrom AND payable_value>0)
-+(SELECT COUNT(*) FROM employee_monthly_attendance WHERE client_id=@ClientId AND employee_id IN @Ids AND
-((attendance_month>@LastMonth AND (payable_days>0 OR present_days>0)) OR (attendance_month=@LastMonth AND GREATEST(payable_days,present_days)>@LastDay)))",
-            new { request.ClientId, Ids = dateIds, InactiveFrom = inactiveFrom, LastMonth = inactiveFrom.AddDays(-1).ToString("yyyy-MM"), LastDay = inactiveFrom.AddDays(-1).Day }, tx);
-        if (attendance > 0) throw new InvalidOperationException("Selected employees have payable attendance after the proposed last working date. Review that attendance first; historical records will not be deleted.");
-        }
+        await RequireExitPeriodsSafeAsync(db, tx, request.ClientId, pendingIds.ToDictionary(id => id, id => inactiveDates[id]));
         var marked = 0; var already = 0;
         foreach (var id in ids)
         {

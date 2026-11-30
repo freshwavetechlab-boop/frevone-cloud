@@ -28,3 +28,11 @@ export function recruitmentRequesterSelection(snapshot: RecruitmentRequesterSnap
   if (rows.some(row => row.userId === ownUserId)) return ownUserId!
   return rows.length === 1 ? rows[0].userId : null
 }
+
+export function recruitmentRequesterOptions(snapshot: RecruitmentRequesterSnapshot, clientId: number, saved?: { clientId: number; requesterUserId?: number | null; requestedByName?: string } | null) {
+  const options = eligibleRecruitmentRequesters(snapshot, clientId).map(row => ({ value: row.userId, label: `${row.displayName}${row.email ? ` · ${row.email}` : ''}` }))
+  if (saved?.clientId === clientId && saved.requesterUserId && !options.some(row => row.value === saved.requesterUserId)) {
+    options.push({ value: saved.requesterUserId, label: saved.requestedByName || `Saved requester (${saved.requesterUserId})` })
+  }
+  return options
+}

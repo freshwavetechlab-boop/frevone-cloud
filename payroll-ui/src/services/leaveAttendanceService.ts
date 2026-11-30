@@ -35,6 +35,7 @@ export async function deleteGeoFenceRule(clientId: number, id: number) {
   return { ok: response.ok, error: response.error }
 }
 export const getAttendanceGroups = (clientId = 0) => getJson<AttendanceGroup[]>(`/api/leave-attendance/groups${clientId ? `?clientId=${clientId}` : ''}`, [])
+export const getAttendanceGroupsResult = (clientId = 0) => getJsonResult<AttendanceGroup[]>(`/api/leave-attendance/groups${clientId ? `?clientId=${clientId}` : ''}`, [], { loader: false, toast: false })
 export async function saveAttendanceGroup(group: AttendanceGroup) {
   return postJson('/api/leave-attendance/groups', group, null as AttendanceGroup | null)
 }
@@ -50,7 +51,7 @@ export const getAttendanceReviewContext = (clientId: number, month: string, work
 export const getMonthlyAttendanceResult = (clientId: number, month: string, workLocationId = 0) => getJsonResult<EmployeeMonthlyAttendance[]>(`/api/leave-attendance/attendance/monthly?${new URLSearchParams({ clientId: String(clientId), month, ...(workLocationId ? { workLocationId: String(workLocationId) } : {}) })}`, [])
 export const getAttendanceReviewContextResult = (clientId: number, month: string, workLocationId = 0) => getJsonResult<AttendanceReviewContext>(`/api/leave-attendance/attendance/context?${new URLSearchParams({ clientId: String(clientId), month, ...(workLocationId ? { workLocationId: String(workLocationId) } : {}) })}`, reviewContextFallback)
 export async function saveMonthlyAttendance(clientId: number, month: string, rows: EmployeeMonthlyAttendance[]) {
-  return postJson('/api/leave-attendance/attendance/monthly', { clientId, month, rows }, [], { timeoutMs: 180000, timeoutMessage: 'Monthly attendance save could not be confirmed. Refresh the review before retrying.' })
+  return postJson('/api/leave-attendance/attendance/monthly', { clientId, month, rows }, [] as EmployeeMonthlyAttendance[], { timeoutMs: 180000, timeoutMessage: 'Monthly attendance save could not be confirmed. Refresh the review before retrying.' })
 }
 export const getDailyAttendance = (clientId: number, employeeId: number, month: string) => getJson<EmployeeDailyAttendance[]>(`/api/leave-attendance/attendance/daily?clientId=${clientId}&employeeId=${employeeId}&month=${month}`, [])
 export const getDailyAttendanceGrid = (clientId: number, month: string, workLocationId = 0) => getJson<EmployeeDailyAttendance[]>(`/api/leave-attendance/attendance/daily-grid?${new URLSearchParams({ clientId: String(clientId), month, ...(workLocationId ? { workLocationId: String(workLocationId) } : {}) })}`, [])

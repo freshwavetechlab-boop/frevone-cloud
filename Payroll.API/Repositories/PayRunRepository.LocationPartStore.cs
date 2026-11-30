@@ -14,8 +14,10 @@ public partial class PayRunRepository
     // Its payroll period may precede the import/configuration audit date; this is
     // not a fabricated dated employee transfer and must not use a "latest" row.
     private async Task LoadLocationPartPeriodsAsync(MySqlConnection connection,
-        MySqlTransaction transaction, List<PayRunSourceEmployee> employees, string payPeriod)
+        MySqlTransaction transaction, List<PayRunSourceEmployee> employees, string payPeriod, bool preferCurrentTemplateInputs = false)
     {
+        employees = preferCurrentTemplateInputs
+            ? SelectLocationStoreEmployees(employees, true) : SelectLegacyLocationEmployees(employees);
         if (employees.Count == 0) return;
         if (!DateTime.TryParseExact(payPeriod + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var requestedPeriodStart))
@@ -102,6 +104,22 @@ WHERE a.id IN @AssignmentIds
             await PayrollDataTableStore.GetSetupJsonAsync(connection, transaction));
         foreach (var employee in employees)
             if (periods.TryGetValue(employee.Id, out var period)) employee.LocationParts = period;
+    }
+
+    private static List<PayRunSourceEmployee> SelectLegacyLocationEmployees(List<PayRunSourceEmployee> employees)
+        => SelectLocationStoreEmployees(employees, false);
+
+    private static List<PayRunSourceEmployee> SelectLocationStoreEmployees(List<PayRunSourceEmployee> employees, bool preferCurrentTemplateInputs)
+    {
+        // A reviewed dated component import is an explicit current template/input
+        // basis too, even without a timeless template-policy record. Only normal
+        // current payroll opts in; direct/historical source reads retain their
+        // immutable source allocations and cannot inherit this preference.
+        bool CurrentInputs(PayRunSourceEmployee employee) => employee.SalaryInputTemplateId is not null
+            || preferCurrentTemplateInputs && employee.UsesExplicitTemplateInputs;
+        foreach (var employee in employees.Where(CurrentInputs))
+            employee.LocationParts = null;
+        return employees.Where(employee => !CurrentInputs(employee)).ToList();
     }
 
     internal sealed class LocationPartStoreRow

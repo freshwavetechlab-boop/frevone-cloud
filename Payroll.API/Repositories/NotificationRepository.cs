@@ -313,34 +313,81 @@ SELECT LAST_INSERT_ID();", new
         NotificationEvent notificationEvent,
         CancellationToken cancellationToken = default)
     {
+        var result = await QueueDirectWithHeadersAsync(recipientEmail, subject, bodyHtml, notificationEvent,
+            cancellationToken: cancellationToken);
+        return (result.QueueId.HasValue, result.Error);
+    }
+
+    public async Task<(long? QueueId, string Error)> QueueDirectWithHeadersAsync(
+        string recipientEmail,
+        string subject,
+        string bodyHtml,
+        NotificationEvent notificationEvent,
+        IReadOnlyList<string>? cc = null,
+        IReadOnlyList<string>? bcc = null,
+        IReadOnlyList<long>? attachmentIds = null,
+        Func<MySqlConnection, MySqlTransaction, long, Task>? onQueued = null,
+        CancellationToken cancellationToken = default)
+    {
         if (DeliverySuppressed)
-            return (false, "Outbound delivery is suppressed for this application instance.");
-        if (!MailboxAddress.TryParse((recipientEmail ?? "").Trim(), out var mailbox))
-            return (false, "The recipient email address is invalid.");
+            return (null, "Outbound delivery is suppressed for this application instance.");
+        (string To, List<string> Cc, List<string> Bcc) recipients;
+        try { recipients = NormalizeDirectRecipients(recipientEmail, cc, bcc); }
+        catch (InvalidOperationException exception) { return (null, exception.Message); }
         if (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(bodyHtml))
-            return (false, "The email subject and content are required.");
+            return (null, "The email subject and content are required.");
+        if (attachmentIds?.Any(id => id <= 0) == true)
+            return (null, "An email attachment reference is invalid.");
 
         await using var db = Db();
         await db.OpenAsync(cancellationToken);
         var smtpReady = await db.ExecuteScalarAsync<int>(@"SELECT COUNT(*) FROM notification_smtp_settings
 WHERE Id=1 AND IsEnabled=TRUE AND DeliveryPaused=FALSE AND Host<>'' AND FromEmail<>''");
         if (smtpReady == 0)
-            return (false, "Email delivery is not configured or is currently paused.");
+            return (null, "Email delivery is not configured or is currently paused.");
 
         var eventCode = CleanCode(string.IsNullOrWhiteSpace(notificationEvent.EventCode) ? "SYSTEM_EMAIL" : notificationEvent.EventCode);
+        await using var tx = await db.BeginTransactionAsync(cancellationToken);
         await db.ExecuteAsync(@"INSERT INTO notification_queue
 (RuleId,EventCode,ResourceType,ResourceId,ClientId,ToJson,CcJson,BccJson,Subject,BodyHtml,Status)
-VALUES (NULL,@EventCode,@ResourceType,@ResourceId,@ClientId,@ToJson,'[]','[]',@Subject,@BodyHtml,'Pending')", new
+VALUES (NULL,@EventCode,@ResourceType,@ResourceId,@ClientId,@ToJson,@CcJson,@BccJson,@Subject,@BodyHtml,'Pending')", new
         {
             EventCode = eventCode,
             ResourceType = string.IsNullOrWhiteSpace(notificationEvent.ResourceType) ? "System" : notificationEvent.ResourceType,
             ResourceId = string.IsNullOrWhiteSpace(notificationEvent.ResourceId) ? "DIRECT" : notificationEvent.ResourceId,
             notificationEvent.ClientId,
-            ToJson = JsonSerializer.Serialize(new[] { mailbox.Address }),
+            ToJson = JsonSerializer.Serialize(new[] { recipients.To }),
+            CcJson = JsonSerializer.Serialize(recipients.Cc),
+            BccJson = JsonSerializer.Serialize(recipients.Bcc),
             Subject = subject.Trim(),
             BodyHtml = bodyHtml
-        });
-        return (true, "");
+        }, tx);
+        var queueId = await db.ExecuteScalarAsync<long>("SELECT LAST_INSERT_ID()", transaction: tx);
+        foreach (var attachmentId in (attachmentIds ?? []).Distinct())
+            await db.ExecuteAsync("INSERT INTO notification_queue_attachments(QueueId,EntityAttachmentId) VALUES(@QueueId,@AttachmentId)",
+                new { QueueId = queueId, AttachmentId = attachmentId }, tx);
+        if (onQueued is not null) await onQueued(db, tx, queueId);
+        await tx.CommitAsync(cancellationToken);
+        return (queueId, "");
+    }
+
+    internal static (string To, List<string> Cc, List<string> Bcc) NormalizeDirectRecipients(
+        string recipientEmail, IReadOnlyList<string>? cc, IReadOnlyList<string>? bcc)
+    {
+        static string Address(string? value)
+        {
+            var input = (value ?? "").Trim();
+            if (input.Length == 0 || input.IndexOfAny(['\r', '\n']) >= 0 || !MailboxAddress.TryParse(input, out var mailbox))
+                throw new InvalidOperationException("An email recipient address is invalid.");
+            return mailbox.Address;
+        }
+        if ((cc?.Count ?? 0) + (bcc?.Count ?? 0) > 100)
+            throw new InvalidOperationException("Use at most 100 combined CC and BCC recipients.");
+        var to = Address(recipientEmail);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { to };
+        var copies = (cc ?? []).Select(Address).Where(seen.Add).ToList();
+        var blindCopies = (bcc ?? []).Select(Address).Where(seen.Add).ToList();
+        return (to, copies, blindCopies);
     }
 
     public async Task<long?> QueueTemplateAsync(long templateId, string recipientEmail, NotificationEvent notificationEvent)
@@ -405,7 +452,7 @@ WHERE Id=@Id AND (Status IN ('Pending','Retry') OR (EventCode IN (@ExcelEvent,@E
             {
                 correctedDelivery = row.EventCode == ExcelPayslipEvent && await IsCorrectedExcelDeliveryAsync(db, row.Id);
                 var delivery = await SendAsync(db, smtp, row, cancellationToken);
-                if(row.EventCode==RosterOfferEvent || correctedDelivery || row.EventCode==RegisterPdfEvent)acceptedOfferDelivery=delivery;
+                if(row.EventCode==RosterOfferEvent || correctedDelivery || row.EventCode==RegisterPdfEvent || row.EventCode==CommunicationRepository.MailboxSendEvent)acceptedOfferDelivery=delivery;
                 await db.ExecuteAsync("UPDATE notification_queue SET Status='Sent',SentAt=UTC_TIMESTAMP(),ErrorMessage=@Warning WHERE Id=@Id", new { row.Id, Warning = delivery.SentCopyWarning });
                 await WriteLogsAsync(db, row, "Sent", delivery.SentCopyWarning, delivery.MessageId);
                 await WriteSentCopyReceiptAsync(db, row, delivery);
@@ -636,13 +683,16 @@ LIMIT 1", new { evt.ResourceId });
         foreach (var email in ReadEmailArray(row.BccJson)) message.Bcc.Add(MailboxAddress.Parse(email));
         if (message.To.Count == 0 && message.Cc.Count == 0 && message.Bcc.Count == 0) throw new InvalidOperationException("No recipients found.");
         message.Subject = row.Subject;
-        var builder = new BodyBuilder { HtmlBody = row.BodyHtml, TextBody = StripHtml(row.BodyHtml) };
+        await ConfigureCommunicationEmailThreadAsync(db,row,message);
+        var builder = new BodyBuilder { HtmlBody = row.BodyHtml, TextBody = IncomingMailContent.PlainText(row.BodyHtml) };
         if (row.EventCode == "PAYSLIP.SEND")
             builder.Attachments.Add($"payslip-{row.ResourceId}.html", System.Text.Encoding.UTF8.GetBytes(row.BodyHtml), new ContentType("text", "html"));
         if (row.EventCode == RegisterPdfEvent)
             await AttachRegisterPayslipPdfAsync(db, row, builder);
         if (row.EventCode == RosterOfferEvent)
             await AttachReleasedOfferAsync(db,row,builder);
+        else if(row.EventCode==CommunicationRepository.MailboxSendEvent)
+            await AttachMailboxFilesAsync(db,row,builder);
         else if (row.EventCode == ExcelPayslipEvent)
             await AttachExcelPayslipPdfAsync(db, row, builder);
         else if (row.EventCode == ExcelPayslipEmailRequestPdfEvent)
@@ -656,7 +706,7 @@ LIMIT 1", new { evt.ResourceId });
 WHERE QueueId=@QueueId ORDER BY Id", new { QueueId = row.Id })).ToList();
             foreach (var attachmentId in attachmentIds)
             {
-                var (attachment, handle) = await attachmentRepository.OpenForSystemDeliveryAsync(attachmentId, cancellationToken);
+                var (attachment, handle) = await attachmentRepository.OpenForSystemDeliveryAsync(attachmentId, cancellationToken,row.Id);
                 if (attachment is null || handle is null)
                     throw new InvalidOperationException("A queued attachment is unavailable from secured storage.");
                 openHandles.Add(handle);

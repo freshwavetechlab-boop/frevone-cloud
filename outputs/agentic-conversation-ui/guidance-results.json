@@ -1,0 +1,12 @@
+{
+  "syntheticOnly": true,
+  "allInline": true,
+  "sharedRendererProbe": true,
+  "checks": [
+    "1366: actual pipeline name/code/description show same-client guidance and examples; suggestions only prefill, remain editable and require Send, with responsive composer/no routing",
+    "768: actual pipeline name/code/description show same-client guidance and examples; suggestions only prefill, remain editable and require Send, with responsive composer/no routing",
+    "390: actual pipeline name/code/description show same-client guidance and examples; suggestions only prefill, remain editable and require Send, with responsive composer/no routing",
+    "shared real question renderer has file/date/multi/review guidance with no fabricated file, selection or business mutation"
+  ],
+  "errors": []
+}

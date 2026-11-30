@@ -46,8 +46,9 @@ test('new payloads clear old employee defaults and preserve auth requester separ
   const ast = ts.createSourceFile('RecruitmentRequisitionManager.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'normalize')
   assert.ok(declaration)
-  const compiled = ts.transpileModule(declaration.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-  const normalize = new Function(`${compiled}; return normalize;`)()
+  const compiled = ts.transpileModule(declaration.getText(ast), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const exported = {}; new Function('exports', compiled)(exported)
+  const normalize = exported.normalize
   const stale = normalize({ id: 0, requestedByEmployeeId: 5174, clientId: 55 })
   assert.equal(stale.requesterUserId, null)
   assert.equal(stale.requestedByEmployeeId, null)
@@ -58,6 +59,14 @@ test('new payloads clear old employee defaults and preserve auth requester separ
   const legacy = normalize({ id: 88, requestedByEmployeeId: 5174, requesterUserId: null, clientId: 55 })
   assert.equal(legacy.requestedByEmployeeId, 5174)
   assert.equal(legacy.requesterUserId, null)
+})
+
+test('native and chat requester options share exact eligible users and only preserve saved history within its client', () => {
+  const state = snapshot([person(11), person(12), person(99, 20), person(11)])
+  assert.deepEqual(helpers.recruitmentRequesterOptions(state, 55).map(row => row.value), [11, 12])
+  assert.deepEqual(helpers.recruitmentRequesterOptions(state, 55, { clientId: 55, requesterUserId: 30, requestedByName: 'Saved inactive requester' }).at(-1), { value: 30, label: 'Saved inactive requester' })
+  assert.deepEqual(helpers.recruitmentRequesterOptions(state, 55, { clientId: 20, requesterUserId: 99 }).map(row => row.value), [11, 12])
+  assert.deepEqual(helpers.recruitmentRequesterOptions(snapshot([]), 55), [], 'the frontend must never fabricate an eligible signed-in account')
 })
 
 test('requester fetch carries explicit client and cancellation signal', async () => {

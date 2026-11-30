@@ -68,6 +68,18 @@ CREATE TABLE IF NOT EXISTS recruitment_document_roster_jds (
         && CanSeeLocation(user, nativeLocation, locations)
         && (nativeLocation is null || locations.Any(location => location.Id == nativeLocation && location.IsActive));
 
+    internal static bool CanUseDualLinkedSimpleJd(AuthUser user, int? rosterLocation, int? nativeLocation,
+        string nativeStatus, string requestStatus, string? sourceRole, string titleKey, string nativeRole, List<WorkLocation> locations) =>
+        RecruitmentPermissions.CanViewJobDescriptions(user) && rosterLocation == nativeLocation
+        && nativeStatus is ("Draft" or "Sent Back" or "Pending Approval" or "Approved")
+        && requestStatus is ("Draft" or "Sent Back" or "Pending Approval" or "Approved")
+        && CanSeeLocation(user, nativeLocation, locations)
+        && (nativeLocation is null || locations.Any(location => location.Id == nativeLocation && location.IsActive))
+        && SimpleJdLinkMatchesTitle(sourceRole, titleKey, nativeRole);
+
+    private static long SimpleJdDisplayId(SimpleJdStoredLink link) => link.Source == "Existing"
+        ? link.ExistingJobDescriptionId!.Value : link.SimpleJdId!.Value;
+
     internal static void ValidateSimpleJdSelection(IReadOnlyCollection<long>? ids, IReadOnlyDictionary<string, string>? revisions)
     {
         if (ids is null || ids.Count is < 1 or > 200 || ids.Any(id => id <= 0) || ids.Distinct().Count() != ids.Count)
@@ -81,7 +93,7 @@ CREATE TABLE IF NOT EXISTS recruitment_document_roster_jds (
         Access(user, clientId);
         await using var db = Db(); await db.OpenAsync();
         return (await ReadVisibleSimpleJdLinksAsync(db, clientId, user)).Select(link =>
-            new RecruitmentRosterSimpleJdLink(link.RosterId, link.SimpleJdId ?? link.ExistingJobDescriptionId!.Value, link.Source, link.Title)).ToList();
+            new RecruitmentRosterSimpleJdLink(link.RosterId, SimpleJdDisplayId(link), link.Source, link.Title)).ToList();
     }
 
     private static async Task<List<SimpleJdStoredLink>> ReadVisibleSimpleJdLinksAsync(MySqlConnection db, int clientId, AuthUser user, MySqlTransaction? tx = null)
@@ -93,6 +105,7 @@ CREATE TABLE IF NOT EXISTS recruitment_document_roster_jds (
 SELECT link.RosterId,link.ClientId,link.TitleKey,link.SimpleJdId,link.ExistingJobDescriptionId,
  {locationColumn} WorkLocationId,CAST(r.ValuesJson AS CHAR) ValuesJson,
  NULLIF(nativeRequest.BranchId,0) NativeWorkLocationId,(nativeRequest.Id IS NOT NULL) NativeRequestAvailable,COALESCE(native.Status,'') NativeStatus,
+ COALESCE(nativeRequest.Status,'') NativeRequestStatus,COALESCE(nativeRequest.PositionTitle,'') NativeRoleTitle,COALESCE(native.Title,'') NativeTitle,
  COALESCE(simple.Title,native.Title,'') Title,CASE WHEN link.SimpleJdId IS NOT NULL THEN 'Simple' ELSE 'Existing' END Source
 FROM recruitment_document_roster_jds link
 JOIN recruitment_document_roster r ON r.Id=link.RosterId AND r.ClientId=link.ClientId
@@ -103,10 +116,23 @@ LEFT JOIN recruitment_requisitions nativeRequest ON nativeRequest.Id=native.Requ
 WHERE link.ClientId=@ClientId ORDER BY link.RosterId
 """, new { ClientId = clientId }, tx);
         var locations = await RecruitmentAccessScope.WorkLocationsAsync(db, user, clientId, tx);
-        return links.Where(link => CanSeeLocation(user, link.WorkLocationId, locations)
-            && (link.Source == "Simple" || link.NativeRequestAvailable && CanUseExistingSimpleJd(user, link.WorkLocationId, link.NativeWorkLocationId, link.NativeStatus, locations))
-            && SimpleJdLinkMatchesTitle(ReadValues(link.ValuesJson).GetValueOrDefault("positionTitle"), link.TitleKey, link.Title))
-            .ToList();
+        var visible = new List<SimpleJdStoredLink>();
+        foreach (var link in links)
+        {
+            if (!CanSeeLocation(user, link.WorkLocationId, locations)) continue;
+            var sourceRole = ReadValues(link.ValuesJson).GetValueOrDefault("positionTitle");
+            // A setup link retains shared role identity, while its local native JD may have an edited display title.
+            if (link.SimpleJdId.HasValue && link.ExistingJobDescriptionId.HasValue && link.NativeRequestAvailable
+                && CanUseDualLinkedSimpleJd(user, link.WorkLocationId, link.NativeWorkLocationId, link.NativeStatus,
+                    link.NativeRequestStatus, sourceRole, link.TitleKey, link.NativeRoleTitle, locations))
+            {
+                link.Source = "Existing"; link.Title = link.NativeTitle; link.DisplayNativeRole = true;
+                visible.Add(link); continue;
+            }
+            if ((link.Source == "Simple" || link.NativeRequestAvailable && CanUseExistingSimpleJd(user, link.WorkLocationId, link.NativeWorkLocationId, link.NativeStatus, locations))
+                && SimpleJdLinkMatchesTitle(sourceRole, link.TitleKey, link.Title)) visible.Add(link);
+        }
+        return visible;
     }
 
     public async Task<RecruitmentRosterSimpleJd?> SimpleJdAsync(int clientId, long rosterId, AuthUser user)
@@ -116,9 +142,10 @@ WHERE link.ClientId=@ClientId ORDER BY link.RosterId
         await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
         var link = (await ReadVisibleSimpleJdLinksAsync(db, clientId, user, tx)).FirstOrDefault(row => row.RosterId == rosterId);
         if (link is null) return null;
-        var description = await LoadSimpleJdAsync(db, clientId, (link.SimpleJdId ?? link.ExistingJobDescriptionId)!.Value, link.Source, tx);
+        var description = await LoadSimpleJdAsync(db, clientId, SimpleJdDisplayId(link), link.Source, tx);
         await tx.CommitAsync();
-        return description is not null && SimpleJdLinkMatchesTitle(ReadValues(link.ValuesJson).GetValueOrDefault("positionTitle"), link.TitleKey, description.Title) ? description : null;
+        return description is not null && SimpleJdLinkMatchesTitle(ReadValues(link.ValuesJson).GetValueOrDefault("positionTitle"), link.TitleKey,
+            link.DisplayNativeRole ? link.NativeRoleTitle : description.Title) ? description : null;
     }
 
     public async Task<RecruitmentRosterSimpleJdCreated> CreateSimpleJdAsync(int clientId, long rosterId, CreateRecruitmentRosterSimpleJd request, AuthUser user)
@@ -286,6 +313,7 @@ WHERE r.ClientId=@ClientId AND r.Id IN @Ids ORDER BY r.Id{(tx is null ? "" : " F
     internal sealed class SimpleJdRosterRow { public long Id { get; set; } public int? WorkLocationId { get; set; } public string ValuesJson { get; set; } = "{}"; }
     private sealed class SimpleJdStoredRole { public long Id { get; set; } public int ClientId { get; set; } public string TitleKey { get; set; } = ""; public string Title { get; set; } = ""; public string ContentJson { get; set; } = "{}"; }
     private sealed class SimpleJdNativeRole { public long Id { get; set; } public string Title { get; set; } = ""; public int? WorkLocationId { get; set; } }
-    private sealed class SimpleJdStoredLink { public long RosterId { get; set; } public int ClientId { get; set; } public string TitleKey { get; set; } = ""; public long? SimpleJdId { get; set; } public long? ExistingJobDescriptionId { get; set; } public int? WorkLocationId { get; set; } public int? NativeWorkLocationId { get; set; } public bool NativeRequestAvailable { get; set; } public string NativeStatus { get; set; } = ""; public string ValuesJson { get; set; } = "{}"; public string Title { get; set; } = ""; public string Source { get; set; } = "Simple"; }
+    private sealed class SimpleJdStoredLink { public long RosterId { get; set; } public int ClientId { get; set; } public string TitleKey { get; set; } = ""; public long? SimpleJdId { get; set; } public long? ExistingJobDescriptionId { get; set; } public int? WorkLocationId { get; set; } public int? NativeWorkLocationId { get; set; } public bool NativeRequestAvailable { get; set; } public string NativeStatus { get; set; } = ""; public string ValuesJson { get; set; } = "{}"; public string Title { get; set; } = ""; public string Source { get; set; } = "Simple";
+        public string NativeRequestStatus { get; set; } = ""; public string NativeRoleTitle { get; set; } = ""; public string NativeTitle { get; set; } = ""; public bool DisplayNativeRole { get; set; } }
     private sealed class SimpleJdSaveResult { public int Created { get; set; } public int Reused { get; set; } public Dictionary<long, RecruitmentRosterSimpleJd> Descriptions { get; } = []; }
 }

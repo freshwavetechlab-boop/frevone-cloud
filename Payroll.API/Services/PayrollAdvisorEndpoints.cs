@@ -43,7 +43,7 @@ public static class PayrollAdvisorEndpoints
             var row = await repository.GetAsync(id.ToString(), user.Id, context.RequestAborted);
             if (row is null) return Results.NotFound();
             if (!PayrollAdvisorService.CanAccess(user, row.ClientId)) return Results.StatusCode(403);
-            try { PayrollAdvisorService.Validate(request.Snapshot); await repository.DecideAsync(row, request, user.Id); return Results.Ok(new { recorded = true, liveConfigurationChanged = false }); }
+            try { await repository.DecideAsync(row, request, user.Id); return Results.Ok(new { recorded = true, liveConfigurationChanged = false }); }
             catch (InvalidOperationException error) { return Results.BadRequest(new { error = error.Message }); }
         });
     }

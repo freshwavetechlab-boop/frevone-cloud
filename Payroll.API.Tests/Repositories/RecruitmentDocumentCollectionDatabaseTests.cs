@@ -29,7 +29,7 @@ public sealed class RecruitmentDocumentCollectionDatabaseTests
     {
         await using var f = await Fixture.CreateAsync();
         var fields = await f.Repository.GetCatalogAsync(55, f.User);
-        Assert.Equal(11, fields.Count);
+        Assert.Equal(12, fields.Count);
         var selected = new[] { new RecruitmentRequestedDocument { FieldConfigurationId = fields[0].FieldConfigurationId, Required = true }, new RecruitmentRequestedDocument { FieldConfigurationId = fields[1].FieldConfigurationId, Required = false } };
         var first = await f.LinkAsync(selected);
         Assert.Equal(first, await f.LinkAsync(selected));
@@ -43,7 +43,7 @@ public sealed class RecruitmentDocumentCollectionDatabaseTests
         Assert.NotEqual(first, second);
         Assert.Null(await f.Repository.GetPublicAsync(first));
         var open = await f.Repository.GetPublicAsync(second);
-        Assert.Equal("Open", open!.Status); Assert.Equal(2, open.Documents.Count); Assert.Equal(0, open.Documents[1].MinimumFileCount);
+        Assert.Equal("Open", open!.Status); Assert.Equal(3, open.Documents.Count); Assert.Equal(0, open.Documents[1].MinimumFileCount);
         var publicJson = JsonSerializer.Serialize(open);
         Assert.DoesNotContain("ICMR", publicJson, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("recipient", publicJson, StringComparison.OrdinalIgnoreCase);
@@ -69,10 +69,10 @@ public sealed class RecruitmentDocumentCollectionDatabaseTests
         Assert.Equal(900, Assert.Single(aadhaarFields, field => AttachmentRepository.JoiningDocumentKind(field) == "AADHAAR").AttachmentAttributeId);
         Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM attachment_field_configurations WHERE form_code='DOCUMENT_REQUEST'"));
         await f.Repository.InitializeAsync();
-        Assert.Equal(11, (await f.Repository.GetCatalogAsync(55, f.User)).Count);
+        Assert.Equal(12, (await f.Repository.GetCatalogAsync(55, f.User)).Count);
         await f.Db.ExecuteAsync("UPDATE attachment_attributes SET is_active=FALSE WHERE attribute_code='PAN_CARD' AND client_id=0");
         await f.Repository.InitializeAsync();
-        Assert.Equal(10, (await f.Repository.GetCatalogAsync(55, f.User)).Count);
+        Assert.Equal(11, (await f.Repository.GetCatalogAsync(55, f.User)).Count);
         Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT is_active FROM attachment_attributes WHERE attribute_code='PAN_CARD' AND client_id=0"));
     }
 
@@ -173,7 +173,9 @@ INSERT INTO form_fields VALUES(99,14,1,8801,TRUE,'PAN');");
             await tx.CommitAsync();
         }
         Assert.Equal(token, resent);
-        Assert.Equal("8701", Assert.Single((await f.Repository.GetPublicAsync(token))!.Documents).Id);
+        var resentDocuments = (await f.Repository.GetPublicAsync(token))!.Documents;
+        Assert.Contains(resentDocuments, document => document.Id == "8701");
+        Assert.Equal(2, resentDocuments.Count);
         await f.Repository.SubmitAsync(token, "recipient@example.com", new(), f.Files(8701), "", "", default);
         Assert.Equal(8701, await f.Db.ExecuteScalarAsync<long>("SELECT field_configuration_id FROM entity_attachments WHERE entity_type='CANDIDATE' AND entity_id=1"));
     }
@@ -210,7 +212,7 @@ INSERT INTO clients VALUES(70,'Second client','SECOND');
 INSERT INTO recruitment_open_positions VALUES(20,55,9),(21,70,10);
 INSERT INTO recruitment_candidate_applications VALUES(10,1,55,20),(11,1,70,21);
 INSERT INTO worklocations VALUES(9,55,'Posting one',TRUE),(10,70,'Posting two',TRUE);");
-        var field = (await f.Repository.GetCatalogAsync(55, f.User))[0].FieldConfigurationId;
+        var field = await f.ResumeFieldAsync();
         var selected = new[] { new RecruitmentRequestedDocument { FieldConfigurationId = field, Required = true } };
         var first = await f.LinkAsync(selected, applicationId: 10);
         await f.Repository.SubmitAsync(first, "recipient@example.com", new(), f.Files(field), "", "", default);
@@ -234,6 +236,130 @@ INSERT INTO worklocations VALUES(9,55,'Posting one',TRUE),(10,70,'Posting two',T
         Assert.Null((await f.Attachments.GetForContentAsync(firstDoc.PublicId, Viewer(55, "SelectedLocations", 99), "PREVIEW", "", "")).Attachment);
         Assert.Single(await f.Attachments.GetAttachmentsAsync("CANDIDATE", 1, Viewer(55, "SelectedLocations", 9)));
         Assert.Null((await f.Attachments.GetForContentAsync(firstDoc.PublicId, new AuthUser { Id = 0, IsActive = true }, "PREVIEW", "", "")).Attachment);
+        Assert.Equal(2, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_resumes WHERE CandidateId=1"));
+        Assert.Equal(1, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_resumes WHERE CandidateId=1 AND IsPrimary=TRUE"));
+    }
+
+    [IsolatedFact]
+    public async Task Existing_open_links_offer_one_optional_resume_without_changing_saved_mandatory_documents()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var requiredField = (await f.Repository.GetCatalogAsync(55, f.User))[0].FieldConfigurationId;
+        var token = await f.LinkAsync([new() { FieldConfigurationId = requiredField, Required = true }]);
+        var savedRequirements = await f.Db.ExecuteScalarAsync<string>("SELECT CAST(RequirementsJson AS CHAR) FROM recruitment_document_collection_requests");
+        var resumeId = await f.ResumeFieldAsync();
+        var open = (await f.Repository.GetPublicAsync(token))!;
+
+        Assert.Equal("Open", open.Status);
+        Assert.Equal(2, open.Documents.Count);
+        Assert.True(Assert.Single(open.Documents, document => document.Id == requiredField.ToString()).Required);
+        var resume = Assert.Single(open.Documents, document => document.Id == resumeId.ToString());
+        Assert.False(resume.Required);
+        Assert.Equal(0, resume.MinimumFileCount);
+        Assert.Equal(1, resume.MaximumFileCount);
+        Assert.Contains("pdf", resume.AllowedExtensions);
+        Assert.Contains("doc", resume.AllowedExtensions);
+        Assert.Contains("docx", resume.AllowedExtensions);
+        Assert.Equal(savedRequirements, await f.Db.ExecuteScalarAsync<string>("SELECT CAST(RequirementsJson AS CHAR) FROM recruitment_document_collection_requests"));
+
+        // Existing recipients can still complete their originally requested documents without a resume.
+        Assert.False((await f.Repository.SubmitAsync(token, "recipient@example.com", new(), f.Files(requiredField), "", "", default))!.AlreadySubmitted);
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_resumes"));
+    }
+
+    [IsolatedFact]
+    public async Task Optional_resume_registers_the_same_candidate_attachment_without_an_application_or_profile_changes()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var requiredField = (await f.Repository.GetCatalogAsync(55, f.User))[0].FieldConfigurationId;
+        var token = await f.LinkAsync([new() { FieldConfigurationId = requiredField, Required = true }]);
+        var resumeField = await f.ResumeFieldAsync();
+        var files = f.Files(requiredField); files.Add(f.File(resumeField));
+        await Assert.ThrowsAsync<RecruitmentDocumentCollectionValidationException>(() =>
+            f.Repository.SubmitAsync(token, "another@example.com", new(), files, "", "", default));
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_resumes"));
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM entity_attachments"));
+
+        Assert.False((await f.Repository.SubmitAsync(token, "recipient@example.com", new(), files, "", "", default))!.AlreadySubmitted);
+        var registered = await f.Db.QuerySingleAsync<(long CandidateId, string PublicId, bool IsPrimary, string ParsingStatus, long AttachmentId)>(@"
+SELECT resume.CandidateId,CAST(resume.AttachmentPublicId AS CHAR) PublicId,resume.IsPrimary,resume.ParsingStatus,attachment.id AttachmentId
+FROM recruitment_candidate_resumes resume JOIN entity_attachments attachment ON attachment.public_id=resume.AttachmentPublicId
+WHERE attachment.field_configuration_id=@FieldId", new { FieldId = resumeField });
+        Assert.Equal(1, registered.CandidateId);
+        Assert.True(registered.IsPrimary);
+        Assert.Equal("NeedsReview", registered.ParsingStatus);
+        Assert.Equal(1, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_document_collection_files WHERE AttachmentId=@Id", new { Id = registered.AttachmentId }));
+        Assert.Equal(2, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM entity_attachments"));
+        Assert.Equal(2, Directory.GetFiles(f.UploadRoot, "*", SearchOption.AllDirectories).Length);
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_applications"));
+        var profile = await f.Db.QuerySingleAsync<(string FirstName, string LastName, string Email, string Phone)>("SELECT FirstName,LastName,Email,Phone FROM recruitment_candidates WHERE Id=1");
+        Assert.Equal(("Synthetic", "Recipient", "recipient@example.com", "9000000000"), profile);
+    }
+
+    [IsolatedFact]
+    public async Task Concurrent_resume_submission_and_completed_retries_keep_one_file_and_one_resume_record()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var resumeField = await f.ResumeFieldAsync();
+        var token = await f.LinkAsync([new() { FieldConfigurationId = resumeField, Required = false }]);
+        Assert.Single((await f.Repository.GetPublicAsync(token))!.Documents);
+        var submissions = await Task.WhenAll(
+            f.Repository.SubmitAsync(token, "recipient@example.com", new(), f.Files(resumeField), "", "", default),
+            f.Repository.SubmitAsync(token, "recipient@example.com", new(), f.Files(resumeField), "", "", default));
+        Assert.Single(submissions, result => result!.AlreadySubmitted);
+        Assert.Single(submissions, result => !result!.AlreadySubmitted);
+        Assert.True((await f.Repository.SubmitAsync(token, "", new(), new FormFileCollection(), "", "", default))!.AlreadySubmitted);
+        Assert.Equal(1, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_resumes"));
+        Assert.Equal(1, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM entity_attachments"));
+        Assert.Equal(1, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_document_collection_files"));
+        Assert.Single(Directory.GetFiles(f.UploadRoot, "*", SearchOption.AllDirectories));
+    }
+
+    [IsolatedFact]
+    public async Task Resume_registration_failure_rolls_back_documents_link_completion_and_staged_bytes_then_allows_retry()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var requiredField = (await f.Repository.GetCatalogAsync(55, f.User))[0].FieldConfigurationId;
+        var resumeField = await f.ResumeFieldAsync();
+        var token = await f.LinkAsync([new() { FieldConfigurationId = requiredField, Required = true }]);
+        await f.Db.ExecuteAsync(@"CREATE TRIGGER reject_resume_fixture BEFORE INSERT ON recruitment_candidate_resumes
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic resume registration failure'");
+        var files = f.Files(requiredField); files.Add(f.File(resumeField));
+        await Assert.ThrowsAnyAsync<Exception>(() => f.Repository.SubmitAsync(token, "recipient@example.com", new(), files, "", "", default));
+        Assert.Equal("Open", (await f.Repository.GetPublicAsync(token))!.Status);
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_resumes"));
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM entity_attachments"));
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_document_collection_files"));
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM person_activity_events WHERE EventType='OFFER_DOCUMENTS_SUBMITTED'"));
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM attachment_audit_logs WHERE action='EXTERNAL_DOCUMENT_UPLOAD'"));
+        Assert.Empty(Directory.GetFiles(f.UploadRoot, "*", SearchOption.AllDirectories));
+
+        await f.Db.ExecuteAsync("DROP TRIGGER reject_resume_fixture");
+        var retryFiles = f.Files(requiredField); retryFiles.Add(f.File(resumeField));
+        Assert.False((await f.Repository.SubmitAsync(token, "recipient@example.com", new(), retryFiles, "", "", default))!.AlreadySubmitted);
+        Assert.Equal(1, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_resumes"));
+        Assert.Equal(2, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM entity_attachments"));
+    }
+
+    [IsolatedFact]
+    public async Task Resume_collection_respects_revoked_consent_and_expired_retention_without_consuming_the_link()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var resumeField = await f.ResumeFieldAsync();
+        var token = await f.LinkAsync([new() { FieldConfigurationId = resumeField, Required = false }]);
+        foreach (var revoked in new[] { true, false })
+        {
+            await f.Db.ExecuteAsync("UPDATE recruitment_candidates SET ConsentStatus=@Consent,RetentionUntil=@Retention WHERE Id=1",
+                new { Consent = revoked ? "Revoked" : "Granted", Retention = revoked ? (DateTime?)null : DateTime.UtcNow.AddDays(-1) });
+            await Assert.ThrowsAsync<RecruitmentDocumentCollectionValidationException>(() =>
+                f.Repository.SubmitAsync(token, "recipient@example.com", new(), f.Files(resumeField), "", "", default));
+            Assert.Equal("Open", (await f.Repository.GetPublicAsync(token))!.Status);
+            Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_resumes"));
+            Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM entity_attachments"));
+            Assert.Empty(f.StoredFiles);
+        }
+        await f.Db.ExecuteAsync("UPDATE recruitment_candidates SET ConsentStatus='Granted',RetentionUntil=NULL WHERE Id=1");
+        Assert.False((await f.Repository.SubmitAsync(token, "recipient@example.com", new(), f.Files(resumeField), "", "", default))!.AlreadySubmitted);
     }
 
     private sealed class Fixture(MySqlConnection owner, MySqlConnection db, string name, string folder, RecruitmentDocumentCollectionRepository repository, AttachmentRepository attachments) : IAsyncDisposable
@@ -242,6 +368,7 @@ INSERT INTO worklocations VALUES(9,55,'Posting one',TRUE),(10,70,'Posting two',T
         public RecruitmentDocumentCollectionRepository Repository => repository;
         public AttachmentRepository Attachments => attachments;
         public string UploadRoot => Path.Combine(folder, "uploads");
+        public string[] StoredFiles => Directory.Exists(UploadRoot) ? Directory.GetFiles(UploadRoot, "*", SearchOption.AllDirectories) : [];
         public AuthUser User { get; } = new() { Id = 1, IsActive = true, ClientAccessMode = "Selected", AssignedClientIds = [55], Permissions = ["recruitment.offer.manage"] };
         internal static async Task<Fixture> CreateAsync(bool seedLegacyJoiningDocuments = false)
         {
@@ -263,8 +390,16 @@ INSERT INTO worklocations VALUES(9,55,'Posting one',TRUE),(10,70,'Posting two',T
             await attachments.InitializeAsync();
             await db.ExecuteAsync(@"
 CREATE TABLE clients(Id INT PRIMARY KEY,Name VARCHAR(180),Code VARCHAR(80)); INSERT INTO clients VALUES(55,'ICMR','ICMR');
-CREATE TABLE recruitment_candidates(Id BIGINT PRIMARY KEY,ClientId INT NOT NULL,EmployeeId INT NULL); INSERT INTO recruitment_candidates VALUES(1,55,NULL);
+CREATE TABLE recruitment_candidates(Id BIGINT PRIMARY KEY,ClientId INT NOT NULL,EmployeeId INT NULL,
+FirstName VARCHAR(120) NOT NULL DEFAULT '',LastName VARCHAR(120) NOT NULL DEFAULT '',Email VARCHAR(180) NOT NULL DEFAULT '',Phone VARCHAR(40) NOT NULL DEFAULT '',
+ConsentStatus VARCHAR(30) NOT NULL DEFAULT 'Granted',RetentionUntil DATETIME NULL);
+INSERT INTO recruitment_candidates(Id,ClientId,EmployeeId,FirstName,LastName,Email,Phone) VALUES(1,55,NULL,'Synthetic','Recipient','recipient@example.com','9000000000');
 CREATE TABLE recruitment_candidate_applications(Id BIGINT PRIMARY KEY,CandidateId BIGINT,ClientId INT,PositionId BIGINT);
+CREATE TABLE recruitment_candidate_resumes(
+Id BIGINT PRIMARY KEY AUTO_INCREMENT,CandidateId BIGINT NOT NULL,AttachmentPublicId CHAR(36) NOT NULL,VersionNumber INT NOT NULL DEFAULT 1,
+IsPrimary BOOLEAN NOT NULL DEFAULT TRUE,ParsingStatus VARCHAR(40) NOT NULL DEFAULT 'Pending',ParsedText LONGTEXT NULL,ParsedJson JSON NOT NULL,
+ParserName VARCHAR(100) NOT NULL DEFAULT '',ParserVersion VARCHAR(50) NOT NULL DEFAULT '',ParsedAt DATETIME NULL,ParsingError VARCHAR(1000) NOT NULL DEFAULT '',
+CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE KEY UX_recruitment_candidate_resume_attachment(AttachmentPublicId),INDEX IX_recruitment_candidate_resume(CandidateId,IsPrimary,CreatedAt));
 CREATE TABLE recruitment_open_positions(Id BIGINT PRIMARY KEY,ClientId INT,BranchId INT);
 CREATE TABLE worklocations(Id INT PRIMARY KEY,ClientId INT,Name VARCHAR(80),IsActive BOOLEAN);
 CREATE TABLE authusers(Id INT PRIMARY KEY,DisplayName VARCHAR(80),Email VARCHAR(100));
@@ -304,6 +439,9 @@ SELECT '00000000-0000-0000-0000-000000000001',20,901,8701,id,'EMPLOYEE',42,'proo
             await tx.CommitAsync(); return token;
         }
         public FormFileCollection Files(long id) => [File(id)];
+        public async Task<long> ResumeFieldAsync() => Assert.Single(
+            await AttachmentRepository.LoadJoiningDocumentConfigurationsAsync(db, null, 55),
+            field => AttachmentRepository.JoiningDocumentKind(field) == "RESUME").Id;
         public IFormFile File(long id)
         {
             var bytes = Encoding.ASCII.GetBytes("%PDF-1.4\nsynthetic joining document\n%%EOF");

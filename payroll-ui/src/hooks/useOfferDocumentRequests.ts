@@ -14,12 +14,13 @@ export function useOfferDocumentRequests(clientId: number, enabled = true) {
     void getOfferDocumentRequestFields(clientId).then(result => {
       if (!active) return
       const items = result.data?.items
-      if (!result.ok || !Array.isArray(items) || items.some(item => !Number.isSafeInteger(item.fieldConfigurationId) || item.fieldConfigurationId <= 0 || typeof item.label !== 'string')
+      if (!result.ok || !Array.isArray(items) || items.some(item => !Number.isSafeInteger(item.fieldConfigurationId) || item.fieldConfigurationId <= 0 || typeof item.label !== 'string'
+        || item.defaultRequired !== undefined && typeof item.defaultRequired !== 'boolean')
         || new Set(items.map(item => item.fieldConfigurationId)).size !== items.length) {
         setError(result.error || 'Unable to load the requested documents. Please try again.'); return
       }
       setFields(items)
-      setDocumentRequests(items.map(item => ({ fieldConfigurationId: item.fieldConfigurationId, required: true })))
+      setDocumentRequests(items.map(item => ({ fieldConfigurationId: item.fieldConfigurationId, required: item.defaultRequired ?? true })))
       setLoadedClientId(clientId)
       if (!items.length) setError('No requestable documents are configured. Add the document fields before emailing offers.')
     }).catch(() => { if (active) setError('Unable to load the requested documents. Please try again.') })

@@ -1,0 +1,28 @@
+.recruitment-agentic-drawer.is-conversation .ant-drawer-body { display: flex; padding: 0; min-height: 0; overflow: hidden; }
+.recruitment-agentic-drawer.is-conversation .ant-drawer-content { min-height: 0; }
+.recruitment-agentic-drawer.is-conversation .recruitment-agentic-footer > span { min-width: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.recruitment-agentic-drawer.is-conversation .recruitment-agentic-footer .ant-tag { white-space: normal; margin: 0; }
+.recruitment-agentic-guide { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.recruitment-agentic-guide h3, .recruitment-agentic-guide p { margin: 0; }
+.recruitment-agentic-guide > p { color: var(--text-secondary, #69778d); }
+.recruitment-agentic-guide .ant-select { width: 100%; }
+.recruitment-agentic-tasks { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.recruitment-agentic-tasks > button { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 10px; text-align: left; padding: 15px; color: inherit; background: var(--card-bg, #fff); border: 1px solid var(--border-color, #e1ddee); border-radius: 10px; cursor: pointer; }
+.recruitment-agentic-tasks > button:hover, .recruitment-agentic-tasks > button:focus-visible { border-color: var(--primary-color, #754bff); background: var(--primary-bg, #f8f5ff); outline: 2px solid transparent; }
+.recruitment-agentic-tasks > button > span:first-child { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.recruitment-agentic-tasks > button small { color: var(--text-secondary, #69778d); grid-column: 1; line-height: 1.5; }
+.recruitment-agentic-tasks > button > .anticon { grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--primary-color, #754bff); }
+.recruitment-agentic-footer, .recruitment-agentic-choice-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.recruitment-agentic-footer { font-size: 12px; }.recruitment-agentic-footer > span { overflow-wrap: anywhere; }
+.recruitment-agentic-receipts { border-top: 1px solid #e1ddee; padding-top: 12px; font-size: 12px; }.recruitment-agentic-receipts p { margin-top: 8px; }
+@media (max-width: 560px) { .recruitment-agentic-drawer .ant-drawer-header { padding: 14px 12px; } }
+.agentic-conversation-actions { display:flex; gap:7px; flex-wrap:wrap; }
+.agentic-conversation-shell { display:flex; flex:1; min-width:0; min-height:0; }
+.agentic-conversation-main { display:flex; flex:1; min-width:0; min-height:0; }
+.agentic-conversation-history { display:flex; flex-direction:column; gap:8px; width:220px; flex:none; padding:16px 12px; border-right:1px solid var(--border,#e9e7fc); overflow:auto; background:var(--primary-bg,#f8f5ff); }
+.agentic-conversation-history > strong { font-size:12px; padding:4px; }
+.agentic-conversation-history > button { display:flex; flex-direction:column; gap:5px; text-align:left; background:var(--card-bg,#fff); border:1px solid var(--border,#e9e7fc); border-radius:9px; padding:10px; color:inherit; cursor:pointer; overflow-wrap:anywhere; }
+.agentic-conversation-history > button[aria-current=true] { border-color:var(--primary-color,#754bff); }
+.agentic-conversation-history small { font-size:10px; color:var(--text-secondary,#77728c); }
+.agentic-resume-draft { padding:24px; font-size:14px; }
+@media(max-width:600px) { .agentic-conversation-shell.has-history { flex-direction:column; }.agentic-conversation-history { width:100%; max-height:200px; box-sizing:border-box; border-right:0; border-bottom:1px solid var(--border,#e9e7fc); }.agentic-conversation-actions .ant-btn { font-size:11px; } }

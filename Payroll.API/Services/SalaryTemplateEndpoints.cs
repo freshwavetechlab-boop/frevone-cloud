@@ -27,7 +27,7 @@ public static class SalaryTemplateEndpoints
             if (!canAccessClient(context, clientId) || !PayrollAdvisorService.CanAccess(currentUser(context), clientId)) return Results.StatusCode(403);
             try
             {
-                var saved = await repository.UpdateClientSalaryTemplateAsync(clientId, templateId, request);
+                var saved = await repository.UpdateClientSalaryTemplateAsync(clientId, templateId, request, currentUser(context));
                 return saved is null ? Results.NotFound() : Results.Ok(saved);
             }
             catch (System.Data.DBConcurrencyException error) { return Results.Conflict(new { error = error.Message }); }

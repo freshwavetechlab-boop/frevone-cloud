@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons'
 import { Badge, Button, Card, Checkbox, Drawer, Empty, Form, Input, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
 import { useAuthSession } from './AuthGate'
+import { useRecruitmentAgenticTask } from './agentic/RecruitmentAgenticContext'
 import { deleteApplication } from '../services/recruitmentTalentService'
 import {
   getRecruitmentApplicationStageHistory, getRecruitmentApplicationTransitions, getRecruitmentPipelineTargets, getRecruitmentPipelineBoard, getRecruitmentWorkLocations,
@@ -27,6 +28,7 @@ import { matchesRecruitmentWorkLocation, recruitmentWorkLocationLabel } from '..
 import type { RecruitmentPipelineDisplayMode } from '../types/recruitmentPipelineView'
 import { recruitmentPipelineDisplayOptions, recruitmentPipelineDisplayStorageKey } from '../types/recruitmentPipelineView'
 import { usePipelineScroller } from '../utils/usePipelineScroller'
+import { usePipelineClock } from '../utils/usePipelineClock'
 import DataTable from './DataTable'
 import RecruitmentCandidateActionManager from './RecruitmentCandidateActionManager'
 import RecruitmentProcessDocumentPanel from './RecruitmentProcessDocumentPanel'
@@ -94,9 +96,13 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
     onDisplayModeChange?.(mode)
   }
   const [loadedAt, setLoadedAt] = useState(Date.now())
-  const [tick, setTick] = useState(Date.now())
+  // Only an active SLA filter needs to re-evaluate the board on clock changes.
+  // Live labels subscribe separately, leaving large cards/tables untouched.
+  const tick = usePipelineClock(slaFilter !== 'All')
   const [transitions, setTransitions] = useState<Record<number, RecruitmentPipelineTransition[]>>({})
   const [transitionDraft, setTransitionDraft] = useState<TransitionDraft | null>(null)
+  const [transitionSaving, setTransitionSaving] = useState(false)
+  const transitionInFlight = useRef(false)
   const [pauseDraft, setPauseDraft] = useState<PauseDraft | null>(null)
   const [recoveryDraft, setRecoveryDraft] = useState<RecoveryDraft | null>(null)
   const [selectedRecoveryIds, setSelectedRecoveryIds] = useState<Record<number, number[]>>({})
@@ -106,10 +112,10 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
   const [historyRows, setHistoryRows] = useState<RecruitmentApplicationStageTimelineItem[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const historyRequest = useRef(0)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const boardRequest = useRef(0)
   const targetsRequest = useRef(0)
-  const pipelineScroller = usePipelineScroller<HTMLDivElement>()
+  const pipelineScroller = usePipelineScroller<HTMLDivElement>({ pageScrollsVertically: viewMode === 'both' })
 
   const loadTargets = useCallback(async (preferredPositionId = 0, preferredPostingId = 0) => {
     const requestId = ++targetsRequest.current
@@ -150,16 +156,12 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
     void getRecruitmentWorkLocations(clientId).then(rows => {
       if (!active) return
       setWorkLocations(rows)
-      if (localWorkLocationId && !rows.some(row => row.id === localWorkLocationId)) setLocalWorkLocationId(0)
+      setLocalWorkLocationId(current => current && !rows.some(row => row.id === current) ? 0 : current)
     })
     return () => { active = false }
-  }, [clientId, suppliedWorkLocationId, localWorkLocationId])
+  }, [clientId, suppliedWorkLocationId])
   useEffect(() => { if (suppliedPositionId) setPositionId(suppliedPositionId) }, [suppliedPositionId])
   useEffect(() => { if (positionId) void loadBoard(positionId, postingId || undefined) }, [positionId, postingId, workLocationId])
-  useEffect(() => {
-    const id = window.setInterval(() => setTick(Date.now()), 1000)
-    return () => window.clearInterval(id)
-  }, [])
   useEffect(() => {
     if (displayMode === undefined) window.localStorage.setItem(recruitmentPipelineDisplayStorageKey, internalViewMode)
   }, [displayMode, internalViewMode])
@@ -173,9 +175,9 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
       if (requestId !== boardRequest.current) return
       setBoard(next ?? null)
       setLoadedAt(Date.now())
-      setTick(Date.now())
       setTransitions({})
       setSelectedRecoveryIds({})
+      return next
     } finally {
       if (requestId === boardRequest.current) setLoading(false)
     }
@@ -268,12 +270,19 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
     setTransitions(current => ({ ...current, [applicationId]: rows }))
   }
   const performTransition = async () => {
-    if (!transitionDraft) return
-    const response = await transitionRecruitmentApplication(transitionDraft.card.applicationId, transitionDraft.transition.id, transitionDraft.reason)
-    if (!response.ok) return
-    message.success(response.data?.message || `${transitionDraft.card.candidateName} moved successfully.`)
-    setTransitionDraft(null)
-    await loadBoard(positionId, postingId || undefined)
+    if (!transitionDraft || transitionInFlight.current) return
+    transitionInFlight.current = true; setTransitionSaving(true)
+    try {
+      const response = await transitionRecruitmentApplication(transitionDraft.card.applicationId, transitionDraft.transition.id, transitionDraft.reason)
+      if (!response.ok) return
+      message.success(response.data?.message || `${transitionDraft.card.candidateName} moved successfully.`)
+      setTransitionDraft(null)
+      agenticPipeline.complete(response.data?.message || `Candidate stage request saved${response.data?.status ? ` (${response.data.status})` : ''}.`, {
+        candidateId: transitionDraft.card.candidateId, applicationId: transitionDraft.card.applicationId,
+        positionId: transitionDraft.card.positionId || positionId,
+      }, { suggestNext: response.data?.status !== 'Pending Approval' && !activeLanes.find(lane => lane.stageId === transitionDraft.transition.toStageId)?.isTerminal })
+      await loadBoard(positionId, postingId || undefined)
+    } finally { transitionInFlight.current = false; setTransitionSaving(false) }
   }
   const pauseApplication = async () => {
     if (!pauseDraft?.reason.trim()) return
@@ -335,6 +344,30 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
   }
   const hasAssignedPipeline = Boolean(board?.pipelineVersionId && board.lanes.length) || (!positionId && !postingId && templateLanes.length > 0)
   const templatePipeline = clientPipelineLanes.find(lane => lane.cardScope === 'Application')
+  const agenticPipeline = useRecruitmentAgenticTask({ id: 'candidate-journey', clientId, ready: !loading && !transitionSaving,
+    run: async context => {
+      const scoped = pipelineTargets.filter(item => item.clientId === clientId)
+      const preferred = context.positionId ? scoped.find(item => item.positionId === context.positionId && !item.postingId) : undefined
+      const targetKey = preferred?.key ?? await agenticPipeline.choose({ title: 'Which position should we review?', choices: scoped.map(item => ({ value: item.key, label: item.label })) })
+      if (targetKey == null) return agenticPipeline.cancel()
+      const target = scoped.find(item => item.key === targetKey)
+      if (!target) throw new Error('This position is no longer available for the selected client.')
+      const selectedBoard = target.positionId === positionId && target.postingId === postingId && board ? board : await loadBoard(target.positionId, target.postingId || undefined)
+      if (!selectedBoard || selectedBoard.clientId !== clientId) throw new Error('The selected candidate pipeline could not be loaded.')
+      if (target.positionId !== positionId || target.postingId !== postingId) chooseTarget(target.key)
+      const cards = selectedBoard.lanes.flatMap(lane => lane.applications)
+      const matched = context.applicationId ? cards.find(card => card.applicationId === context.applicationId) : undefined
+      const candidateChoice = matched?.applicationId ?? await agenticPipeline.choose({ title: 'Which candidate should move to the next stage?', choices: cards.map(card => ({ value: card.applicationId, label: `${card.candidateName} · ${card.applicationCode}` })) })
+      if (candidateChoice == null) return agenticPipeline.cancel()
+      const card = cards.find(item => item.applicationId === Number(candidateChoice))
+      if (!card) throw new Error('This application is no longer available in the selected pipeline.')
+      const allowed = await getRecruitmentApplicationTransitions(card.applicationId)
+      const choice = await agenticPipeline.choose({ title: 'Which configured action should we review?', description: 'The existing confirmation will show the required reason and approval flow.', choices: allowed.map(item => ({ value: item.id, label: item.actionLabel })) })
+      if (choice == null) return agenticPipeline.cancel()
+      const transition = allowed.find(item => item.id === Number(choice))
+      if (transition) setTransitionDraft({ card, transition, reason: '' })
+    },
+  })
 
   return <section className="orchestration-shell" data-testid="recruitment-hiring-pipeline">
     {!embedded && <div className="orchestration-toolbar">
@@ -357,7 +390,7 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
         <div className="pipeline-board-column-body">
           {isRecoveryLane(lane) && !!lane.applications.length && <div className="pipeline-recovery-toolbar"><Checkbox indeterminate={(selectedRecoveryIds[lane.stageId]?.length ?? 0) > 0 && (selectedRecoveryIds[lane.stageId]?.length ?? 0) < lane.applications.length} checked={(selectedRecoveryIds[lane.stageId]?.length ?? 0) === lane.applications.length} onChange={event => setSelectedRecoveryIds(current => ({ ...current, [lane.stageId]: event.target.checked ? lane.applications.map(card => card.applicationId) : [] }))}>Select all</Checkbox><Button data-testid={`pipeline-return-selected-${lane.stageCode}`} size="small" icon={<RollbackOutlined />} loading={recoveryLoading} disabled={!(selectedRecoveryIds[lane.stageId]?.length)} onClick={() => void openRecovery(lane)}>Return selected</Button></div>}
           {!lane.applications.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No candidates" />}
-          {lane.applications.map(card => <CandidateCard key={card.applicationId} lane={lane} card={card} elapsedSinceLoad={elapsedSinceLoad} transitions={transitions[card.applicationId] ?? []} recoverySelected={(selectedRecoveryIds[lane.stageId] ?? []).includes(card.applicationId)} onRecoverySelected={isRecoveryLane(lane) ? selected => toggleRecoverySelection(lane, card.applicationId, selected) : undefined} onLoadTransitions={() => void loadTransitions(card.applicationId)} onOpen={onOpenCandidate ? () => onOpenCandidate(card.candidateId, card.applicationId) : undefined} onHistory={() => void openHistory(card)} onSchedule={onScheduleInterview && lane.stageType === 'Interview' ? () => onScheduleInterview(card.applicationId) : undefined} onDocuments={lane.processDocumentRequirements?.length ? () => setDocumentDraft({ lane, card }) : undefined} onDelete={canDelete ? () => void removeApplication(card) : undefined} onPause={() => setPauseDraft({ card, reason: '' })} onResume={() => void resumeApplication(card)} onTransition={transition => setTransitionDraft({ card, transition, reason: '' })} />)}
+          {lane.applications.map(card => <CandidateCard key={card.applicationId} lane={lane} card={card} loadedAt={loadedAt} transitions={transitions[card.applicationId] ?? []} recoverySelected={(selectedRecoveryIds[lane.stageId] ?? []).includes(card.applicationId)} onRecoverySelected={isRecoveryLane(lane) ? selected => toggleRecoverySelection(lane, card.applicationId, selected) : undefined} onLoadTransitions={() => void loadTransitions(card.applicationId)} onOpen={onOpenCandidate ? () => onOpenCandidate(card.candidateId, card.applicationId) : undefined} onHistory={() => void openHistory(card)} onSchedule={onScheduleInterview && lane.stageType === 'Interview' ? () => onScheduleInterview(card.applicationId) : undefined} onDocuments={lane.processDocumentRequirements?.length ? () => setDocumentDraft({ lane, card }) : undefined} onDelete={canDelete ? () => void removeApplication(card) : undefined} onPause={() => setPauseDraft({ card, reason: '' })} onResume={() => void resumeApplication(card)} onTransition={transition => setTransitionDraft({ card, transition, reason: '' })} />)}
         </div>
       </section>)}</div></div>}
       {viewMode !== 'pipeline' && <Card size="small" className="pipeline-table-view" data-testid="pipeline-table-view"><DataTable fillHeight hideSearch
@@ -373,8 +406,8 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
           { key: 'owner', label: 'Responsible team', width: '170px', value: row => pipelineStageOwnership(row.lane).label },
           { key: 'ats', label: 'ATS score', width: '100px', value: row => recruitmentEligibility(row.card).showScore ? row.card.atsScore ?? '' : recruitmentEligibility(row.card).label, render: row => <RecruitmentEligibilityBadge row={row.card} showScore /> },
           { key: 'interview', label: 'Interview score', width: '120px', value: row => row.card.interviewScore ?? '', render: row => row.card.interviewScore == null ? '-' : `${row.card.interviewScore.toFixed(1)} / 100` },
-          { key: 'sla', label: 'SLA', width: '160px', value: row => `${row.sla.label} ${row.sla.clock}`, render: row => <Tag className={`sla-chip ${row.sla.className}`}>{row.sla.label}: {row.sla.clock}</Tag> },
-          { key: 'timeInStage', label: 'Time in stage', width: '145px', value: row => row.liveElapsed, render: row => formatClock(row.liveElapsed * 1000) },
+          { key: 'sla', label: 'SLA', width: '160px', value: row => { const sla = slaState(row.lane, row.card, elapsedAt(loadedAt)); return `${sla.label} ${sla.clock}` }, render: row => <CandidateSlaClock lane={row.lane} card={row.card} loadedAt={loadedAt} /> },
+          { key: 'timeInStage', label: 'Time in stage', width: '145px', value: row => row.card.elapsedSeconds + (row.card.stageStatus === 'Paused' ? 0 : elapsedAt(loadedAt)), render: row => <CandidateElapsedClock card={row.card} loadedAt={loadedAt} /> },
           { key: 'status', label: 'Status', width: '110px', value: row => row.card.stageStatus },
           { key: 'entered', label: 'Entered', width: '170px', value: row => row.card.enteredAtUtc, render: row => new Date(row.card.enteredAtUtc).toLocaleString('en-IN') },
           { key: 'actions', label: 'Actions', width: '390px', sortable: false, filterable: false, render: row => <Space className="pipeline-table-actions" size={4} wrap>
@@ -382,7 +415,7 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
             <Button size="small" icon={<HistoryOutlined />} onClick={() => void openHistory(row.card)}>History</Button>
             {onScheduleInterview && row.lane.stageType === 'Interview' && <Button size="small" icon={<CalendarOutlined />} onClick={() => onScheduleInterview(row.card.applicationId)}>Schedule</Button>}
             {!!row.lane.processDocumentRequirements?.length && <Button size="small" icon={<FileProtectOutlined />} onClick={() => setDocumentDraft({ lane: row.lane, card: row.card })}>Documents</Button>}
-            <RecruitmentNegotiationAction applicationId={row.card.applicationId} onSaved={() => loadBoard(positionId, postingId || undefined)} />
+            <RecruitmentNegotiationAction applicationId={row.card.applicationId} onSaved={async () => { await loadBoard(positionId, postingId || undefined) }} />
             <RecruitmentCandidateActionManager applicationId={row.card.applicationId} candidateName={row.card.candidateName} stageName={row.lane.stageName} stageType={row.lane.stageType} />
             {isRecoveryLane(row.lane) && <Button size="small" icon={<RollbackOutlined />} loading={recoveryLoading} onClick={() => void openRecovery(row.lane, [row.card])}>Return</Button>}
             {row.card.stageStatus === 'Paused' ? <Button size="small" icon={<PlayCircleOutlined />} onClick={() => void resumeApplication(row.card)}>Resume</Button> : row.lane.allowPause && <Button size="small" icon={<PauseCircleOutlined />} onClick={() => setPauseDraft({ card: row.card, reason: '' })}>Pause SLA</Button>}
@@ -393,7 +426,7 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
       /></Card>}
       </div>
     </>}
-    <Modal open={!!transitionDraft} title={transitionDraft ? `${transitionDraft.transition.actionLabel}: ${transitionDraft.card.candidateName}` : 'Move candidate'} onCancel={() => setTransitionDraft(null)} onOk={() => void performTransition()} okButtonProps={{ disabled: Boolean(transitionDraft?.transition.requiresReason && !transitionDraft.reason.trim()) }}>
+    <Modal open={!!transitionDraft} title={transitionDraft ? `${transitionDraft.transition.actionLabel}: ${transitionDraft.card.candidateName}` : 'Move candidate'} confirmLoading={transitionSaving} onCancel={() => { if (!transitionSaving) { setTransitionDraft(null); agenticPipeline.cancel() } }} onOk={() => void performTransition()} okButtonProps={{ disabled: Boolean(transitionDraft?.transition.requiresReason && !transitionDraft.reason.trim()) }}>
       {transitionDraft && <Form layout="vertical"><p>This controlled action is audit logged. A mapped approval workflow starts automatically.</p><Form.Item label="Reason / note" required={transitionDraft.transition.requiresReason}><Input.TextArea rows={4} value={transitionDraft.reason} onChange={event => setTransitionDraft({ ...transitionDraft, reason: event.target.value })} placeholder="Add a clear decision note." /></Form.Item></Form>}
     </Modal>
     <Modal open={!!pauseDraft} title={pauseDraft ? `Pause SLA: ${pauseDraft.card.candidateName}` : 'Pause pipeline SLA'} onCancel={() => setPauseDraft(null)} onOk={() => void pauseApplication()} okText="Pause SLA" okButtonProps={{ disabled: !pauseDraft?.reason.trim() }}>
@@ -406,15 +439,15 @@ export default function RecruitmentPipelineBoard({ availableClients, initialClie
       {documentDraft && board && <RecruitmentProcessDocumentPanel clientId={board.clientId} applicationId={documentDraft.card.applicationId} pipelineStageId={documentDraft.lane.stageId} requirements={documentDraft.lane.processDocumentRequirements ?? []} title="Candidate MoM, score annexure, proposal and joining documents" />}
     </Drawer>
     <Drawer data-testid="candidate-stage-history" open={!!historyCard} width="min(860px, 96vw)" title={historyCard ? `${historyCard.candidateName} · stage history` : 'Stage history'} onClose={() => { historyRequest.current += 1; setHistoryCard(null) }}>
-      {historyLoading ? <Card loading /> : !historyRows.length ? <Empty description="No stage history recorded." /> : <RecruitmentJourneyPath visits={historyRows} renderDetails={row => <div><p>{formatClock(row.activeDurationSeconds * 1000)} active{row.pausedDurationSeconds > 0 ? ` · ${formatClock(row.pausedDurationSeconds * 1000)} paused` : ''}</p>{row.outcomeCode && <Tag>{row.outcomeCode.replaceAll('_', ' ')}</Tag>}{row.isSlaBreached && <Tag color="orange">Stage SLA breached</Tag>}{row.reason && <p>{row.reason}</p>}{row.exitedAtUtc && <small>Exited {new Date(row.exitedAtUtc).toLocaleString('en-IN')}</small>}<small>Recorded by {row.changedByName || 'System'}</small></div>} />}
+      {historyLoading ? <Card loading /> : !historyRows.length ? <Empty description="No stage history recorded." /> : <RecruitmentJourneyPath visits={historyRows} renderDetails={row => <div><p>{formatClock(row.activeDurationSeconds * 1000)} active{row.pausedDurationSeconds > 0 ? ` · ${formatClock(row.pausedDurationSeconds * 1000)} paused` : ''}</p>{row.outcomeCode && <Tag color={row.outcomeCode === 'IMPORTED_OFFER' ? 'blue' : undefined}>{row.outcomeCode === 'IMPORTED_OFFER' ? 'Completed via bulk offer import' : row.outcomeCode.replaceAll('_', ' ')}</Tag>}{row.isSlaBreached && <Tag color="orange">Stage SLA breached</Tag>}{row.reason && <p>{row.reason}</p>}{row.exitedAtUtc && <small>Exited {new Date(row.exitedAtUtc).toLocaleString('en-IN')}</small>}<small>Recorded by {row.changedByName || 'System'}</small></div>} />}
     </Drawer>
   </section>
 }
 
-function CandidateCard({ lane, card, elapsedSinceLoad, transitions, recoverySelected, onRecoverySelected, onLoadTransitions, onOpen, onHistory, onSchedule, onDocuments, onDelete, onPause, onResume, onTransition }: {
+function CandidateCard({ lane, card, loadedAt, transitions, recoverySelected, onRecoverySelected, onLoadTransitions, onOpen, onHistory, onSchedule, onDocuments, onDelete, onPause, onResume, onTransition }: {
   lane: RecruitmentPipelineBoardLane
   card: RecruitmentPipelineBoardCard
-  elapsedSinceLoad: number
+  loadedAt: number
   transitions: RecruitmentPipelineTransition[]
   recoverySelected?: boolean
   onRecoverySelected?: (selected: boolean) => void
@@ -428,15 +461,13 @@ function CandidateCard({ lane, card, elapsedSinceLoad, transitions, recoverySele
   onResume: () => void
   onTransition: (transition: RecruitmentPipelineTransition) => void
 }) {
-  const sla = slaState(lane, card, elapsedSinceLoad)
-  const liveElapsed = card.elapsedSeconds + (card.stageStatus === 'Paused' ? 0 : elapsedSinceLoad)
   return <Card size="small" className="pipeline-card" data-testid={`pipeline-candidate-${card.applicationId}`}>
     {lane.stageType === 'Interview' && <RecruitmentInterviewRounds applicationId={card.applicationId} editable={false} onSchedule={onSchedule} />}
     {card.positionTitle && <div data-testid="candidate-job" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', marginBottom: 8 }}><strong>{card.positionTitle}</strong>{card.positionCode && <div>{card.positionCode}</div>}</div>}
     <div className={`pipeline-card-name ${onRecoverySelected ? 'has-selection' : ''}`}>{onRecoverySelected && <Checkbox aria-label={`Select ${card.candidateName} for return`} checked={recoverySelected} onChange={event => onRecoverySelected(event.target.checked)} />}<strong title={card.candidateName}>{card.candidateName}</strong><RecruitmentEligibilityBadge row={card} showScore />{card.interviewScore != null && <Tag color={card.interviewScore >= 60 ? 'green' : 'orange'}>Interview {card.interviewScore.toFixed(1)}</Tag>}</div>
     {card.workLocationName && <div className="pipeline-card-meta"><span>Work location: {card.workLocationName}</span></div>}
-    <div className="pipeline-card-meta"><span><UserOutlined /> {card.applicationCode}</span><span className="pipeline-card-email" title={card.candidateEmail}>{card.candidateEmail}</span>{lane.stageType === 'Rejected' && card.rejectedFromStageName && <span><RollbackOutlined /> Rejected after {card.rejectedFromStageName}{card.rejectedAtUtc ? ` · ${new Date(card.rejectedAtUtc).toLocaleString('en-IN')}` : ''}</span>}<span data-testid="stage-elapsed-clock"><ClockCircleOutlined /> In stage {formatClock(liveElapsed * 1000)}</span>{card.pausedDurationSeconds > 0 && <span>Paused total: {formatClock(card.pausedDurationSeconds * 1000)}</span>}<span>Status: {card.stageStatus}</span>{card.pendingBlockingActionCount > 0 && <Tag color="gold">{card.pendingBlockingActionCount} required action pending</Tag>}{card.failedActionCount > 0 && <Tag color="error">{card.failedActionCount} automation failed</Tag>}</div>
-    <div className="pipeline-card-footer"><Tag data-testid="sla-clock" className={`sla-chip ${sla.className}`}>{sla.label}: {sla.clock}</Tag><Space size={4} wrap>
+    <div className="pipeline-card-meta"><span><UserOutlined /> {card.applicationCode}</span><span className="pipeline-card-email" title={card.candidateEmail}>{card.candidateEmail}</span>{lane.stageType === 'Rejected' && card.rejectedFromStageName && <span><RollbackOutlined /> Rejected after {card.rejectedFromStageName}{card.rejectedAtUtc ? ` · ${new Date(card.rejectedAtUtc).toLocaleString('en-IN')}` : ''}</span>}<span data-testid="stage-elapsed-clock"><ClockCircleOutlined /> In stage <CandidateElapsedClock card={card} loadedAt={loadedAt} /></span>{card.pausedDurationSeconds > 0 && <span>Paused total: {formatClock(card.pausedDurationSeconds * 1000)}</span>}<span>Status: {card.stageStatus}</span>{card.pendingBlockingActionCount > 0 && <Tag color="gold">{card.pendingBlockingActionCount} required action pending</Tag>}{card.failedActionCount > 0 && <Tag color="error">{card.failedActionCount} automation failed</Tag>}</div>
+    <div className="pipeline-card-footer"><CandidateSlaClock lane={lane} card={card} loadedAt={loadedAt} testId="sla-clock" /><Space size={4} wrap>
       {onOpen && <Button size="small" onClick={onOpen}>Profile</Button>}
       <Button size="small" icon={<HistoryOutlined />} onClick={onHistory}>History</Button>
       {onSchedule && <Button size="small" icon={<CalendarOutlined />} onClick={onSchedule}>Schedule</Button>}
@@ -451,6 +482,17 @@ function CandidateCard({ lane, card, elapsedSinceLoad, transitions, recoverySele
   </Card>
 }
 
+function elapsedAt(loadedAt: number, now = Date.now()) { return Math.max(0, Math.floor((now - loadedAt) / 1000)) }
+function CandidateSlaClock({ lane, card, loadedAt, testId }: { lane: RecruitmentPipelineBoardLane; card: RecruitmentPipelineBoardCard; loadedAt: number; testId?: string }) {
+  const now = usePipelineClock(card.stageStatus !== 'Paused')
+  const sla = slaState(lane, card, elapsedAt(loadedAt, now))
+  return <Tag data-testid={testId} className={`sla-chip ${sla.className}`}>{sla.label}: {sla.clock}</Tag>
+}
+function CandidateElapsedClock({ card, loadedAt }: { card: RecruitmentPipelineBoardCard; loadedAt: number }) {
+  const now = usePipelineClock(card.stageStatus !== 'Paused')
+  const elapsed = card.elapsedSeconds + (card.stageStatus === 'Paused' ? 0 : elapsedAt(loadedAt, now))
+  return <>{formatClock(elapsed * 1000)}</>
+}
 function slaState(lane: RecruitmentPipelineBoardLane, card: RecruitmentPipelineBoardCard, elapsedSinceLoad: number) {
   if (card.stageStatus === 'Paused') return { label: 'Paused', className: 'warning', clock: formatClock(card.elapsedSeconds * 1000) }
   if (!card.dueAtUtc) return { label: 'In stage', className: 'safe', clock: formatClock((card.elapsedSeconds + elapsedSinceLoad) * 1000) }

@@ -25,7 +25,8 @@ public partial class AttachmentRepository
         ("DOB", "DATE_OF_BIRTH_PROOF", "Date of birth proof", false, ["DOB", "DOBPROOF", "DATEOFBIRTH", "DATEOFBIRTHPROOF", "BIRTHCERTIFICATE"]),
         ("PREVIOUS_APPOINTMENT", "PREVIOUS_APPOINTMENT_LETTER", "Previous appointment letter", false, ["PREVIOUSAPPOINTMENT", "PREVIOUSAPPOINTMENTLETTER", "APPOINTMENTLETTER"]),
         ("REFERENCES", "REFERENCES", "References", false, ["REFERENCE", "REFERENCES", "TWOREFERENCES", "2REFERENCES"]),
-        ("UAN", "UAN_PROOF", "UAN proof", false, ["UAN", "UANPROOF", "UANCARD"])
+        ("UAN", "UAN_PROOF", "UAN proof", false, ["UAN", "UANPROOF", "UANCARD"]),
+        ("RESUME", "RESUME", "Resume / CV", true, ["RESUME", "CV", "RESUMECV", "CURRICULUMVITAE"])
     ];
 
     private static string JoiningAlias(string? value)
@@ -57,7 +58,10 @@ public partial class AttachmentRepository
 
     private static bool JoiningContext(AttachmentFieldConfiguration field, IReadOnlySet<long> publishedIds) => publishedIds.Contains(field.Id)
         || field.ModuleCode.Equals("EMPLOYEE", StringComparison.OrdinalIgnoreCase) && field.FormCode is "EMPLOYEE_CREATE_EDIT" or "EMPLOYEE_PROFILE"
-        || field.ModuleCode.Equals("RECRUITMENT", StringComparison.OrdinalIgnoreCase) && field.FormCode.Equals("PRE_ONBOARDING", StringComparison.OrdinalIgnoreCase);
+        || field.ModuleCode.Equals("RECRUITMENT", StringComparison.OrdinalIgnoreCase)
+            && (field.FormCode.Equals("PRE_ONBOARDING", StringComparison.OrdinalIgnoreCase)
+                // Reuse the native resume binding and its file rules; other application attachments are not joining documents.
+                || field.FormCode.Equals("CANDIDATE_APPLICATION", StringComparison.OrdinalIgnoreCase) && JoiningDocumentKind(field) == "RESUME");
 
     internal static IReadOnlyList<AttachmentFieldConfiguration> ResolveJoiningDocuments(IEnumerable<AttachmentFieldConfiguration> fields, int clientId,
         IReadOnlySet<long>? publishedConfigIds = null, DateTime? now = null)
@@ -148,7 +152,12 @@ FROM attachment_attributes ORDER BY id", transaction: tx)).ToList();
                     if (!definition.SeedMissing) continue;
                     var id = await db.ExecuteScalarAsync<long>(@"INSERT INTO attachment_attributes
 (client_id,attribute_code,attribute_name,description,data_classification,is_active)
-VALUES(0,@Code,@Label,'Personal joining document','Confidential',TRUE);SELECT LAST_INSERT_ID();", new { definition.Code, definition.Label }, tx);
+VALUES(0,@Code,@Label,@Description,@Classification,TRUE);SELECT LAST_INSERT_ID();", new
+                    {
+                        definition.Code, definition.Label,
+                        Description = definition.Kind == "RESUME" ? "Candidate resume/CV stored through the global document system." : "Personal joining document",
+                        Classification = definition.Kind == "RESUME" ? "Restricted" : "Confidential"
+                    }, tx);
                     attribute = new() { Id = id, ClientId = 0, AttributeCode = definition.Code, AttributeName = definition.Label, IsActive = true };
                     attributes.Add(attribute);
                 }
@@ -165,6 +174,21 @@ WHERE client_id=0 AND module_code=@ModuleCode AND form_code=@FormCode AND field_
                     }
                 }
                 if (!definition.SeedMissing || matchingFields.Any(field => published.Contains(field.Id)) && activePublished.Count == 0) continue;
+                if (definition.Kind == "RESUME")
+                {
+                    // The native candidate binding, when present, was retained above. A genuinely missing resume uses
+                    // an optional single-file joining binding, without changing native recruitment requirements.
+                    await db.ExecuteAsync(@"INSERT IGNORE INTO attachment_field_configurations
+(client_id,attachment_attribute_id,module_code,form_code,section_code,field_key,field_label,is_required,
+allow_multiple,minimum_file_count,maximum_file_count,allowed_extensions_json,allowed_mime_types_json,
+maximum_file_size_bytes,maximum_total_size_bytes,owner_can_view,owner_can_upload,owner_can_replace,owner_can_delete,
+requires_verification,versioning_enabled,display_order,is_active)
+VALUES(0,@AttributeId,'RECRUITMENT','PRE_ONBOARDING','DOCUMENTS',@Code,@Label,FALSE,
+FALSE,0,1,'[""pdf"",""doc"",""docx""]','[""application/pdf"",""application/msword"",""application/vnd.openxmlformats-officedocument.wordprocessingml.document""]',
+10485760,10485760,TRUE,TRUE,TRUE,FALSE,FALSE,TRUE,5,TRUE)",
+                        new { AttributeId = attribute.Id, definition.Code, definition.Label }, tx);
+                    continue;
+                }
                 // Only genuinely missing kinds get one shared configuration in the existing pre-onboarding target.
                 await db.ExecuteAsync(@"INSERT IGNORE INTO attachment_field_configurations
 (client_id,attachment_attribute_id,module_code,form_code,section_code,field_key,field_label,is_required,

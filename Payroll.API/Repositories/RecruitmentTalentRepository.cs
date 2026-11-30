@@ -2395,7 +2395,7 @@ OfferLetterAttachmentPublicId=@Attachment,Remarks=@Remarks,UpdatedAt=UTC_TIMESTA
         return ((await OfferRowsAsync(db, user, application.Id, null)).FirstOrDefault(row => row.Id == id), "");
     }
 
-    public async Task<(RecruitmentOffer? Row, string Error)> UpdateOfferStatusAsync(long id, string status, string remarks, AuthUser user)
+    public async Task<(RecruitmentOffer? Row, string Error)> UpdateOfferStatusAsync(long id, string status, string remarks, AuthUser user, bool? expectedApprovalRequired = null)
     {
         status = status?.Trim() ?? "";
         remarks = remarks?.Trim() ?? "";
@@ -2409,6 +2409,8 @@ OfferLetterAttachmentPublicId=@Attachment,Remarks=@Remarks,UpdatedAt=UTC_TIMESTA
         if (offer.Status.Equals(status, StringComparison.OrdinalIgnoreCase)) return (offer, "");
         if (status is "Approved" or "Pending Approval") return (null, "Offer approval status can only be changed by the configured workflow.");
         if (status.Equals("Pending Candidate", StringComparison.OrdinalIgnoreCase) && offer.Status is not ("Draft" or "Approved")) return (null, "Only a draft or approved offer can be released.");
+        if (status == "Pending Candidate" && offer.Status == "Approved" && expectedApprovalRequired == true)
+            return (null, "Approval requirements changed. Close this dialog and reopen Release before continuing.");
         if (status.Equals("Pending Candidate", StringComparison.OrdinalIgnoreCase) && !offer.OfferLetterAttachmentPublicId.HasValue) return (null, "Link the current global Offer Letter document before releasing the offer.");
         if ((status.Equals("Accepted", StringComparison.OrdinalIgnoreCase) || status.Equals("Rejected", StringComparison.OrdinalIgnoreCase))
             && offer.Status is not ("Pending Candidate" or "Released" or "Negotiation")) return (null, "The candidate can respond only after the offer is released.");
@@ -2499,6 +2501,8 @@ JOIN recruitment_templates template ON template.Id=offer.OfferTemplateId WHERE o
                     }
                 }
 
+                if (expectedApprovalRequired.HasValue && expectedApprovalRequired.Value != (workflowId is > 0))
+                    return (null, "Approval requirements changed. Close this dialog and reopen Release before continuing. No candidate email was sent.");
                 if (brandedTemplate?.Contains(BrandedOfferPdfService.Marker, StringComparison.Ordinal) == true && workflowId is not > 0)
                     return (null, "A final signatory approval workflow is required before releasing this branded offer.");
                 if (workflowId is > 0)
@@ -3195,10 +3199,7 @@ ORDER BY ClientId=@ClientId DESC,Id LIMIT 1", new { Email = normalizedEmail, Pho
 WHERE Id=@Id AND CandidateId=@CandidateId FOR UPDATE", new { Id = recoveryApplicationId.Value, CandidateId = candidate.Id }, transaction);
             if (current != expectedResumeId) throw new InvalidOperationException("The application's resume changed during recovery.");
         }
-        var conflictingOwner = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_resumes WHERE AttachmentPublicId=@PublicId AND CandidateId<>@CandidateId", new { PublicId = attachment.PublicId.ToString(), CandidateId = candidate.Id }, transaction);
-        if (conflictingOwner > 0) throw new InvalidOperationException("The selected resume document is already linked to another candidate profile.");
-        await db.ExecuteAsync("UPDATE recruitment_candidate_resumes SET IsPrimary=FALSE WHERE CandidateId=@CandidateId", new { CandidateId = candidate.Id }, transaction);
-        var id = await db.ExecuteScalarAsync<long>(@"INSERT INTO recruitment_candidate_resumes (CandidateId,AttachmentPublicId,VersionNumber,IsPrimary,ParsingStatus,ParsedText,ParsedJson,ParserName,ParserVersion,ParsedAt,ParsingError) VALUES (@CandidateId,@PublicId,@Version,TRUE,@Status,@Text,'{}',@Parser,@ParserVersion,UTC_TIMESTAMP(),@Error) ON DUPLICATE KEY UPDATE Id=LAST_INSERT_ID(Id),IsPrimary=TRUE,ParsingStatus=VALUES(ParsingStatus),ParsedText=VALUES(ParsedText),ParsedJson='{}',ParserName=VALUES(ParserName),ParserVersion=VALUES(ParserVersion),ParsedAt=UTC_TIMESTAMP(),ParsingError=VALUES(ParsingError);SELECT LAST_INSERT_ID();", new { CandidateId = candidate.Id, PublicId = attachment.PublicId.ToString(), Version = attachment.VersionNumber, parse.Status, parse.Text, Parser = parse.ParserName, parse.ParserVersion, parse.Error }, transaction);
+        var id = await RegisterResumeAttachmentAsync(db, transaction, candidate.Id, attachment.PublicId, attachment.VersionNumber, parse);
         await db.ExecuteAsync(@"INSERT INTO recruitment_resume_parser_runs (ResumeId,ParserName,ParserVersion,ParseStatus,ExtractedCharacterCount,ExtractedLineCount,ErrorMessage,StartedAt,CompletedAt) VALUES (@ResumeId,@ParserName,@ParserVersion,@Status,@CharacterCount,@LineCount,@Error,UTC_TIMESTAMP(),UTC_TIMESTAMP())", new { ResumeId = id, ParserName = parse.ParserName, ParserVersion = parse.ParserVersion, Status = parse.Status, CharacterCount = parse.Facts.CharacterCount, LineCount = parse.Facts.LineCount, Error = parse.Error }, transaction);
         await db.ExecuteAsync(@"INSERT INTO recruitment_resume_parse_facts (ResumeId,ExtractedEmail,ExtractedPhone,CharacterCount,LineCount,LanguageCode,SummaryText,TotalExperienceMonths) VALUES (@ResumeId,@Email,@Phone,@CharacterCount,@LineCount,@LanguageCode,@SummaryText,@TotalExperienceMonths) ON DUPLICATE KEY UPDATE ExtractedEmail=VALUES(ExtractedEmail),ExtractedPhone=VALUES(ExtractedPhone),CharacterCount=VALUES(CharacterCount),LineCount=VALUES(LineCount),LanguageCode=VALUES(LanguageCode),SummaryText=VALUES(SummaryText),TotalExperienceMonths=VALUES(TotalExperienceMonths),UpdatedAt=UTC_TIMESTAMP()", new { ResumeId = id, Email = parse.Facts.Email, Phone = parse.Facts.Phone, CharacterCount = parse.Facts.CharacterCount, LineCount = parse.Facts.LineCount, LanguageCode = parse.Facts.LanguageCode, SummaryText = parse.Facts.SummaryText, parse.Facts.TotalExperienceMonths }, transaction);
         await db.ExecuteAsync("DELETE FROM recruitment_resume_sections WHERE ResumeId=@ResumeId;DELETE FROM recruitment_resume_skills WHERE ResumeId=@ResumeId;", new { ResumeId = id }, transaction);

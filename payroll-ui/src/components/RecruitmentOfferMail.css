@@ -1,0 +1,14 @@
+.document-roster-mail-drawer .ant-drawer-body { overflow-y: auto; }
+.document-roster-mail-drawer .offer-mail-recipient-region { min-height: 260px; flex: 0 0 320px; }
+.document-roster-mail-drawer .communication-compose-surface { flex-shrink: 0; }
+.offer-compose-to { flex: 1; min-width: 0; padding: 8px 0; overflow-wrap: anywhere; }
+.recruitment-mail-conversation .ant-drawer-body { display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+.recruitment-mail-conversation .email-thread { flex: 0 0 auto; }
+.recruitment-mail-conversation .communication-compose-surface { flex: 0 0 auto; }
+.recruitment-mail-workspace .ant-drawer-body { overflow: hidden; }
+.recruitment-mail-workspace .ant-drawer-body > .mail-workspace { flex: 1; min-height: 0; }
+.document-roster-mail-drawer .compose-file-list { max-height: 240px; overflow-y: auto; }
+@media (max-width: 640px) {
+  .document-roster-mail-drawer .offer-mail-recipient-region { flex-basis: 300px; }
+  .recruitment-mail-conversation .ant-drawer-footer .ant-space { width: 100%; }
+}

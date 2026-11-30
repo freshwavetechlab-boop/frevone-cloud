@@ -77,7 +77,7 @@ test('manual candidate use detects same-code collisions across draft rows and ot
   assert.equal(hints.employeeCodeSuggestionUsed('CURRENT40', rows, 0, 1, ['CURRENT30']), false)
 })
 
-function resolver(source, preflight) {
+function resolver(source, preflight, extra = {}) {
   const slots = [], effects = []
   let cursor = 0, tree
   const react = {
@@ -93,7 +93,11 @@ function resolver(source, preflight) {
     },
     useEffect(effect, dependencies) {
       const index = cursor++
-      if (!(index in slots)) { slots[index] = dependencies; effects.push(effect) }
+      const previous = slots[index]
+      if (!previous || dependencies.some((value, i) => !Object.is(previous.dependencies[i], value))) {
+        slots[index] = { dependencies, cleanup: previous?.cleanup }
+        effects.push(() => { slots[index].cleanup?.(); slots[index].cleanup = effect() })
+      }
     },
   }
   const component = load('../src/components/EmployeePreviewCodes.tsx', {
@@ -105,7 +109,7 @@ function resolver(source, preflight) {
   })
   const applied = [], returnedHints = []
   const props = { sheet: source, clientId: 70, clientCode: 'CURRENT', reserved: [], operation: 'update',
-    onApply: (...args) => applied.push(args), onHints: snapshot => returnedHints.push(snapshot) }
+    onApply: (...args) => applied.push(args), onHints: snapshot => returnedHints.push(snapshot), ...extra }
   const render = () => {
     cursor = 0
     tree = component.default(props)
@@ -114,7 +118,7 @@ function resolver(source, preflight) {
   const find = node => {
     if (Array.isArray(node)) return node.map(find).find(Boolean)
     if (!node?.props) return undefined
-    if (node.props.children === 'Resolve missing codes') return node.props
+    if (['Resolve missing codes', 'Resolve and generate missing codes'].includes(node.props.children)) return node.props
     return find(node.props.children) || find(node.props.description)
   }
   render()
@@ -131,6 +135,39 @@ test('missing-code UI returns display hints for the current source without autom
   assert.deepEqual(hints.employeeCodeHintsForRow(ui.returnedHints[0], 70, source, 0), [expected])
   assert.deepEqual(ui.applied, [])
   assert.equal(source.rows[0][0], '')
+})
+
+test('deferred mapper request runs preflight once before generating any new code and preserves its requested prefix and digits', async () => {
+  const source = sheet([['', 'Synthetic', 'New', '', '0']])
+  let requests = 0
+  const ui = resolver(source, async () => { requests++; assert.equal(source.rows[0][0], ''); return { ok: true, data: { rows: [{ rowNumber: 2,
+    sheet: 'Employees', matchStatus: 'Blocked', canGenerateEmployeeCode: true, matchedEmployeeId: null, candidateEmployees: [], codeSuggestions: [], blockingReasons: ['Employee Code required'] }] } } },
+    { operation: 'upsert', autoResolve: true, autoResolveKey: 'client7:file1:Employees', initialPrefix: 'FRESH', codeDigits: 4 })
+  await Promise.resolve()
+  assert.equal(requests, 1); assert.equal(ui.applied.length, 1)
+  assert.equal(ui.applied[0][0][0][0], 'FRESH0001'); assert.equal(ui.applied[0][0][0][4], '0')
+  ui.render(); ui.render()
+  assert.equal(requests, 1, 'a rerender cannot trigger another fresh allocation')
+  assert.equal(source.rows[0][0], '', 'the input snapshot remains unchanged')
+})
+
+test('new-person confirmation is explicit, rechecks code collisions and cannot change an existing candidate record', () => {
+  const display = load('../src/components/EmployeePreviewCodes.tsx', {
+    react: {}, 'react/jsx-runtime': jsx, antd: { Button: 'button', Popconfirm: 'confirm' },
+    '../services/settingsService': {}, '../utils/employeePreviewCodes': hints,
+    '../utils/smartBulkImport': mapping, '../utils/xlsx': {}, './EmployeePreviewCodes.css': {},
+  }).EmployeePreviewCodeCandidates
+  const choices = [], used = new Set()
+  const props = { candidates: [suggestion(10)], rowNumber: 2, newEmployeeCode: 'FRESH0001', onConfirmNew: code => choices.push(code),
+    isUsed: code => used.has(code), onSelect() {} }
+  const walk = node => Array.isArray(node) ? node.flatMap(walk) : node?.props ? [node, ...walk(node.props.children)] : []
+  const tree = display(props), confirmation = walk(tree).find(node => node.type === 'confirm')
+  assert.deepEqual(choices, [], 'rendering or seeing a suggestion is not a new-person choice')
+  confirmation.props.onConfirm(); assert.deepEqual(choices, ['FRESH0001'])
+  used.add('FRESH0001'); confirmation.props.onConfirm(); assert.deepEqual(choices, ['FRESH0001'])
+  const blocked = walk(display({ ...props, disabled: true })).find(node => node.type === 'confirm')
+  blocked.props.onConfirm(); assert.deepEqual(choices, ['FRESH0001'])
+  assert.equal(props.candidates[0].employeeCode, 'CURRENT10')
 })
 
 test('pending missing-code lookups cannot expose hints or fill codes after client, worksheet, header or operation changes', async () => {

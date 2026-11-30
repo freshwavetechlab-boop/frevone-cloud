@@ -35,7 +35,7 @@ JOIN attendance_groups g ON g.id=m.attendance_group_id AND g.client_id=@ClientId
 WHERE g.id IN @GroupIds AND COALESCE(g.policy_batch_id,'')=@PolicyBatchId FOR UPDATE",
             new { request.ClientId, GroupIds = groups, PolicyBatchId = request.AttendancePolicyBatchId.Trim() }, transaction)).ToHashSet();
         var eligible = (await connection.QueryAsync<int>("SELECT e.Id FROM employees e WHERE e.ClientId=@ClientId AND e.Id IN @EmployeeIds AND "
-            + EmployeeEmploymentRules.EligibleInMonth("e", "@PayPeriod") + " FOR UPDATE",
+            + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@PayPeriod") + " FOR UPDATE",
             new { request.ClientId, request.PayPeriod, EmployeeIds = request.IncludedEmployeeIds }, transaction)).ToHashSet();
         var covered = (await connection.QueryAsync<int>(@"
 SELECT DISTINCT e.EmployeeId FROM payrunemployees e JOIN payruns r ON r.Id=e.PayRunId

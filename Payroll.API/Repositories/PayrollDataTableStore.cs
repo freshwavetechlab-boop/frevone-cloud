@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using Dapper;
 using MySqlConnector;
 using Payroll.API.Models;
+using Payroll.API.Services;
 
 namespace Payroll.API.Repositories;
 
@@ -479,6 +480,7 @@ WHERE table_schema = DATABASE() AND table_name = @TableName AND column_name = @C
         if (row.Id <= 0 || row.Id > 9007199254740991L || string.IsNullOrWhiteSpace(row.Name) || row.Name.Length > 160
             || string.IsNullOrWhiteSpace(row.Code) || row.Code.Length > 80
             || !System.Text.RegularExpressions.Regex.IsMatch(row.Code, "^[A-Za-z][A-Za-z0-9_]*$")
+            || LocationSalaryRules.IsReservedOperandToken(row.Code)
             || row.Category is not ("Earning" or "Deduction" or "Reimbursement" or "Benefit" or "Correction"))
             throw new InvalidOperationException("Enter a valid component name, code and category.");
 
@@ -495,6 +497,7 @@ WHERE table_schema = DATABASE() AND table_name = @TableName AND column_name = @C
 
         if (ShouldWriteComponent(row, previous))
         {
+            if (previous is not null) await RequireLocationSalaryComponentChangesAsync(connection, transaction, [previous], [row]);
             var formulas = new JsonObject { ["salaryComponents"] = new JsonArray(JsonSerializer.SerializeToNode(row, JsonOptions)) };
             await PayrollFormulaStorage.RequireAsync(connection, transaction, PayrollFormulaStorage.SetupJsonFormulas(formulas));
             await WriteComponentAsync(connection, row, transaction);
@@ -507,7 +510,10 @@ WHERE table_schema = DATABASE() AND table_name = @TableName AND column_name = @C
 
     private static async Task SaveComponentsAsync(MySqlConnection connection, List<ComponentDto> rows)
     {
-        var existing = (await connection.QueryAsync<ComponentRow>("SELECT * FROM salarycomponents")).ToDictionary(row => row.Id);
+        if (rows.Any(row => LocationSalaryRules.IsReservedOperandToken(row.Code)))
+            throw new InvalidOperationException("LOCATION_<component>_RATE and LOCATION_<component>_VALUE are reserved for server-configured formula operands, not salary component codes.");
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+        var existing = (await connection.QueryAsync<ComponentRow>("SELECT * FROM salarycomponents ORDER BY Id FOR UPDATE", transaction: transaction)).ToDictionary(row => row.Id);
         var retainedDailyDefaults = new HashSet<long>();
         foreach (var row in rows)
         {
@@ -515,10 +521,12 @@ WHERE table_schema = DATABASE() AND table_name = @TableName AND column_name = @C
             if (!ShouldWriteComponent(row, previous))
                 retainedDailyDefaults.Add(row.Id);
         }
+        await RequireLocationSalaryComponentChangesAsync(connection, transaction, existing.Values.ToArray(), rows);
         var ids = rows.Where(x => x.Id > 0).Select(x => x.Id).Distinct().ToArray();
-        if (ids.Length > 0) await connection.ExecuteAsync("DELETE FROM salarycomponents WHERE Id NOT IN @ids", new { ids }); else await connection.ExecuteAsync("DELETE FROM salarycomponents");
+        if (ids.Length > 0) await connection.ExecuteAsync("DELETE FROM salarycomponents WHERE Id NOT IN @ids", new { ids }, transaction); else await connection.ExecuteAsync("DELETE FROM salarycomponents", transaction: transaction);
         foreach (var row in rows.Where(x => x.Id > 0 && !retainedDailyDefaults.Contains(x.Id)))
-            await WriteComponentAsync(connection, row);
+            await WriteComponentAsync(connection, row, transaction);
+        await transaction.CommitAsync();
     }
 
     private static bool ShouldWriteComponent(ComponentDto row, ComponentRow? previous)

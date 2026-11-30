@@ -27,6 +27,7 @@ public partial class SettingsRepository
         {
             "employee" or "basic-pay" or "employee-policy" => Has("employees.manage"),
             "pf-draft" => Has("tax.statutory.manage"),
+            "location-rules" => LocationSalaryRules.CanManage(actor, clientId),
             "excel-header" => !SelectedClientAccess.IsSelected(actor) && WorkspacePermissions.CanReadPayslips(actor)
                 && (Has("payroll.run") || Has("payroll.approve") || Has("payroll.payments")),
             "excel-draft" => !SelectedClientAccess.IsSelected(actor) && ExcelPayrollSetupEndpoints.CanAccess(actor, clientId),
@@ -63,6 +64,7 @@ public partial class SettingsRepository
             throw new InvalidOperationException("This mapping changed or is protected. Recheck the mappings before removing a link.");
 
         if (item.Kind == "pf-draft") await UnlinkPfDraftAsync(db, tx, clientId, templateId, item.Key);
+        else if (item.Kind == "location-rules") await UnlinkLocationSalaryMappingAsync(db, tx, clientId, templateId, item, actor);
         else if (item.Kind is "employee" or "basic-pay" or "employee-policy") await UnlinkEmployeeMappingAsync(db, tx, clientId, templateId, item, actor);
         else await UnlinkExcelMappingAsync(db, tx, clientId, templateId, item);
         await tx.CommitAsync();
@@ -99,6 +101,8 @@ public partial class SettingsRepository
         }
         if (Include("excel-header") || Include("excel-draft"))
             items.AddRange(await ReadEditableExcelMappingsAsync(db, tx, clientId, templateId, Include("excel-header"), Include("excel-draft")));
+        if (Include("location-rules"))
+            items.AddRange(await ReadEditableLocationSalaryMappingsAsync(db, tx, clientId, templateId, onlyKey));
         return items;
     }
 

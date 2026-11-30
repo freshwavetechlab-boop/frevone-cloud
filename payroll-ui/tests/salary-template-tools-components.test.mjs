@@ -117,7 +117,11 @@ test('extractor forwards selected component codes/names and explicit common zero
 test('an in-flight extraction cannot produce a draft after the source context changes', async () => {
   let resolve
   const host = await extractor(request => new Promise(done => { resolve = () => done({ ok: true, data: extracted(request) }) }))
+  host.get('Common fixed value for column H').props.onChange({ target: { checked: true } }); host.render()
+  await host.settle()
+  assert.equal(host.button('Extract & simulate').props.disabled, false, 'the reviewed source fixture is ready to extract')
   host.button('Extract & simulate').props.onClick(); host.render()
+  assert.equal(typeof resolve, 'function', 'the synthetic extraction request is in flight before its context changes')
   host.get('Extracted template name').props.onChange({ target: { value: 'Changed context' } }); host.render()
   resolve(); await host.settle()
   assert.equal(host.button('Use template draft').props.disabled, true)

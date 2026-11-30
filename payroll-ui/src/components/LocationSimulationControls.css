@@ -1,0 +1,16 @@
+.location-simulation-controls { display: grid; gap: 10px; margin-block: 12px; padding: 12px; border: 1px solid var(--hrms-line, #e4e7ed); border-radius: 8px; }
+.location-simulation-controls > header { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.location-simulation-controls > header > div { display: grid; gap: 4px; }
+.location-simulation-controls > header span, .location-simulation-summary { font-size: 11px; color: var(--hrms-muted, #69778d); }
+.location-simulation-rows { display: grid; gap: 8px; }
+.location-simulation-row { display: grid; grid-template-columns: minmax(180px, 2fr) repeat(2,minmax(90px,1fr)) 28px; gap: 10px; align-items: end; }
+.location-simulation-row > label { display: grid; gap: 5px; min-width: 0; font-size: 12px; }
+.location-simulation-row > label > .ant-select { width: 100%; min-width: 0; }
+.location-simulation-summary { display: grid; gap: 4px; }
+.location-simulation-breakdown { margin-block: 12px; font-size: 12px; }
+.location-simulation-breakdown > summary { cursor: pointer; color: var(--hrms-muted, #69778d); padding-block: 6px; }
+.location-simulation-breakdown-scroll { overflow: auto; max-height: 300px; }
+.location-simulation-breakdown table { border-collapse: collapse; width: 100%; text-align: left; }
+.location-simulation-breakdown th, .location-simulation-breakdown td { padding: 8px; border-bottom: 1px solid var(--hrms-line, #e4e7ed); vertical-align: top; }
+.location-simulation-breakdown code { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .location-simulation-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 28px; } .location-simulation-row > label:first-child { grid-column: 1 / -1; } }

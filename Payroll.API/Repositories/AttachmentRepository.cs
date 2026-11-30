@@ -1122,6 +1122,21 @@ ORDER BY f.display_order,a.uploaded_at_utc DESC;", new { ClientId = clientId.Val
         if (allowedMimeTypes.Count > 0 && !allowedMimeTypes.Contains(inspection.DetectedMimeType, StringComparer.OrdinalIgnoreCase))
             return (null, $"Detected file type {inspection.DetectedMimeType} is not allowed.");
 
+        if (IsSelfProfileWrite(user, metadata.EntityType, metadata.EntityId))
+        {
+            var documents = await GetEmployeeProfileDocumentsForUploadAsync(user);
+            var existing = documents?.Attachments.Where(document => document.DisplayFieldConfigurationId == configurationRow.Id).ToArray() ?? [];
+            var identical = existing.FirstOrDefault(document => document.Sha256Hash.Equals(inspection.Sha256Hash, StringComparison.OrdinalIgnoreCase));
+            if (identical is not null)
+            {
+                var visible = await GetEmployeeProfileDocumentsAsync(user);
+                return visible?.Attachments.Any(document => document.PublicId == identical.PublicId) == true
+                    ? (identical, null) : (null, "This document is already available. Contact HR if it needs correction.");
+            }
+            var combinedError = ValidateEmployeeDocumentUpload(configurationRow, existing, file.Length);
+            if (combinedError is not null) return (null, combinedError);
+        }
+
         // A repeated upload of the exact same document to the same field is idempotent.
         // This is especially important for rerunnable bulk resume intake: candidate
         // identity and the current resume both remain single records.
@@ -1170,6 +1185,11 @@ ORDER BY id DESC LIMIT 1", new
             await using var db = Connection();
             await db.OpenAsync();
             await using var transaction = await db.BeginTransactionAsync();
+            if(metadata.EntityType=="EMPLOYEE_COMMUNICATION_DRAFT")
+            {
+                var editableDraft=await db.ExecuteScalarAsync<long?>("SELECT Id FROM employee_communication_drafts WHERE Id=@Id AND ClientId=@ClientId AND CreatedByUserId=@Actor AND Status='Draft' FOR UPDATE",new{Id=metadata.EntityId,ClientId=clientId.Value,Actor=user.Id},transaction);
+                if(!editableDraft.HasValue)throw new InvalidOperationException("This email attachment draft was already sent or is no longer editable. Open a new draft before uploading.");
+            }
             var currentMasterId = await db.ExecuteScalarAsync<long?>("SELECT attachment_attribute_id FROM attachment_field_configurations WHERE id=@Id", new { Id = configurationRow.Id }, transaction);
             if (currentMasterId.HasValue)
                 await db.ExecuteScalarAsync<long?>("SELECT id FROM attachment_attributes WHERE id=@Id LOCK IN SHARE MODE", new { Id = currentMasterId.Value }, transaction);
@@ -1204,6 +1224,17 @@ AND (f.effective_until_utc IS NULL OR f.effective_until_utc>=UTC_TIMESTAMP(6)) L
                     await transaction.RollbackAsync();
                     await storageService.DeleteAsync(server, storageKey, cancellationToken);
                     return (null, "Your profile is locked. Request edit access before uploading documents.");
+                }
+                var documents = await LoadEmployeeProfileDocumentsAsync(db, transaction, user, includeHiddenAttachments: true);
+                var field = documents?.Configurations.SingleOrDefault(item => item.Id == configurationRow.Id && item.OwnerCanUpload);
+                var combined = documents?.Attachments.Where(document => document.DisplayFieldConfigurationId == configurationRow.Id).ToArray() ?? [];
+                var combinedError = field is null ? "Document configuration changed. Please refresh and upload again."
+                    : ValidateEmployeeDocumentUpload(field, combined, file.Length);
+                if (combinedError is not null)
+                {
+                    await transaction.RollbackAsync();
+                    await storageService.DeleteAsync(server, storageKey, cancellationToken);
+                    return (null, combinedError);
                 }
             }
             var current = (await db.QueryAsync<EntityAttachment>("SELECT id Id,version_number VersionNumber,file_size_bytes FileSizeBytes FROM entity_attachments WHERE client_id=@ClientId AND entity_type=@EntityType AND entity_id=@EntityId AND field_configuration_id=@FieldId AND is_current=TRUE AND is_deleted=FALSE FOR UPDATE",
@@ -1282,10 +1313,14 @@ SELECT LAST_INSERT_ID();", new
     public async Task<(EntityAttachment? Attachment, AttachmentStorageServer? Server, string? Error)> GetForContentAsync(Guid publicId, AuthUser user, string action, string ipAddress, string userAgent)
     {
         var row = await GetAccessRowAsync(publicId);
-        if (row is null || !row.IsCurrent || row.IsDeleted) return (null, null, "Attachment was not found.");
+        if (row is null || row.IsDeleted) return (null, null, "Attachment was not found.");
+        var historicalMailAccess=!row.IsCurrent&&await CanReadHistoricalRecruitmentMailAttachmentAsync(user,row.Id,row.ClientId);
+        if(!row.IsCurrent&&!historicalMailAccess)return (null,null,"Attachment was not found.");
         var isOwner = await IsEntityOwnerAsync(user, row.EntityType, row.EntityId);
         var collectionAccess = await DocumentCollectionAccessAsync(row, user);
-        if (!(collectionAccess ?? await CanReadEntityAsync(user, row.EntityType, row.EntityId, row.ClientId)) || (isOwner && !row.OwnerCanView))
+        var employeeJoiningAccess = await CanReadEmployeeJoiningDocumentAsync(row, user);
+        if (!(historicalMailAccess || employeeJoiningAccess || !await RequiresEmployeeJoiningDocumentAccessAsync(user, row)
+            && (collectionAccess ?? await CanReadEntityAsync(user, row.EntityType, row.EntityId, row.ClientId, row.Id))) || (isOwner && !row.OwnerCanView))
         {
             await LogFailedAccessAsync(row, action, user.Id, "Access denied.", ipAddress, userAgent);
             return (null, null, "Attachment was not found.");
@@ -1313,10 +1348,17 @@ WHERE a.id=@Id AND a.public_id=@PublicId AND a.client_id=@ClientId
 ORDER BY resume.Id DESC LIMIT 1", new { attachment.Id, PublicId = attachment.PublicId.ToString(), attachment.ClientId, attachment.EntityId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<(EntityAttachment? Attachment, AttachmentFileHandle? Handle)> OpenForSystemDeliveryAsync(long attachmentId, CancellationToken cancellationToken)
+    public async Task<(EntityAttachment? Attachment, AttachmentFileHandle? Handle)> OpenForSystemDeliveryAsync(long attachmentId, CancellationToken cancellationToken,long? queueId=null)
     {
         var attachment = await GetAttachmentByIdAsync(attachmentId);
-        if (attachment is null || !attachment.IsCurrent || attachment.IsDeleted) return (null, null);
+        if (attachment is null || attachment.IsDeleted) return (null, null);
+        if(!attachment.IsCurrent)
+        {
+            if(!queueId.HasValue)return(null,null);
+            await using var db=Connection();await db.OpenAsync();
+            if(!await IsFrozenRecruitmentMailAttachmentAsync(db,attachmentId,queueId)
+                &&!await IsFrozenMailboxAttachmentAsync(db,attachmentId,queueId))return(null,null);
+        }
         var server = await GetStorageServerAsync(attachment.StorageServerId, true);
         if (server is null || !server.IsActive || !server.IsReadEnabled) return (null, null);
         return (attachment, await storageService.OpenReadAsync(server, attachment.StorageKey, cancellationToken));
@@ -1353,7 +1395,8 @@ WHERE token_hash=@TokenHash AND revoked_at_utc IS NULL AND expires_at_utc>UTC_TI
             new { TokenHash = HashToken(rawToken) }, transaction);
         if (ticket is null) return (null, null, null);
         var row = await QueryAccessRowAsync(db, ticket.AttachmentId, transaction);
-        if (row is null || !row.IsCurrent || row.IsDeleted)
+        if (row is null || row.IsDeleted || (!row.IsCurrent&&!await IsFrozenRecruitmentMailAttachmentAsync(db,row.Id,transaction:transaction)
+            &&!await IsFrozenMailboxAttachmentAsync(db,row.Id,transaction:transaction)))
         {
             await transaction.RollbackAsync();
             return (null, null, null);
@@ -1390,6 +1433,9 @@ WHERE token_hash=@TokenHash AND revoked_at_utc IS NULL AND expires_at_utc>UTC_TI
         if (row is null || row.IsDeleted) return (false, "Attachment was not found.");
         if (await DocumentCollectionAccessAsync(row, user, "Manage") == false) return (false, "You are not allowed to delete this attachment.");
         if (row.EntityType == ExcelOriginalEntity) return (false, "Original payroll workbooks are retained for provenance. Batch deletion removes references only.");
+        if (row.EntityType == IncomingMailEntity && !NotificationRepository.CanReadCompanyMailbox(user)) return (false, "Only an unrestricted mailbox administrator can manage incoming email files.");
+        if (row.EntityType == "EMPLOYEE_COMMUNICATION_DRAFT" && await MailboxDraftAccessAsync(user, row.EntityId, true) == false)
+            return (false, "This mailbox attachment draft is not editable in your permitted scope.");
         if (expectedStorageServerId.HasValue && row.StorageServerId != expectedStorageServerId.Value)
             return (false, "Attachment was not found on this storage server.");
         var allowed = storageAdministrator
@@ -1653,6 +1699,8 @@ JOIN recruitment_open_positions p ON p.Id=r.PositionId WHERE r.Id=@Id", new { Id
             return await db.ExecuteScalarAsync<int?>("SELECT ClientId FROM recruitment_process_documents WHERE Id=@Id", new { Id = entityId });
         if (entityType == "EMPLOYEE_COMMUNICATION_DRAFT")
             return await db.ExecuteScalarAsync<int?>("SELECT ClientId FROM employee_communication_drafts WHERE Id=@Id", new { Id = entityId });
+        if (entityType == IncomingMailEntity)
+            return await db.ExecuteScalarAsync<int?>("SELECT COALESCE(ClientId,0) FROM notification_incoming_mail WHERE Id=@Id", new { Id = entityId });
         return null;
     }
 
@@ -1662,10 +1710,15 @@ JOIN recruitment_open_positions p ON p.Id=r.PositionId WHERE r.Id=@Id", new { Id
 
     private static bool IsSelfProfileWrite(AuthUser user, string entityType, long entityId) => entityType == "EMPLOYEE" && user.EmployeeId == entityId && !HasAnyPermission(user, "employees.manage");
 
-    private async Task<bool> CanReadEntityAsync(AuthUser user, string entityType, long entityId, int clientId)
+    private async Task<bool> CanReadEntityAsync(AuthUser user, string entityType, long entityId, int clientId, long? attachmentId = null)
     {
         // Raw payroll sources require the scoped Excel payslip route, not generic recruitment attachment permissions.
         if (entityType == ExcelOriginalEntity) return false;
+        if (entityType == IncomingMailEntity) return await CanReadIncomingMailAttachmentAsync(user, entityId, clientId, attachmentId);
+        if (entityType == "EMPLOYEE_COMMUNICATION_DRAFT" && await MailboxDraftAccessAsync(user, entityId, false) is { } mailboxAccess)
+            return mailboxAccess;
+        if(entityType=="EMPLOYEE_COMMUNICATION_DRAFT" && await IsRecruitmentMailDraftAsync(entityId))
+            return await CanReadRecruitmentMailDraftAsync(user,entityId,clientId);
         if (await IsEntityOwnerAsync(user, entityType, entityId)) return true;
         if (!await HasEntityClientAccessAsync(user, entityType, entityId, clientId)) return false;
         if (entityType == "EMPLOYEE_COMMUNICATION_DRAFT")
@@ -1681,6 +1734,8 @@ JOIN recruitment_open_positions p ON p.Id=r.PositionId WHERE r.Id=@Id", new { Id
 
     private async Task<bool> CanUploadEntityAsync(AuthUser user, string entityType, long entityId, int clientId, AttachmentFieldConfiguration config)
     {
+        if (IsSelfProfileWrite(user, entityType, entityId))
+            return await CanUploadEmployeeProfileDocumentAsync(user, entityType, entityId, clientId, config);
         if (entityType == "EMPLOYEE_COMMUNICATION_DRAFT")
             return await IsEntityOwnerAsync(user, entityType, entityId) && config.OwnerCanUpload;
         if (await IsEntityOwnerAsync(user, entityType, entityId)) return config.OwnerCanUpload;
@@ -1691,8 +1746,12 @@ JOIN recruitment_open_positions p ON p.Id=r.PositionId WHERE r.Id=@Id", new { Id
     {
         if (entityType == "EMPLOYEE_COMMUNICATION_DRAFT")
         {
+            if (await MailboxDraftAccessAsync(user, entityId, true) is { } mailboxAccess) return mailboxAccess;
             await using var communicationDb = Connection();
             await communicationDb.OpenAsync();
+            var recruitmentClient=await CommunicationRepository.MailTableExistsAsync(communicationDb,"recruitment_offer_mail_drafts")
+                ?await communicationDb.ExecuteScalarAsync<int?>("SELECT ClientId FROM recruitment_offer_mail_drafts WHERE DraftId=@Id",new{Id=entityId}):null;
+            if(recruitmentClient.HasValue && (!CanUseRecruitmentMailDraft(user,recruitmentClient.Value)))return false;
             return await communicationDb.ExecuteScalarAsync<int>(@"SELECT COUNT(*) FROM employee_communication_drafts
 WHERE Id=@EntityId AND CreatedByUserId=@UserId AND Status='Draft'", new { EntityId = entityId, UserId = user.Id }) > 0;
         }
@@ -1727,6 +1786,7 @@ WHERE Id=@EntityId AND CreatedByUserId=@UserId AND Status='Draft'", new { Entity
     private async Task<bool> CanManageEntityAsync(AuthUser user, string entityType, long entityId, int clientId)
     {
         if (entityType == ExcelOriginalEntity) return false;
+        if (entityType == IncomingMailEntity) return false;
         if (!await HasEntityClientAccessAsync(user, entityType, entityId, clientId)) return false;
         if (entityType == "EMPLOYEE_COMMUNICATION_DRAFT")
             return await IsEntityOwnerAsync(user, entityType, entityId);
@@ -1741,6 +1801,7 @@ WHERE Id=@EntityId AND CreatedByUserId=@UserId AND Status='Draft'", new { Entity
 
     private async Task<bool> CanVerifyEntityAsync(AuthUser user, string entityType, long entityId, int clientId)
     {
+        if (entityType == IncomingMailEntity) return NotificationRepository.CanReadCompanyMailbox(user);
         if (!await HasEntityClientAccessAsync(user, entityType, entityId, clientId)) return false;
         if (entityType == "EMPLOYEE_COMMUNICATION_DRAFT")
             return HasAnyPermission(user, "employee.communication.send", "settings.manage", "security.manage");

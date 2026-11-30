@@ -16,7 +16,11 @@ const load = (path, imports) => {
 const xlsx = { downloadXlsx: (_, sheets) => { workbook = sheets }, buildXlsxBlob: sheets => { workbook = sheets; return new Blob(['xlsx']) } }
 const definitions = load('../src/config/bulkImportDefinitions.ts', {})
 const ctc = load('../src/utils/employeeCtc.ts', {})
-const fields = load('../src/utils/employeeFields.ts', { '../config/bulkImportDefinitions': definitions, './xlsx': xlsx, '../services/apiClient': {}, './employeeCtc': ctc })
+const salaryContext = load('../src/utils/salaryTemplateContext.ts', {})
+const salaryTemplate = load('../src/utils/employeeSalaryTemplate.ts', { './salaryTemplateContext': salaryContext })
+const salaryInput = load('../src/utils/salaryTemplateInput.ts', {})
+const salaryImport = load('../src/utils/employeeSalaryImport.ts', { './salaryTemplateInput': salaryInput, './employeeCtc': ctc })
+const fields = load('../src/utils/employeeFields.ts', { '../config/bulkImportDefinitions': definitions, './xlsx': xlsx, '../services/apiClient': {}, './employeeCtc': ctc, './employeeSalaryTemplate': salaryTemplate, './employeeSalaryImport': salaryImport })
 const mapping = load('../src/utils/smartBulkImport.ts', { './xlsx': xlsx, './employeeCtc': ctc })
 const codePreview = load('../src/utils/employeePreviewCodes.ts', { './smartBulkImport': mapping })
 const column = (code = 'CASTE', label = 'Caste', form = 'PERSONAL') => ({ code: `CUSTOM:0002:${form}:${code}`, header: `${label} [CUSTOM:0002:${form}:${code}]`, infotypeCode: '0002', formDefinitionId: 1, field: { stableFieldCode: code, label, fieldTypeCode: 'TEXT', isRequired: true, options: [] } })
@@ -144,7 +148,7 @@ test('bulk salary targets use the saved template input method and stable compone
   }
 })
 
-test('complete employee export includes core values, salary breakdown and custom values in an importable sheet', () => {
+test('complete employee export retains core/custom values and raw salary when no editable input catalogue exists', () => {
   const employee = { id: 15, employeeCode: 'E015', firstName: 'Existing', lastName: '', salaryStructureId: '7', salaryJson: '{"basic":12000}', annualCtc: 300000, isActive: true, portalAccess: false, personalDetails: { city: 'Delhi', mobile: '9000000000' }, paymentDetails: { bankAccountNo: '001234567' } }
   const extra = column()
   fields.exportCompleteEmployees([employee], { forms: [], fields: [extra], values: { 15: { [extra.code]: 'General' } } }, [], [], [{ id: '7', name: 'Standard' }])
@@ -160,6 +164,67 @@ test('complete employee export includes core values, salary breakdown and custom
   const definition = fields.employeeImportDefinition({ fields: [extra], forms: [], values: {} })
   const result = mapping.autoMapBulkImportColumns({ headers, rows: [row] }, definition)
   assert.equal(Object.keys(result).length, headers.length)
+})
+
+const exportEmployee = (id, assignment, inputs) => ({ id, clientId: 42, employeeCode: `SYN-${id}`, firstName: 'Example', lastName: '',
+  salaryStructureId: assignment, salaryJson: JSON.stringify(inputs), salaryComponents: inputs, annualCtc: 300000,
+  isActive: true, portalAccess: false, personalDetails: {}, paymentDetails: {} })
+const exportComponents = () => [
+  { id: 1, code: 'BASIC', name: 'Basic', calculationType: 'Formula', formula: 'CTC * 50%', active: true },
+  { id: 2, code: 'HRA', name: 'HRA', calculationType: 'Formula', active: true },
+  { id: 3, code: 'PHONE', name: 'Phone', calculationType: 'Fixed Amount', active: true },
+  { id: 4, code: 'RATE', name: 'Site rate', calculationType: 'Daily Rate', active: true },
+  { id: 5, code: 'PF', name: 'PF', calculationType: 'Formula', active: true },
+]
+const exportTemplates = () => [
+  { id: 81, clientId: '42', name: 'Main', active: true, lines: [{ componentId: '1', value: '0' }, { componentId: '2', value: '0' },
+    { componentId: '3', value: '50' }, { componentId: '4', value: '100' }, { componentId: '5', formula: 'BASIC * 12%' }] },
+  { id: 82, clientId: '42', name: 'Derived', active: true, lines: [{ componentId: '1', value: '0' }, { componentId: '2', formula: 'BASIC * 20%' }] },
+  { id: 83, clientId: '99', name: 'Other client', active: true, lines: [{ componentId: '1', value: '0' }] },
+]
+
+test('complete export uses current assigned editable template inputs, keeps units and never substitutes defaults or derived outputs', () => {
+  const employees = [exportEmployee(1, '81', { BASIC: 12000, '1': 13000, '2': 5000, '3': 0, '4': 123.4567, '5': 1560 }),
+    exportEmployee(2, '82', { '1': 21000, '2': 4200 }), exportEmployee(3, '83', { '1': 99000 }), exportEmployee(4, '', {})]
+  const before = structuredClone(employees)
+  fields.exportCompleteEmployees(employees, fields.emptyEmployeeFields, [], [], exportTemplates(), exportComponents())
+  const [headers, ...rows] = workbook[0].rows
+  const cell = (row, code) => row[headers.findIndex(header => header.endsWith(`[${code}]`))]
+  assert.equal(headers.filter(header => header.endsWith('[SALARY_INPUT:1]')).length, 1)
+  assert.match(headers.find(header => header.endsWith('[SALARY_INPUT:1]')), /Monthly amount/)
+  assert.match(headers.find(header => header.endsWith('[SALARY_INPUT:4]')), /Daily rate/)
+  assert.deepEqual(rows.map(row => cell(row, 'SALARY_INPUT:1')), ['13000', '21000', '', ''])
+  assert.deepEqual(rows.map(row => cell(row, 'SALARY_INPUT:2')), ['5000', '', '', ''])
+  assert.deepEqual(rows.map(row => cell(row, 'SALARY_INPUT:3')), ['0', '', '', ''])
+  assert.equal(cell(rows[0], 'SALARY_INPUT:4'), '123.4567')
+  assert.ok(!headers.some(header => header.includes('SALARY_INPUT:5')))
+  assert.ok(!headers.includes('Salary Json')); assert.ok(!headers.includes('Salary Template'))
+  assert.deepEqual(rows.map(row => row[headers.indexOf('Salary Template Id')]), ['81', '82', '', ''])
+  assert.deepEqual(rows.map(row => row[headers.indexOf('Salary Effective From')]), ['', '', '', ''])
+  assert.equal(workbook.find(sheet => sheet.name === 'References').rows[1][3], employees[0].salaryJson)
+  assert.deepEqual(employees, before)
+})
+
+test('export rejects ambiguous units or aliases instead of combining values or inventing a salary basis', () => {
+  const templates = exportTemplates(), components = exportComponents()
+  templates[1].lines = [{ componentId: '4', calculationType: 'Fixed Amount', value: '0' }]
+  assert.throws(() => fields.exportCompleteEmployees([exportEmployee(1, '81', {}), exportEmployee(2, '82', {})],
+    fields.emptyEmployeeFields, [], [], templates, components), /different input units/)
+  assert.throws(() => fields.exportCompleteEmployees([exportEmployee(1, '81', { BASIC: 12000, basic: 13000 })],
+    fields.emptyEmployeeFields, [], [], exportTemplates(), components), /conflicting saved input aliases/)
+  const missing = exportEmployee(1, '81', {})
+  fields.exportCompleteEmployees([missing], fields.emptyEmployeeFields, [], [], exportTemplates(), components)
+  assert.equal(workbook[0].rows[1][workbook[0].rows[0].findIndex(header => header.endsWith('[SALARY_INPUT:3]'))], '', 'saved blank must not become template default 50')
+})
+
+test('formula-only assigned template exports CTC context without turning its calculated JSON into employee inputs', () => {
+  const template = { id: 81, clientId: '42', name: 'Formula Main', active: true, lines: [{ componentId: '1', formula: 'MONTHLY_CTC * 50%' }] }
+  fields.exportCompleteEmployees([exportEmployee(1, '81', { '1': 12500 })], fields.emptyEmployeeFields, [], [], [template], exportComponents())
+  const headers = workbook[0].rows[0]
+  assert.equal(headers.includes('Salary Json'), false)
+  assert.equal(headers.some(header => header.includes('[SALARY_INPUT:')), false)
+  assert.equal(headers.includes('Salary Effective From'), true)
+  assert.equal(workbook.find(sheet => sheet.name === 'References').rows[1][3], '{"1":12500}')
 })
 
 test('edited salary cells are validated using dated input and decimal storage rules', () => {

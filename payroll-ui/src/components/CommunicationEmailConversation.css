@@ -1,0 +1,29 @@
+.email-thread { display: flex; flex-direction: column; gap: 12px; overflow: auto; padding: 18px clamp(15px, 2.2vw, 28px); }
+.email-thread-message { overflow: hidden; border: 1px solid #e1e6ee; border-left: 4px solid #2563eb; border-radius: 10px; background: #fff; box-shadow: 0 4px 14px rgb(16 24 40 / 5%); }
+.email-thread-message.inbound { border-left-color: #14b8a6; }
+.email-thread-message > header { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 12px 14px 8px; }
+.email-thread-message h4 { margin: 0; color: #101828; font-size: 12px; }
+.email-thread-message header span { display: block; overflow: hidden; color: #667085; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.email-thread-message time { color: #98a2b3; font-size: 9px; }
+.email-address-lines { padding: 0 14px 9px 57px; border-bottom: 1px solid #edf0f5; }
+.email-address-lines p { display: grid; grid-template-columns: 36px minmax(0, 1fr); margin: 2px 0; color: #667085; font-size: 10px; }
+.email-address-lines b { color: #475467; }
+.email-message-body { padding: 18px; color: #344054; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.email-message-body img { max-width: 100%; height: auto; }
+.email-message-body blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid #cbd5e1; color: #667085; background: #f8fafc; }
+.email-message-body blockquote blockquote { margin: 8px 0; }
+.email-message-body blockquote p:first-child { margin-top: 0; }
+.email-message-body blockquote p:last-child { margin-bottom: 0; }
+.email-thread-message > footer { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid #edf0f5; background: #fafbfc; font-size: 10px; }
+
+.message-attachment-list { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 18px 13px; }
+.message-attachment-list button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; min-width: 210px; padding: 8px 10px; border: 1px solid #e1e6ee; border-radius: 8px; color: #344054; background: #f8fafc; text-align: left; cursor: pointer; }
+.message-attachment-list button:hover { border-color: #93b4f8; background: #eff5ff; }
+.message-attachment-list span { display: grid; min-width: 0; }
+.message-attachment-list b { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.message-attachment-list small { color: #98a2b3; font-size: 8px; }
+.message-attachment-list.compact { padding: 6px 0 2px; }
+.message-attachment-list.compact button { min-width: 180px; background: rgb(255 255 255 / 65%); }
+
+
+.email-address-lines p > span { min-width: 0; overflow-wrap: anywhere; }

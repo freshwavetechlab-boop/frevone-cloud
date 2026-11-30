@@ -9,7 +9,7 @@ namespace Payroll.API.Services;
 public sealed class ExcelPayslipMappingService(RecruitmentAiScoringService ai,
     IWebHostEnvironment environment, ILogger<ExcelPayslipMappingService> logger)
 {
-    internal const string KnowledgeVersion = "excel-payroll-mapping-v84";
+    internal const string KnowledgeVersion = "excel-payroll-mapping-v92";
     internal static readonly HashSet<string> Kinds = ["employeeName", "employeeCode", "email", "info", "earning", "deduction", "employer", "netPay", "grossTotal", "deductionTotal", "ignore"];
     private static readonly HashSet<string> Functions = ["SUM", "ROUND", "ROUNDUP", "ROUNDDOWN", "IF", "IFERROR", "MIN", "MAX", "SUMIF", "SUMIFS", "COUNT", "COUNTA", "COUNTIF", "COUNTIFS", "AND", "OR", "ABS", "CEILING", "FLOOR", "VLOOKUP", "HLOOKUP", "XLOOKUP", "INDEX", "MATCH"];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -89,6 +89,34 @@ public sealed class ExcelPayslipMappingService(RecruitmentAiScoringService ai,
         IReadOnlyList<ExcelPayslipMappingExample> examples)
     {
         static string HeaderKey(string value) => Regex.Replace(value.ToUpperInvariant(), "[^A-Z0-9]", "");
+        static bool EmployeeWorkbookKind(string kind) => kind is "info" or "ignore" or "employeeName" or "employeeCode" or "email";
+        var employeeBulkIdentity = columns.Any(c => HeaderKey(c.SourceHeader) == "EMPLOYEECODE")
+            && columns.Any(c => HeaderKey(c.SourceHeader) is "FIRSTNAME" or "FULLNAME" or "EMPLOYEENAME" or "EMPNAME")
+            && columns.All(c => EmployeeWorkbookKind(c.Kind));
+        static bool EmployeeCalculatedHeading(string header) => Regex.IsMatch(header.Trim(), @"\[SALARY_(?:CALC|PREVIEW):[1-9]\d*\]$", RegexOptions.IgnoreCase);
+        var employeeInputHeaders = columns.Any(c => HeaderKey(c.SourceHeader) == "EMPLOYEEID")
+            && columns.Any(c => HeaderKey(c.SourceHeader) == "EMPLOYEECODE")
+            && columns.Any(c => HeaderKey(c.SourceHeader) == "SALARYTEMPLATEID")
+            && columns.Any(c => HeaderKey(c.SourceHeader) is "ANNUALCTC" or "MONTHLYCTC")
+            && columns.Any(c => Regex.IsMatch(c.SourceHeader.Trim(), @"\[SALARY_INPUT:[1-9]\d*\]$", RegexOptions.IgnoreCase));
+        var employeeInputExport = employeeInputHeaders && columns.All(c => EmployeeWorkbookKind(c.Kind));
+        var employeeCalculatedPreview = employeeInputHeaders && columns.Any(c => EmployeeCalculatedHeading(c.SourceHeader))
+            && columns.All(c => EmployeeWorkbookKind(c.Kind) || EmployeeCalculatedHeading(c.SourceHeader));
+        var dailyLocationGrid = columns.Any(c => HeaderKey(c.SourceHeader) == "EMPLOYEECODE")
+            && columns.Any(c => HeaderKey(c.SourceHeader) is "WORKLOCATION" or "LOCATION")
+            && columns.Any(c => HeaderKey(c.SourceHeader) == "MONTH")
+            && columns.Any(c => HeaderKey(c.SourceHeader) is "PAYROLLDIVISOR" or "MONTHLYDIVISOR")
+            && columns.Count(c => Regex.IsMatch(c.SourceHeader.Trim(), @"^\d{4}-\d{2}-\d{2}$")) >= 2
+            && columns.All(c => c.Kind is "info" or "ignore" or "employeeName");
+        var locationNamespaceDiagnostic = dailyLocationGrid && columns.Any(c => HeaderKey(c.SourceHeader) == "POLICYVERSION");
+        var monthlyAttendanceFields = new HashSet<string>(StringComparer.Ordinal) {
+            "EMPLOYEEID", "EMPLOYEECODE", "EMPLOYEENAME", "WORKLOCATIONID", "WORKLOCATION",
+            "WORKINGDAYS", "PRESENTDAYS", "PAYABLEDAYS", "LOPDAYS", "REMARKS"
+        };
+        var monthlyAttendanceTotals = new[] { "EMPLOYEECODE", "WORKINGDAYS", "PRESENTDAYS" }
+            .All(header => columns.Count(c => HeaderKey(c.SourceHeader) == header) == 1)
+            && columns.All(c => monthlyAttendanceFields.Contains(HeaderKey(c.SourceHeader))
+                && c.Kind is "info" or "ignore" or "employeeName" or "employeeCode");
         var monthlyInputAliases = columns.Any(c => Regex.IsMatch(HeaderKey(c.SourceHeader), "^(?:TOTAL|PAYROLL|CALCULATION)DAYS?$"))
             && columns.Any(c => Regex.IsMatch(HeaderKey(c.SourceHeader), "^(?:PAYABLE|PAYBLE|PAID)DAYS?$"))
             && columns.Any(output => output.Kind == "earning" && output.HasFormula
@@ -128,6 +156,12 @@ public sealed class ExcelPayslipMappingService(RecruitmentAiScoringService ai,
                     && earned.FormulaDependencies.Contains(units.ColumnIndex))));
         var query = Tokens(string.Join(" ", columns.Select(c => SafeText(c.SourceHeader))));
         var chunks = Regex.Split(knowledge, @"\r?\n(?=## )").Where(c => c.StartsWith("## ")
+                && (employeeInputExport || !c.StartsWith("## Employee ID Salary Template Id SALARY_INPUT: editable employee export roundtrip"))
+                && (employeeCalculatedPreview || !c.StartsWith("## Employee ID SALARY_INPUT SALARY_CALC: calculated onboarding preview"))
+                && (employeeBulkIdentity || !c.StartsWith("## Employee Code First Name: summary rows and repeated blank-code onboarding"))
+                && (dailyLocationGrid || !c.StartsWith("## Employee Code Work Location Month Payroll Divisor: daily attendance location-file merge"))
+                && (locationNamespaceDiagnostic || !c.StartsWith("## Employee Code Work Location PolicyVersion: XLSX XML namespace parser"))
+                && (monthlyAttendanceTotals || !c.StartsWith("## EmployeeCode WorkLocation WorkingDays PresentDays PayableDays: monthly attendance totals"))
                 && (monthlyInputAliases || !c.StartsWith("## Monthly Basic Basic Pay: dependency-bound blank template inputs"))
                 && (helperProrationChain || !c.StartsWith("## Monthly Rate Total Working Days Actual Working Days Per Days Rate Basic Salary: helper proration"))
                 && (revisedBasicChain || !c.StartsWith("## Original Basic Increment Revised Basic Earned Basic PF ESIC: dependency-preserved source setup")))
@@ -138,6 +172,48 @@ public sealed class ExcelPayslipMappingService(RecruitmentAiScoringService ai,
         var contract = Regex.Split(knowledge, @"\r?\n(?=## )").FirstOrDefault(c => c.StartsWith("## Classification contract"));
         if (contract is not null && !chunks.Any(c => c.Content == contract.Trim()))
             chunks.Insert(0, new("excel-payroll-mapping.md#contract", "Classification contract", contract.Trim()));
+        if (employeeInputExport)
+        {
+            var exportRule = Regex.Split(knowledge, @"\r?\n(?=## )")
+                .FirstOrDefault(c => c.StartsWith("## Employee ID Salary Template Id SALARY_INPUT: editable employee export roundtrip"));
+            if (exportRule is not null && !chunks.Any(c => c.Content == exportRule.Trim()))
+                chunks.Add(new("excel-payroll-mapping.md#employee-input-export", exportRule.Split('\n')[0].TrimStart('#', ' ', '\r'), exportRule.Trim()));
+        }
+        if (employeeBulkIdentity)
+        {
+            var identityRule = Regex.Split(knowledge, @"\r?\n(?=## )")
+                .FirstOrDefault(c => c.StartsWith("## Employee Code First Name: summary rows and repeated blank-code onboarding"));
+            if (identityRule is not null && !chunks.Any(c => c.Content == identityRule.Trim()))
+                chunks.Add(new("excel-payroll-mapping.md#employee-blank-code-identity", identityRule.Split('\n')[0].TrimStart('#', ' ', '\r'), identityRule.Trim()));
+        }
+        if (employeeCalculatedPreview)
+        {
+            var previewRule = Regex.Split(knowledge, @"\r?\n(?=## )")
+                .FirstOrDefault(c => c.StartsWith("## Employee ID SALARY_INPUT SALARY_CALC: calculated onboarding preview"));
+            if (previewRule is not null && !chunks.Any(c => c.Content == previewRule.Trim()))
+                chunks.Add(new("excel-payroll-mapping.md#employee-calculated-preview", previewRule.Split('\n')[0].TrimStart('#', ' ', '\r'), previewRule.Trim()));
+        }
+        if (monthlyAttendanceTotals)
+        {
+            var totalsRule = Regex.Split(knowledge, @"\r?\n(?=## )")
+                .FirstOrDefault(c => c.StartsWith("## EmployeeCode WorkLocation WorkingDays PresentDays PayableDays: monthly attendance totals"));
+            if (totalsRule is not null && !chunks.Any(c => c.Content == totalsRule.Trim()))
+                chunks.Add(new("excel-payroll-mapping.md#monthly-attendance-totals", totalsRule.Split('\n')[0].TrimStart('#', ' ', '\r'), totalsRule.Trim()));
+        }
+        if (dailyLocationGrid)
+        {
+            var attendanceRule = Regex.Split(knowledge, @"\r?\n(?=## )")
+                .FirstOrDefault(c => c.StartsWith("## Employee Code Work Location Month Payroll Divisor: daily attendance location-file merge"));
+            if (attendanceRule is not null && !chunks.Any(c => c.Content == attendanceRule.Trim()))
+                chunks.Add(new("excel-payroll-mapping.md#daily-location-attendance", attendanceRule.Split('\n')[0].TrimStart('#', ' ', '\r'), attendanceRule.Trim()));
+        }
+        if (locationNamespaceDiagnostic)
+        {
+            var parserRule = Regex.Split(knowledge, @"\r?\n(?=## )")
+                .FirstOrDefault(c => c.StartsWith("## Employee Code Work Location PolicyVersion: XLSX XML namespace parser"));
+            if (parserRule is not null && !chunks.Any(c => c.Content == parserRule.Trim()))
+                chunks.Add(new("excel-payroll-mapping.md#location-xlsx-namespace", parserRule.Split('\n')[0].TrimStart('#', ' ', '\r'), parserRule.Trim()));
+        }
         if (columns.Any(c => c.CrossSheetDependencies.Count > 0))
         {
             var dependencyRule = Regex.Split(knowledge, @"\r?\n(?=## )").FirstOrDefault(c => c.StartsWith("## Cross-sheet formula inputs"));

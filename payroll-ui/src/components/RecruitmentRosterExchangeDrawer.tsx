@@ -6,6 +6,7 @@ import FileDropZone from './FileDropZone'
 import type { DocumentRosterRow, DocumentTemplate } from '../services/recruitmentDocumentService'
 import { getStandardRosterTemplate, uploadStandardRoster, type RosterExchangeMode, type RosterExchangePreview, type RosterExchangeResult, type RosterExchangeRow, type RosterExchangeTemplate } from '../services/recruitmentRosterExchangeService'
 import { downloadStandardRosterTemplate } from '../utils/recruitmentRosterExchangeTemplate'
+import RecruitmentOfferSetupAssistant from './RecruitmentOfferSetupAssistant'
 
 export default function RecruitmentRosterExchangeDrawer({ clientId, templates, existingRows, initialGroup, mode, onClose, onDone }: {
   clientId: number; templates: DocumentTemplate[]; existingRows: DocumentRosterRow[]; initialGroup: string; mode: RosterExchangeMode;
@@ -17,6 +18,7 @@ export default function RecruitmentRosterExchangeDrawer({ clientId, templates, e
   const [schema, setSchema] = useState<RosterExchangeTemplate | null>(null), [loading, setLoading] = useState(false)
   const [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState<RosterExchangePreview | null>(null), [selected, setSelected] = useState<number[]>([])
   const [result, setResult] = useState<RosterExchangeResult | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [phase, setPhase] = useState('')
+  const [assistantOpen, setAssistantOpen] = useState(false), [assistantBusy, setAssistantBusy] = useState(false), [setupNotice, setSetupNotice] = useState('')
   const review = useRef<HTMLElement | null>(null), generation = useRef(0)
   const scopeGroup = mode === 'Update' ? group : ''
   useEffect(() => {
@@ -43,26 +45,39 @@ export default function RecruitmentRosterExchangeDrawer({ clientId, templates, e
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to preview the standard workbook.') }
     finally { setBusy(false); setPhase('') }
   }
-  const apply = async () => {
-    if (!file || !preview || busy) return
+  const saveRows = async () => {
+    if (!file || !preview || !selected.length || busy) throw new Error('Preview the workbook and select at least one reviewed row before saving.')
     setBusy(true); setError(''); setPhase(`${mode === 'Update' ? 'Updating' : 'Inserting'} ${selected.length} reviewed rows; unmatched/unselected rows will be skipped…`)
     try {
       const data = await uploadStandardRoster<RosterExchangeResult>('import', file, settings)
       setResult(data); window.dispatchEvent(new Event('employees:changed'))
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to save the reviewed workbook. Preview again before retrying.') }
+      return data
+    }
     finally { setBusy(false); setPhase('') }
+  }
+  const apply = async () => {
+    if (busy || !preview || !selected.length) return
+    if (mode === 'Insert') { setAssistantOpen(true); return }
+    try { await saveRows() }
+    catch (e) { setError(e instanceof Error ? e.message : 'Unable to save the reviewed workbook. Preview again before retrying.') }
   }
   const rows = result?.items || preview?.rows || []
   const skipped = rows.filter(row => row.action === 'Skip').length
-  return <Drawer open title={mode === 'Update' ? 'Update Corrected Version' : 'Insert New Profiles'} className="document-roster-import" width="min(1300px, 98vw)" closable={!busy} maskClosable={!busy}
-    onClose={() => { if (!busy) result ? void onDone(result) : onClose() }} footer={<>
+  const locked = busy || assistantBusy
+  return <Drawer open title={mode === 'Update' ? 'Update Corrected Version' : 'Insert New Profiles'} className={`document-roster-import${assistantOpen ? ' is-agentic' : ''}`} width="min(1300px, 98vw)" closable={!locked} maskClosable={!locked}
+    onClose={() => { if (!locked) assistantOpen ? setAssistantOpen(false) : result ? void onDone(result) : onClose() }} footer={assistantOpen ? null : <>
       {error && <Alert className="document-roster-import-feedback" type="error" showIcon message={error} />}
       {phase && <Alert className="document-roster-import-feedback" type="info" showIcon message={phase} />}
       <Space wrap>{result ? <Button type="primary" onClick={() => void onDone(result)}>Done</Button> : <>
         <Button disabled={busy} onClick={onClose}>Cancel</Button>
         <Button disabled={busy || loading || !schema || !file || !group.trim()} onClick={() => void buildPreview()}>Preview standard workbook</Button>
-        <Button type="primary" loading={busy} disabled={busy || !preview} onClick={() => void apply()}>{mode === 'Update' ? 'Update' : 'Insert'} selected ({selected.length}) · Skip {skipped + (preview?.rows.filter(row => ['Insert', 'Update'].includes(row.action) && !selected.includes(row.sourceRow)).length || 0)}</Button>
+        <Button type="primary" loading={busy} disabled={busy || !preview || !selected.length} onClick={() => void apply()}>{mode === 'Update' ? 'Update' : 'Insert'} selected ({selected.length}) · Skip {skipped + (preview?.rows.filter(row => ['Insert', 'Update'].includes(row.action) && !selected.includes(row.sourceRow)).length || 0)}</Button>
       </>}</Space></>}>
+    {assistantOpen ? <RecruitmentOfferSetupAssistant key={`${clientId}:${preview?.previewToken}`} clientId={clientId}
+      rows={(preview?.rows || []).filter(row => selected.includes(row.sourceRow)).map(row => ({ sourceRow: row.sourceRow, values: row.values }))}
+      onImport={async () => (await saveRows()).savedRosterIds || []} onBusyChange={setAssistantBusy}
+      onCancel={() => { if (!assistantBusy) setAssistantOpen(false) }} onDone={setup => { setAssistantOpen(false); setSetupNotice(setup ? 'Hiring setup saved for the imported profiles.' : 'Profiles saved. Hiring setup can be completed later.') }} /> : <>
+    {setupNotice && <Alert type="success" showIcon message={setupNotice} />}
     <Alert type="info" showIcon message={mode === 'Update' ? 'Download the current data, edit it and upload the same standard workbook' : 'Use the standard employee template for every new profile'}
       description="One sheet for Employee Master details, bank details and Basic pay. Salary templates handle allowances, increments and derived pay. Blank keeps existing data; 0 sets zero. Unknown update codes are skipped." />
     <Form layout="vertical" className="document-roster-fields" disabled={busy || !!result}>
@@ -83,5 +98,6 @@ export default function RecruitmentRosterExchangeDrawer({ clientId, templates, e
         { key: 'employeeCode', label: 'Employee Code', width: 160 },
       ]} />
     </section>}
+    </>}
   </Drawer>
 }

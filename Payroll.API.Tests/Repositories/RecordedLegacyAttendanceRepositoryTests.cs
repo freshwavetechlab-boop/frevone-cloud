@@ -98,7 +98,7 @@ public sealed class RecordedLegacyAttendanceRepositoryTests
             var name="hrms_legacy_days_test_"+Guid.NewGuid().ToString("N");await root.ExecuteAsync($"CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
             target.Database=name;var db=new MySqlConnection(target.ConnectionString);await db.OpenAsync();
             await db.ExecuteAsync("""
-CREATE TABLE modulesettings(client_id INT,ModuleCode VARCHAR(120),SettingsJson JSON);
+CREATE TABLE modulesettings(client_id INT,ModuleCode VARCHAR(120),SettingsJson JSON,IsEnabled BOOLEAN DEFAULT TRUE);
 CREATE TABLE employees(Id INT PRIMARY KEY,ClientId INT,IsActive BOOLEAN);INSERT INTO employees VALUES(41,31,TRUE);
 CREATE TABLE employee_it0000_actions(Id INT,EmployeeId INT,ClientId INT,Status VARCHAR(30),ActionType VARCHAR(30),EffectiveFrom DATE);
 CREATE TABLE employee_monthly_attendance(id INT PRIMARY KEY,client_id INT,employee_id INT,attendance_month CHAR(7),working_days DECIMAL(8,2),present_days DECIMAL(8,2),payable_days DECIMAL(8,2),source_type VARCHAR(80),remarks TEXT);

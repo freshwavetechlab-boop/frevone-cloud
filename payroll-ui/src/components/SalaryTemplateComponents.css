@@ -121,3 +121,6 @@
   .salary-component-toolbar > .ant-btn { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .salary-component-template-line { transition: none; } }
+.salary-component-toolbar { flex-wrap: wrap; }
+.salary-component-toolbar > .salary-component-location-rules-action { color: #fff; background: #7756f5; border-color: #7756f5; font-weight: 600; }
+.salary-component-toolbar > .salary-component-location-rules-action:not(:disabled):hover { color: #fff; background: #6847df; border-color: #6847df; }

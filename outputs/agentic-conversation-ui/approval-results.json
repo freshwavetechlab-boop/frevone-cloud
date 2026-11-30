@@ -1,0 +1,8 @@
+{
+  "syntheticOnly": true,
+  "allInline": true,
+  "checks": [
+    "assigned approval client scope, JD snapshot, explicit204decision all inline; pending receipt has no Continue-next while existing and bulk choices remain"
+  ],
+  "errors": []
+}

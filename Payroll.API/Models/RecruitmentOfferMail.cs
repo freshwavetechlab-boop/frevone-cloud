@@ -7,7 +7,19 @@ public sealed class RecruitmentOfferMailRequest
     public bool RetryFailed { get; set; }
     public Dictionary<string,long> ReleaseIds { get; set; } = [];
     public List<RecruitmentRequestedDocument>? DocumentRequests { get; set; }
+    public RecruitmentOfferMailCompose? Compose { get; set; }
 }
+
+public sealed class RecruitmentOfferMailCompose
+{
+    public List<string> Cc { get; set; } = [];
+    public List<string> Bcc { get; set; } = [];
+    public string? Subject { get; set; }
+    public string? Body { get; set; }
+    public long? DraftId { get; set; }
+}
+public sealed record RecruitmentOfferMailTemplate(long Id,string Name,string Subject,string Body);
+public sealed record RecruitmentOfferMailComposeDefaults(string Subject,string Body,List<RecruitmentOfferMailTemplate> Templates);
 
 public sealed class RecruitmentOfferMailItem
 {
@@ -18,6 +30,7 @@ public sealed class RecruitmentOfferMailItem
     public string Email { get; set; } = "";
     public long? ReleaseId { get; set; }
     public long? QueueId { get; set; }
+    public long? ConversationId { get; set; }
     public string Status { get; set; } = "";
     public string Message { get; set; } = "";
     public string SentCopyStatus { get; set; } = "Unknown";

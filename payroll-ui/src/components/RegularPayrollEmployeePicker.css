@@ -1,0 +1,17 @@
+.regular-employee-picker { flex: 0 0 auto; min-width: 0; margin-bottom: 14px; padding: 14px 18px; border: 1px solid #e9e5f4; border-radius: 18px; background: #fff; }
+.regular-employee-picker-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 10px; min-width: 0; }
+.regular-employee-picker-heading > strong { color: #19152c; font-size: 13px; font-weight: 650; }
+.regular-employee-picker-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.regular-employee-picker .regular-employee-picker-select { flex: 1 1 280px; min-width: 0; width: 100%; }
+.regular-employee-picker-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.regular-employee-picker-status { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 7px; color: #756e85; font-size: 11px; line-height: 1.5; }
+.regular-employee-picker-warning { color: #ad6800; }
+.regular-employee-picker-saved-note { margin: 5px 0 0; color: #756e85; font-size: 11px; line-height: 1.5; }
+@media (max-width: 600px) {
+  .regular-employee-picker { padding: 12px 14px; border-radius: 14px; }
+  .regular-employee-picker-heading { align-items: stretch; }
+  .regular-employee-picker-mode { display: flex; max-width: 100%; }
+  .regular-employee-picker-mode .ant-radio-button-wrapper { flex: 1; text-align: center; }
+  .regular-employee-picker .regular-employee-picker-select { flex-basis: 100%; }
+  .regular-employee-picker-actions { width: 100%; }
+}

@@ -176,14 +176,16 @@ WHERE documentRow.Id=@Id AND documentRow.Status='Signed' AND documentRow.Documen
     }
 
     public async Task QueueOfferMilestoneAsync(long offerId, string status, AuthUser actor, string candidateActionToken = "",
-        IReadOnlyList<RecruitmentRequestedDocument>? documentRequests = null)
+        IReadOnlyList<RecruitmentRequestedDocument>? documentRequests = null, RecruitmentOfferMailCompose? compose = null)
     {
         await using var db = Db();
         await db.OpenAsync();
         var context = await db.QueryFirstOrDefaultAsync<OfferContext>(@"SELECT offerRow.Id,offerRow.OfferNumber,offerRow.Status,
-offerRow.OfferedCtc,offerRow.Currency,offerRow.ProposedJoiningDate,applicationRow.Id ApplicationId,
-applicationRow.ClientId,applicationRow.PositionId,candidate.Id CandidateId,candidate.Email CandidateEmail,
-CONCAT(candidate.FirstName,' ',candidate.LastName) CandidateName,positionRow.PositionTitle
+offerRow.OfferedCtc,offerRow.Currency,offerRow.ProposedJoiningDate,offerRow.OfferLetterAttachmentPublicId,applicationRow.Id ApplicationId,
+applicationRow.ClientId,applicationRow.PositionId,candidate.Id CandidateId,candidate.Email CandidateEmail,candidate.CandidateCode,candidate.FirstName CandidateFirstName,
+CONCAT(candidate.FirstName,' ',candidate.LastName) CandidateName,positionRow.PositionTitle,positionRow.JobLocation WorkLocation,
+COALESCE((SELECT Name FROM clients WHERE Id=applicationRow.ClientId),'') ClientName,
+COALESCE((SELECT Name FROM organizations ORDER BY Id LIMIT 1),'') OrganizationName
 FROM recruitment_offers offerRow
 JOIN recruitment_candidate_applications applicationRow ON applicationRow.Id=offerRow.ApplicationId
 JOIN recruitment_candidates candidate ON candidate.Id=applicationRow.CandidateId
@@ -210,15 +212,24 @@ WHERE offerRow.Id=@Id", new { Id = offerId });
         var tokens = new Dictionary<string, string>
         {
             ["candidateName"] = context.CandidateName,
+            ["candidateFirstName"] = context.CandidateFirstName,
+            ["candidateCode"] = context.CandidateCode,
+            ["recipientEmail"] = context.CandidateEmail,
             ["positionTitle"] = context.PositionTitle,
             ["offerNumber"] = context.OfferNumber,
             ["currency"] = context.Currency,
             ["offeredCtc"] = context.OfferedCtc.ToString("N0"),
             ["proposedJoiningDate"] = context.ProposedJoiningDate.ToString("dd MMM yyyy"),
+            ["joiningDate"] = context.ProposedJoiningDate.ToString("dd MMM yyyy"),
+            ["clientName"] = context.ClientName,
+            ["workLocation"] = context.WorkLocation,
+            ["organizationName"] = context.OrganizationName,
             ["candidateActionUrl"] = portalUrl,
             ["status"] = status
         };
-        var candidateBody = Render(rule.CandidateBodyTemplate, tokens);
+        var candidateCompose = triggerCode == "OFFER_RELEASED" ? CommunicationRepository.NormalizeOfferCompose(compose) : null;
+        var candidateBody = Render(candidateCompose?.Body ?? rule.CandidateBodyTemplate, tokens);
+        if (candidateCompose is not null) candidateBody = EnsureOfferReviewLink(candidateBody, portalUrl);
         var candidateAlreadyReserved = triggerCode == "OFFER_RELEASED" && candidateRecipient.Length > 0
             && await db.ExecuteScalarAsync<int>(@"SELECT COUNT(*) FROM recruitment_lifecycle_notification_deliveries
 WHERE EventKey=@EventKey AND RecipientEmail=@Email", new { EventKey = eventKey + ":CANDIDATE", Email = candidateRecipient[0] }) > 0;
@@ -237,8 +248,14 @@ WHERE EventKey=@EventKey AND RecipientEmail=@Email", new { EventKey = eventKey +
         }
         var subject = Render(rule.SubjectTemplate, tokens);
         if (!candidateAlreadyReserved)
-            await QueueAsync(db, eventKey + ":CANDIDATE", candidateRecipient, subject, candidateBody,
-                "RECRUITMENT_OFFER_MILESTONE", "RecruitmentOffer", context.Id.ToString(), context.ClientId, actor);
+        {
+            if (candidateCompose is not null && candidateRecipient.Length > 0)
+                await QueueReleasedOfferAsync(db, context, eventKey + ":CANDIDATE", candidateRecipient[0],
+                    Render(candidateCompose.Subject ?? rule.SubjectTemplate, tokens), candidateBody, actor, candidateCompose);
+            else
+                await QueueAsync(db, eventKey + ":CANDIDATE", candidateRecipient, subject, candidateBody,
+                    "RECRUITMENT_OFFER_MILESTONE", "RecruitmentOffer", context.Id.ToString(), context.ClientId, actor);
+        }
         await QueueAsync(db, eventKey + ":INTERNAL", internalRecipients, subject, Render(rule.InternalBodyTemplate, tokens),
             "RECRUITMENT_OFFER_MILESTONE", "RecruitmentOffer", context.Id.ToString(), context.ClientId, actor);
     }
@@ -359,6 +376,12 @@ WHERE ClientId=@ClientId AND RecruitmentEnabled=TRUE AND EnableCandidatePortal=T
         public long PositionId { get; set; }
         public string CandidateEmail { get; set; } = "";
         public string CandidateName { get; set; } = "";
+        public string CandidateCode { get; set; } = "";
+        public string CandidateFirstName { get; set; } = "";
         public string PositionTitle { get; set; } = "";
+        public Guid? OfferLetterAttachmentPublicId { get; set; }
+        public string ClientName { get; set; } = "";
+        public string WorkLocation { get; set; } = "";
+        public string OrganizationName { get; set; } = "";
     }
 }

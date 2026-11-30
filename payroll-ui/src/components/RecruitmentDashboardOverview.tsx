@@ -1,4 +1,5 @@
 import { clientChoice } from './ClientOption'
+import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AuditOutlined,
@@ -161,7 +162,7 @@ export default function RecruitmentDashboardOverview({
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null)
   const [referenceTime, setReferenceTime] = useState(() => Date.now())
 
-  const load = useCallback(async (quiet = false) => {
+  const load = useCallback(async (quiet = false, stillSafe: () => boolean = () => true) => {
     if (quiet) setRefreshing(true)
     else setLoading(true)
     try {
@@ -174,6 +175,7 @@ export default function RecruitmentDashboardOverview({
         canReadPostings ? getRecruitmentJobPostings(selectedClientId) : Promise.resolve([]),
         canReadCases ? getRecruitmentHiringCases(selectedClientId) : Promise.resolve([]),
       ])
+      if (!stillSafe()) return
       const applications = selectedClientId ? allApplications.filter(row => row.clientId === selectedClientId) : allApplications
       const applicationIds = new Set(applications.map(row => row.id))
       setData({
@@ -188,10 +190,10 @@ export default function RecruitmentDashboardOverview({
       setRefreshedAt(new Date())
       setReferenceTime(Date.now())
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (stillSafe()) { setLoading(false); setRefreshing(false) }
     }
   }, [selectedClientId, canReadPositions, canReadCases, canReadRequisitions, canReadApplications, canReadInterviews, canReadOffers, canReadPostings])
+  useRecruitmentRefresh(selectedClientId, stillSafe => load(true, stillSafe))
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0)

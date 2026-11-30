@@ -1,4 +1,5 @@
 import { clientChoice } from '../components/ClientOption'
+import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import { RecruitmentViewContext, useSessionPreference, type RecruitmentView } from '../hooks/useRecruitmentPreferences'
 import { PageHeaderPortal } from '../components/layout/AppPageHeader'
 import '../RecruitmentViewport.css'
@@ -23,6 +24,8 @@ import { recruitmentStageColor } from '../utils/recruitmentStage'
 import RecruitmentOfferClientSelect from '../components/RecruitmentOfferClientSelect'
 import { assignedClients, isSelectedClientUser } from '../utils/clientAccess'
 import { recruitmentClientSelection } from '../utils/recruitmentClientScope'
+import { RecruitmentAgenticProvider } from '../components/agentic/RecruitmentAgenticContext'
+import RecruitmentAgenticApprovals from '../components/RecruitmentAgenticApprovals'
 
 const fallbackPositionStatuses = ['Open', 'Recruiter Assigned', 'Published', 'Candidate Screening', 'Interview In Progress', 'Offer Released', 'Offer Accepted', 'Joining Pending', 'Filled', 'Partially Filled', 'Cancelled', 'Closed', 'On Hold']
 const money = (value: number, currency = 'INR') => `${currency} ${Number(value || 0).toLocaleString('en-IN')}`
@@ -110,6 +113,7 @@ export default function RecruitmentPage({ view = 'Dashboard', onRequestNavigatio
     setRequisitionWorkflowEnabled(approvalMode.workflowEnabled)
     onRequestNavigationChange?.({ workflowEnabled: approvalMode.workflowEnabled, openPositions: positionRows.length, pendingApproval: metrics.pendingApproval })
   }, [selectedClientId, isRequestWorkspace, onRequestNavigationChange])
+  useRecruitmentRefresh(selectedClientId, () => load(), !workspacePending.dirty && !workspacePending.busy)
 
   useEffect(() => {
     void getClients(true, true).then(setClients)
@@ -288,7 +292,8 @@ export default function RecruitmentPage({ view = 'Dashboard', onRequestNavigatio
                   ? <RecruitmentTalentWorkspace key={`offers-${selectedClientId}`} mode="offers" initialClientId={selectedClientId} />
                   : <RecruitmentTalentWorkspace key={`interviews-${selectedClientId}`} mode="interviews" initialClientId={selectedClientId} />
 
-  return <RecruitmentViewContext.Provider value={{ view: workspace === 'pipeline' ? pipelineDisplay === 'table' ? 'Table' : 'Cards' : recordView, pipelineDisplay: workspace === 'pipeline' ? pipelineDisplay : undefined, scope: String(session?.user.id) + ':' + selectedClientId }}><section className={`recruitment-monitor-page recruitment-experience${workspace !== 'overview' ? ' recruitment-viewport' : ''}${workspace === 'pipeline' && pipelineDisplay === 'both' ? ' recruitment-pipeline-both' : ''}`} aria-label={copy.title}>
+  return <RecruitmentAgenticProvider clientId={selectedClientId} clients={permittedClients} permissions={session?.user.permissions || []} user={session?.user} allowGlobalTalent={session?.user.clientId == null} scope={JSON.stringify([session?.user.id, session?.originalUser?.id, session?.user.permissions])} historyScope={JSON.stringify([session?.user.id, session?.originalUser?.id])} onClientChange={changeClientScope}>
+    <RecruitmentViewContext.Provider value={{ view: workspace === 'pipeline' ? pipelineDisplay === 'table' ? 'Table' : 'Cards' : recordView, pipelineDisplay: workspace === 'pipeline' ? pipelineDisplay : undefined, scope: String(session?.user.id) + ':' + selectedClientId }}><section className={`recruitment-monitor-page recruitment-experience${workspace !== 'overview' ? ' recruitment-viewport' : ''}${workspace === 'pipeline' && pipelineDisplay === 'both' ? ' recruitment-pipeline-both' : ''}`} aria-label={copy.title}>
     <PageHeaderPortal slot="recruitment-client-controls">{canChooseClient && <RecruitmentOfferClientSelect includeSetup data-testid="recruitment-client-scope" aria-label="Recruitment client scope" value={selectedClientId || undefined} placeholder={clients.length ? 'All accessible clients' : 'Loading client...'} loading={!clients.length} options={clientOptions} onChange={changeClientScope} />}</PageHeaderPortal>
     <PageHeaderPortal slot="recruitment-view-controls">{workspace === 'pipeline' ? <Segmented aria-label="Pipeline display view" options={recruitmentPipelineDisplayOptions.map(option => option.value === 'pipeline' ? { ...option, label: 'Card view' } : option)} value={pipelineDisplay} onChange={value => setPipelineDisplay(value as RecruitmentPipelineDisplayMode)} /> : <Segmented aria-label="Recruitment display view" options={[{ label: 'Card view', value: 'Cards' }, { label: 'Table view', value: 'Table' }]} value={recordView} onChange={value => setRecordView(value as RecruitmentView)} />}</PageHeaderPortal>
     <PageHeaderPortal slot="recruitment-page-controls"><Space wrap>
@@ -334,7 +339,8 @@ export default function RecruitmentPage({ view = 'Dashboard', onRequestNavigatio
         ].filter(Boolean) as any} />
       </section>}
     </Drawer>
-  </section></RecruitmentViewContext.Provider>
+    <RecruitmentAgenticApprovals clientId={selectedClientId} />
+  </section></RecruitmentViewContext.Provider></RecruitmentAgenticProvider>
 }
 
 function jobDescriptionActionLabel(status?: string) {

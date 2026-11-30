@@ -21,11 +21,11 @@ public static partial class RecruitmentAccessScope
         return rows.Where(row => AllowsKnownWorkLocation(user, clientId, row.Id, employeeLocation)).ToList();
     }
 
-    public static async Task<bool> CanAccessWorkLocationIdAsync(MySqlConnection db, AuthUser user, int clientId, int? workLocationId)
+    public static async Task<bool> CanAccessWorkLocationIdAsync(MySqlConnection db, AuthUser user, int clientId, int? workLocationId, MySqlTransaction? transaction = null)
     {
         if (!HasClientContext(user, clientId)) return false;
         if (workLocationId is null or <= 0) return !IsRestricted(user);
-        return (await WorkLocationsAsync(db, user, clientId)).Any(row => row.Id == workLocationId);
+        return (await WorkLocationsAsync(db, user, clientId, transaction)).Any(row => row.Id == workLocationId);
     }
 
     public static async Task<bool> CanAccessApplicationWorkLocationAsync(MySqlConnection db, AuthUser user, long applicationId)

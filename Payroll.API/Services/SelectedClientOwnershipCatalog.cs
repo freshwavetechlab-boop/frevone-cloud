@@ -156,6 +156,8 @@ public static class SelectedClientOwnershipCatalog
         var normalized = Path(path); var name = Regex.Replace(fieldName, "[^A-Za-z0-9]", "").ToLowerInvariant();
         var resource = name switch
         {
+            "rosterids" when Under(normalized, "/api/recruitment/document-roster/setup") => "document-roster",
+            "existingjdid" when Under(normalized, "/api/recruitment/document-roster/setup") => "job-description",
             "rosterrowids" when normalized is "/api/recruitment/offers/accept-selected" or "/api/recruitment/joining-candidates/import" => "document-roster",
             "ids" or "rowids" when normalized is "/api/recruitment/document-roster/releases" or "/api/recruitment/document-roster/drafts" or "/api/recruitment/document-roster/rows/work-location" or "/api/recruitment/document-roster/simple-jds" => "document-roster",
             "templateid" or "structureid" or "salarystructureid" when Under(normalized, "/api/payroll") || Under(normalized, "/api/pay-runs") || Under(normalized, "/api/setup") => "salary-structure",
@@ -247,6 +249,7 @@ public static class SelectedClientOwnershipCatalog
             "/api/notifications/imap", "/api/notifications/smtp", "/api/notifications/test", "/api/notifications/templates", "/api/notifications/rules",
             "/api/frevopilot/analytics", "/api/recruitment/talent-pool", "/api/recruitment/seed-pack", "/api/excel-payslips", "/api/excel-payroll-setup"];
         if (denied.Any(prefix => Under(path, prefix))) return false;
+        if (path == "/api/agentic/suggestions") return HttpMethods.IsPost(method);
         if (path.Contains("/global-talent-pool", StringComparison.Ordinal)) return false;
         if (HasUnmappedRouteIdentity(path)) return false;
         // Workbooks in these legacy setup imports choose arbitrary tenants inside

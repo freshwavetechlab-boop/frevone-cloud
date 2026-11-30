@@ -1,7 +1,7 @@
 import { clientChoice, clientSelectProps } from './ClientOption'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Alert, Button, Card as AntCard, Checkbox as AntCheckbox, Input, Modal, Select, Space, Tag } from 'antd'
+import { Alert, Button, Card as AntCard, Checkbox as AntCheckbox, Input, Modal, Segmented, Select, Space, Tag } from 'antd'
 import { CopyOutlined, DownloadOutlined, ImportOutlined, KeyOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons'
 import BulkUploadPreviewModal, { emptyBulkUploadPreview, type BulkUploadPreviewState } from './BulkUploadPreviewModal'
 import BulkUploadProgressModal, { type BulkUploadState, type BulkUploadSummary } from './BulkUploadProgressModal'
@@ -11,14 +11,20 @@ import { parseImportPreviewFile, validateImportPreview, type ImportPreviewData, 
 import { downloadXlsx } from '../utils/xlsx'
 import DataTable from './DataTable'
 import SearchSelect from './SearchSelect'
+import PayrollScopeSelect from './PayrollScopeSelect'
+import { PageHeaderPortal } from './layout/AppPageHeader'
+import { useSessionPreference, type RecruitmentView } from '../hooks/useRecruitmentPreferences'
+import NavigationVisibilityGrid from './NavigationVisibilityGrid'
 import { useAuthSession } from './AuthGate'
 import { clearOnboardingSelection, createdEmployeeCredentials, readOnboardingSelection } from '../utils/employeeOnboardingSelection'
 import '../SecurityAccess.css'
 import '../RoleAccessSummary.css'
 import './EmployeeProvisioning.css'
+import './SecurityNavigationVisibility.css'
+import './SecurityWorkspace.css'
 
 const user0 = { id: 0, email: '', displayName: '', mobile: '', password: '', clientId: '', clientScopeChoice: 'All' as 'All' | 'Single' | 'Selected', assignedClientIds: [] as number[], employeeId: '', recruitmentScopeMode: 'Client' as 'Client' | 'EmployeeLocation' | 'SelectedLocations', recruitmentLocationIds: [] as number[], isActive: true, mustChangePassword: true, roles: ['mss_manager'] }
-const role0 = { id: 0, code: '', name: '', description: '', permissions: [] as string[], isSystem: false }
+const role0 = { id: 0, code: '', name: '', description: '', permissions: [] as string[], hiddenNavigationIds: [] as string[], isSystem: false }
 const userImportHeaders = ['Email', 'Display Name', 'Mobile', 'Employee Code', 'Roles', 'Temporary Password', 'Active', 'Must Change Password']
 const securityTabs = ['Users', 'Roles', 'Audit'] as const
 
@@ -189,6 +195,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
   const [roleCopySubmitting, setRoleCopySubmitting] = useState(false)
   const [accessRole, setAccessRole] = useState<AuthRole | null>(null), [accessPermissions, setAccessPermissions] = useState<string[]>([]), [savingAccess, setSavingAccess] = useState(false)
   const [accessModule, setAccessModule] = useState('')
+  const [accessHiddenNavigationIds, setAccessHiddenNavigationIds] = useState<string[]>([])
   const [provisionOpen, setProvisionOpen] = useState(false), [provisionLoading, setProvisionLoading] = useState(false), [provisionRows, setProvisionRows] = useState<EmployeeLoginProvisionPreview[]>([])
   const [selectedProvisionKeys, setSelectedProvisionKeys] = useState<string[]>([]), [provisionPassword, setProvisionPassword] = useState(''), [provisionRoles, setProvisionRoles] = useState<string[]>(['employee'])
   const [provisionResult, setProvisionResult] = useState<EmployeeLoginProvisionResponse | null>(null)
@@ -201,6 +208,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
   const [provisionOpenedScope, setProvisionOpenedScope] = useState('')
   const [userTemplateDownloaded, setUserTemplateDownloaded] = useState(false), [userImportData, setUserImportData] = useState<ImportPreviewData | null>(null), [userImportPreview, setUserImportPreview] = useState<BulkUploadPreviewState>(emptyBulkUploadPreview), [userImporting, setUserImporting] = useState(false)
   const [userUpload, setUserUpload] = useState<SecurityUpload>({ open: false, state: 'uploading', percent: 0, summary: { totalRows: 0 } })
+  const [directoryView, setDirectoryView] = useSessionPreference<RecruitmentView>(`security.ui:${session?.user.id || 0}:${clientScopeId || directoryClientId || 'all'}:${initialTab}:view`, 'Table')
 
   const activeClientIds = useMemo(() => new Set(clients.map(client => client.id)), [clients])
   const usedEmployeeIds = useMemo(() => new Set(users.filter(item => item.id !== user.id && item.employeeId).map(item => item.employeeId as number)), [users, user.id])
@@ -376,10 +384,10 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
   }, [searchParams, users, employees, directoryClientId])
   const openNewRole = () => { setRole(role0); setRoleDrawerOpen(true) }
   const editRole = (selected: AuthRole) => {
-    setRole({ id: selected.id, code: selected.code, name: selected.name, description: selected.description || '', permissions: rolePermissions(selected), isSystem: selected.isSystem })
+    setRole({ id: selected.id, code: selected.code, name: selected.name, description: selected.description || '', permissions: rolePermissions(selected), hiddenNavigationIds: selected.hiddenNavigationIds || [], isSystem: selected.isSystem })
     setRoleDrawerOpen(true)
   }
-  const openAccess = (selected: AuthRole) => { setAccessRole(selected); setAccessPermissions(rolePermissions(selected)); setAccessModule(groupedPermissions[0]?.[0] ?? '') }
+  const openAccess = (selected: AuthRole) => { setAccessRole(selected); setAccessPermissions(rolePermissions(selected)); setAccessHiddenNavigationIds(selected.hiddenNavigationIds || []); setAccessModule(groupedPermissions[0]?.[0] ?? '') }
 
   const saveUser = async () => {
     if (!user.displayName.trim() || !user.email.trim()) { setMsg('Display name and email/login ID are required.'); return }
@@ -434,9 +442,9 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
     if (!role.code.trim() || !role.name.trim()) { setMsg('Role code and role name are required.'); return }
     setSaving(true)
     try {
-      const response = await saveSecurityRole({ id: role.id, code: role.code.trim(), name: role.name.trim(), description: role.description.trim(), permissions: role.permissions })
-      setMsg(response.ok ? 'Role saved with selected permissions.' : response.error || 'Role save failed.')
-      if (response.ok) { setRole(role0); setRoleDrawerOpen(false); await load() }
+      const response = await saveSecurityRole({ id: role.id, code: role.code.trim(), name: role.name.trim(), description: role.description.trim(), permissions: role.permissions, hiddenNavigationIds: role.hiddenNavigationIds })
+      setMsg(response.ok ? 'Role permissions and menu visibility saved.' : response.error || 'Role save failed.')
+      if (response.ok) { setRole(role0); setRoleDrawerOpen(false); await load(); window.dispatchEvent(new Event('payroll:client-access-refresh')) }
     } catch {
       setMsg('Unable to reach the server while saving role.')
     } finally {
@@ -448,9 +456,9 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
     if (!accessRole) return
     setSavingAccess(true)
     try {
-      const response = await saveSecurityRole({ id: accessRole.id, code: accessRole.code, name: accessRole.name, description: accessRole.description || '', permissions: accessPermissions })
-      setMsg(response.ok ? 'Role access updated.' : response.error || 'Role access update failed.')
-      if (response.ok) { setAccessRole(null); await load() }
+      const response = await saveSecurityRole({ id: accessRole.id, code: accessRole.code, name: accessRole.name, description: accessRole.description || '', permissions: accessPermissions, hiddenNavigationIds: accessHiddenNavigationIds })
+      setMsg(response.ok ? 'Role permissions and menu visibility saved.' : response.error || 'Role access update failed.')
+      if (response.ok) { setAccessRole(null); await load(); window.dispatchEvent(new Event('payroll:client-access-refresh')) }
     } catch {
       setMsg('Unable to reach the server while updating role access.')
     } finally {
@@ -710,6 +718,10 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
         <InfoField label="Role code" help="Code is locked after creation."><Input value={role.code} disabled={role.id > 0} onChange={event => setRole({ ...role, code: event.target.value })} placeholder="payroll_viewer" /></InfoField>
         <InfoField label="Role name" help={role.isSystem ? 'System role names are maintained by the catalog.' : undefined}><Input value={role.name} disabled={role.isSystem} onChange={event => setRole({ ...role, name: event.target.value })} /></InfoField>
         <InfoField label="Description" className="wide"><Input value={role.description} disabled={role.isSystem} onChange={event => setRole({ ...role, description: event.target.value })} /></InfoField>
+        <section className="security-drawer-section wide security-role-menu-section">
+          <NavigationVisibilityGrid hiddenIds={role.hiddenNavigationIds} onChange={ids => setRole(current => ({ ...current, hiddenNavigationIds: ids }))} disabled={saving || role.code.toLowerCase() === 'super_admin'} />
+          {role.code.toLowerCase() === 'super_admin' && <p className="role-picker-help">Super Admin keeps full navigation so configuration can always be restored.</p>}
+        </section>
         <div className="security-drawer-section wide security-permission-section">
           <div className="security-mini-access"><b>Permissions</b><span>{role.permissions.length} selected</span></div>
           <p className="role-picker-help">Expand a module to review its permissions. Module counts show what is already selected.</p>
@@ -732,12 +744,17 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
   const renderAccessDrawer = () => accessRole ? <div className="component-drawer-backdrop security-component-backdrop" onClick={() => setAccessRole(null)}>
     <aside className="component-drawer security-component-drawer security-access-component-drawer" role="dialog" aria-modal="true" aria-label="Manage role access" onClick={event => event.stopPropagation()}>
       <header><div><span className="eyebrow purple">Access matrix</span><h3>{accessRole.name}</h3><p>Users receive combined permissions from every assigned role.</p></div><button type="button" aria-label="Close access drawer" onClick={() => setAccessRole(null)}>x</button></header>
-      <div className="security-access-drawer-body">
+      <div className="security-role-settings-content">
+        <NavigationVisibilityGrid hiddenIds={accessHiddenNavigationIds} onChange={setAccessHiddenNavigationIds} disabled={savingAccess || accessRole.code.toLowerCase() === 'super_admin'} />
+        {accessRole.code.toLowerCase() === 'super_admin' && <p className="role-picker-help">Super Admin keeps full navigation so configuration can always be restored.</p>}
+        <details className="security-role-action-permissions"><summary>Action permissions <Tag>{accessPermissions.length} selected</Tag></summary>
+        <div className="security-access-drawer-body">
         <nav className="security-access-side" aria-label="Permission modules">{groupedPermissions.map(([module, items]) => {
           const selectedCount = items.filter(permission => accessPermissions.includes(permission.code)).length
           return <button type="button" className={module === (activeAccessGroup?.[0] ?? '') ? 'active' : ''} key={module} onClick={() => setAccessModule(module)}><span>{module}</span><small>{selectedCount}/{items.length}</small></button>
         })}</nav>
         <section className="security-access-main">{activeAccessGroup && <><div className="security-access-tab-head"><b>{activeAccessGroup[0]}</b><Space><Button size="small" onClick={() => setAllAccess(activeAccessGroup[1], true)}>Select all</Button><Button size="small" onClick={() => setAllAccess(activeAccessGroup[1], false)}>Clear</Button></Space></div><div className="permission-matrix access-grid">{activeAccessGroup[1].map(permission => <label data-permission-code={permission.code} className={accessPermissions.includes(permission.code) ? 'selected' : ''} key={permission.code}><input type="checkbox" checked={accessPermissions.includes(permission.code)} onChange={() => setAccessPermissions(current => toggle(current, permission.code))} /><strong>{permission.name}</strong><small>{permission.code} · {permission.description}</small></label>)}</div></>}</section>
+        </div></details>
       </div>
       <footer><button type="button" className="secondary" onClick={() => setAccessRole(null)}>Cancel</button><button type="button" disabled={savingAccess} onClick={() => void saveAccess()}>{savingAccess ? 'Saving...' : 'Save Changes'}</button></footer>
     </aside>
@@ -836,9 +853,9 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
     {!!linkedEmployeeId && <Alert showIcon type="info" message={`Linked logins: ${linkedEmployee ? `${linkedEmployee.firstName} ${linkedEmployee.lastName} / ${linkedEmployee.employeeCode}` : `Employee #${linkedEmployeeId}`}`}
       action={<Space wrap><Link to={`/employees/master?clientId=${linkedEmployee?.clientId || directoryClientId || ''}&employeeId=${linkedEmployeeId}&source=employee-links`}>Back to employee</Link><Button size="small" onClick={clearEmployeeReference}>Show all users</Button></Space>} />}
     <AntCard size="small" className="settings-panel settings-table-panel security-table-panel security-user-directory-panel">
-      <div className="component-table-head security-table-head security-directory-head"><div><b>User directory</b><span>{directoryClientId ? clientName(Number(directoryClientId)) : 'All clients'} · {visibleUsers.length} users · {unlinkedEmployees.length} awaiting login</span></div><div className="settings-master-actions security-directory-actions">{!clientScopedAdmin && <label className="security-filter-field"><span>Client</span><SearchSelect value={directoryClientId} onChange={selectDirectoryClient} options={[{ value: '', label: 'All clients' }, ...clients.map(clientChoice)]} /></label>}<Button className="settings-toolbar-secondary" icon={<DownloadOutlined />} disabled={!directoryClientId} title={directoryClientId ? 'Download client-wise template' : 'Select a client first'} onClick={downloadUserTemplate}>Template</Button><label className={`settings-upload-action ${!userTemplateDownloaded || !directoryClientId ? 'disabled' : ''}`} title={!directoryClientId ? 'Select a client first' : userTemplateDownloaded ? 'Upload Excel or CSV' : 'Download template first'}><input type="file" disabled={!userTemplateDownloaded || !directoryClientId} accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={event => { void uploadUserImport(event.target.files?.[0] ?? null); event.currentTarget.value = '' }} /><UploadOutlined />Bulk upload</label><Button className="settings-toolbar-secondary" icon={<ImportOutlined />} onClick={() => void openProvisionModal()}>Import Employees</Button><Button type="primary" icon={<PlusOutlined />} onClick={openNewUser}>New user</Button></div></div>
+      <div className="component-table-head security-table-head security-directory-head"><div><b>User directory</b><span>{visibleUsers.length} users · {unlinkedEmployees.length} awaiting login</span></div></div>
       {createdCredentials && <Alert className="security-message-alert" type="success" showIcon message="Login created" description={`Temporary password for ${createdCredentials.email}: ${createdCredentials.password}`} closable onClose={() => setCreatedCredentials(null)} />}
-      <DataTable key={linkedEmployeeId || 'all'} rows={visibleUsers} getRowId={row => row.id} emptyText={linkedEmployeeId ? 'No linked login remains for this employee.' : 'No records'} exportFileName="security-users" actionsWidth={350} actions={row => <Space size={6} wrap><Button size="small" icon={<CopyOutlined />} onClick={() => openRoleCopy(row)}>Copy / transfer roles</Button><Button size="small" type="primary" onClick={() => editUser(row)}>Edit</Button><Button size="small" danger onClick={() => void removeUser(row)}>Delete</Button></Space>} columns={[
+      <DataTable key={linkedEmployeeId || 'all'} view={directoryView} fillHeight rows={visibleUsers} getRowId={row => row.id} emptyText={linkedEmployeeId ? 'No linked login remains for this employee.' : 'No records'} exportFileName="security-users" actionsWidth={350} actions={row => <Space size={6} wrap><Button size="small" icon={<CopyOutlined />} onClick={() => openRoleCopy(row)}>Copy / transfer roles</Button><Button size="small" type="primary" onClick={() => editUser(row)}>Edit</Button><Button size="small" danger onClick={() => void removeUser(row)}>Delete</Button></Space>} columns={[
       { key: 'displayName', label: 'User', width: '190px' },
       { key: 'email', label: 'Email / Login ID', width: '220px' },
       { key: 'mobile', label: 'Mobile', value: row => row.mobile || '-' },
@@ -851,7 +868,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
     </AntCard>
     <AntCard title="Employees awaiting login" size="small" className="settings-panel settings-table-panel security-table-panel">
       <div className="component-table-head security-table-head"><div><b>Employee login queue</b><span>Quick single-user provisioning from Employee Master.</span></div><Button icon={<ImportOutlined />} onClick={() => void openProvisionModal()}>Import Employees</Button></div>
-      <DataTable rows={unlinkedEmployees} getRowId={row => row.id} emptyText="No active employees are pending login creation." exportFileName="security-employees-without-login" actions={row => <Button size="small" onClick={() => provisionEmployee(row)}>Create user</Button>} columns={[
+      <DataTable view={directoryView} rows={unlinkedEmployees} getRowId={row => row.id} emptyText="No active employees are pending login creation." exportFileName="security-employees-without-login" actions={row => <Button size="small" onClick={() => provisionEmployee(row)}>Create user</Button>} columns={[
       { key: 'employeeCode', label: 'Employee Code' },
       { key: 'name', label: 'Employee', value: row => `${row.firstName} ${row.lastName}`.trim(), width: '190px' },
       { key: 'clientId', label: 'Client', value: row => clientName(row.clientId), width: '180px' },
@@ -865,7 +882,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
   const renderRoles = () => <section className="security-page-stack">
     {msg && <Alert className="security-message-alert" type={/unable|required|failed|cannot/i.test(msg) ? 'warning' : 'info'} showIcon message={msg} closable onClose={() => setMsg('')} />}
     <AntCard size="small" className="settings-panel settings-table-panel security-table-panel" aria-label="Role access bundles">
-      <div className="component-table-head security-table-head"><div><b>Access bundles</b><span>{roles.length} roles / {permissions.length} permissions. Portal access and scope below are calculated from each role's current permissions.</span></div><Button type="primary" icon={<PlusOutlined />} onClick={openNewRole}>New role</Button></div>
+      <div className="component-table-head security-table-head"><div><b>Access bundles</b><span>{roles.length} roles / {permissions.length} permissions. Portal access and scope below are calculated from each role's current permissions.</span></div></div>
       <div className="security-role-overview-grid" data-testid="security-role-overview">{roles.map(item => <article className="security-role-overview-card" data-testid={`role-overview-card-${testIdPart(item.code)}`} key={item.id}>
         <header><div><span>{item.name}</span><code>{item.code}</code></div><Tag color={item.isSystem ? 'blue' : 'purple'}>{item.isSystem ? 'System' : 'Custom'}</Tag></header>
         <p>{item.description || 'No role description has been added.'}</p>
@@ -879,11 +896,22 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
     {msg && <Alert className="security-message-alert" type={/unable|required|failed|cannot/i.test(msg) ? 'warning' : 'info'} showIcon message={msg} closable onClose={() => setMsg('')} />}
     <AntCard title="Audit trail" size="small" className="settings-panel settings-table-panel security-table-panel">
       <div className="component-table-head security-table-head"><div><b>Recent activity</b><span>Identity and operational activity from the audit log.</span></div></div>
-      <DataTable rows={auditLogs} exportFileName="audit-log" columns={[{ key: 'time', label: 'Time', value: log => new Date(log.createdAt).toLocaleString() }, { key: 'userEmail', label: 'User', value: log => log.userEmail || 'System' }, { key: 'action', label: 'Action' }, { key: 'statusCode', label: 'Status' }, { key: 'path', label: 'Path' }]} />
+      <DataTable view={directoryView} fillHeight rows={auditLogs} exportFileName="audit-log" columns={[{ key: 'time', label: 'Time', value: log => new Date(log.createdAt).toLocaleString() }, { key: 'userEmail', label: 'User', value: log => log.userEmail || 'System' }, { key: 'action', label: 'Action' }, { key: 'statusCode', label: 'Status' }, { key: 'path', label: 'Path' }]} />
     </AntCard>
   </section>
 
-  return <section className="security-module">
+  return <section className={`security-module security-workspace security-workspace-${initialTab.toLowerCase()}`}>
+    <PageHeaderPortal slot="security-client-controls">{initialTab === 'Users' && !clientScopedAdmin && <div className="security-header-client"><span>Client</span><PayrollScopeSelect ariaLabel="Security client" value={directoryClientId} onChange={value => selectDirectoryClient(String(value))} options={[
+      { value: '', label: 'All clients', count: employees.filter(employee => employee.isActive).length },
+      ...clients.map(client => ({ ...clientChoice(client), count: employees.filter(employee => employee.clientId === client.id && employee.isActive).length })),
+    ]} /></div>}</PageHeaderPortal>
+    <PageHeaderPortal slot="security-view-controls">{initialTab !== 'Roles' && <Segmented aria-label="Security list view" options={[{ label: 'Card view', value: 'Cards' }, { label: 'Table view', value: 'Table' }]} value={directoryView} onChange={value => setDirectoryView(value as RecruitmentView)} />}</PageHeaderPortal>
+    <PageHeaderPortal slot="security-page-controls">{initialTab === 'Users' ? <Space className="security-header-actions" size={8} wrap>
+      <Button className="settings-toolbar-secondary" icon={<DownloadOutlined />} disabled={!directoryClientId} title={directoryClientId ? 'Download client-wise template' : 'Select a client first'} onClick={downloadUserTemplate}>Template</Button>
+      <label className={`settings-upload-action ${!userTemplateDownloaded || !directoryClientId ? 'disabled' : ''}`} title={!directoryClientId ? 'Select a client first' : userTemplateDownloaded ? 'Upload Excel or CSV' : 'Download template first'}><input type="file" disabled={!userTemplateDownloaded || !directoryClientId} accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={event => { void uploadUserImport(event.target.files?.[0] ?? null); event.currentTarget.value = '' }} /><UploadOutlined />Bulk upload</label>
+      <Button className="settings-toolbar-secondary" icon={<ImportOutlined />} onClick={() => void openProvisionModal()}>Import Employees</Button>
+      <Button type="primary" icon={<PlusOutlined />} onClick={openNewUser}>New user</Button>
+    </Space> : initialTab === 'Roles' ? <Button type="primary" icon={<PlusOutlined />} onClick={openNewRole}>New role</Button> : null}</PageHeaderPortal>
     {initialTab === 'Users' && renderUsers()}
     {initialTab === 'Roles' && renderRoles()}
     {initialTab === 'Audit' && renderAudit()}

@@ -118,6 +118,8 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
         await EnsureColumnAsync(connection, "authusers", "Mobile", "VARCHAR(40) NOT NULL DEFAULT '' AFTER DisplayName");
         await EnsureColumnAsync(connection, "authusers", "RecruitmentScopeMode", "VARCHAR(40) NOT NULL DEFAULT 'Client' AFTER EmployeeId");
         await EnsureColumnAsync(connection, "authroles", "ClientId", "INT NULL AFTER Id");
+        await EnsureNavigationVisibilityColumnAsync(connection);
+        await EnsureEssActivationSchemaAsync(connection);
         await EnsureForeignKeyAsync(connection, "authuser_recruitment_locations", "FK_AuthUserRecruitmentLocations_User", "FOREIGN KEY (UserId) REFERENCES authusers(Id) ON DELETE CASCADE");
         await EnsureForeignKeyAsync(connection, "authuser_recruitment_locations", "FK_AuthUserRecruitmentLocations_Location", "FOREIGN KEY (WorkLocationId) REFERENCES worklocations(Id) ON DELETE CASCADE");
         await SeedSecurityCatalogAsync(connection);
@@ -287,7 +289,8 @@ UPDATE authusers SET LastLoginAt = UTC_TIMESTAMP() WHERE Id = @UserId;", new { U
 FROM authusers
 WHERE (@ClientId IS NULL OR ClientId = @ClientId)
 ORDER BY DisplayName;", new { ClientId = clientId })).ToList();
-        var roleRows = await connection.QueryAsync<UserSecurityCodeRow>(@"SELECT ur.UserId, r.Code
+        var hasNavigationVisibility = await HasNavigationVisibilityColumnAsync(connection);
+        var roleRows = await connection.QueryAsync<UserRoleNavigationRow>(@"SELECT ur.UserId, r.Code," + (hasNavigationVisibility ? "CAST(r.HiddenNavigationJson AS CHAR)" : "NULL") + @" NavigationJson
 FROM authuserroles ur
 JOIN authroles r ON r.Id = ur.RoleId
 ORDER BY ur.UserId, r.Code;");
@@ -297,12 +300,14 @@ JOIN authrolepermissions rp ON rp.RoleId = ur.RoleId
 JOIN authpermissions p ON p.Id = rp.PermissionId
 ORDER BY ur.UserId, p.Code;");
         var rolesByUser = roleRows.ToLookup(row => row.UserId, row => row.Code);
+        var navigationByUser = roleRows.ToLookup(row => row.UserId);
         var permissionsByUser = permissionRows.ToLookup(row => row.UserId, row => row.Code);
         var recruitmentLocations = (await connection.QueryAsync<UserRecruitmentLocationRow>(@"SELECT UserId,WorkLocationId FROM authuser_recruitment_locations ORDER BY UserId,WorkLocationId")).ToLookup(row => row.UserId, row => row.WorkLocationId);
         var assignedClients = (await connection.QueryAsync<UserClientRow>(@"SELECT uc.UserId,uc.ClientId FROM authuser_clients uc JOIN clients c ON c.Id=uc.ClientId AND c.IsActive=TRUE ORDER BY uc.UserId,uc.ClientId")).ToLookup(row => row.UserId, row => row.ClientId);
         foreach (var user in users)
         {
             user.Roles = rolesByUser[user.Id].ToList();
+            user.HiddenNavigationIds = EffectiveHiddenNavigationIds(user, navigationByUser[user.Id]);
             user.Permissions = permissionsByUser[user.Id].ToList();
             user.DashboardAccess = BuildDashboardAccess(user.Permissions);
             user.DefaultDashboardCode = user.DashboardAccess.FirstOrDefault()?.Code ?? string.Empty;
@@ -335,13 +340,20 @@ ORDER BY ur.UserId, p.Code;");
         await using var connection = CreateConnection();
         await connection.OpenAsync();
         await SeedSecurityCatalogAsync(connection);
-        return await connection.QueryAsync<AuthRole>(@"SELECT r.Id, r.ClientId, r.Code, r.Name, r.Description, r.IsSystem, COALESCE(GROUP_CONCAT(p.Code ORDER BY p.Code), '') AS Permissions
+        var roles = (await connection.QueryAsync<AuthRole>(@"SELECT r.Id, r.ClientId, r.Code, r.Name, r.Description, r.IsSystem, COALESCE(GROUP_CONCAT(p.Code ORDER BY p.Code), '') AS Permissions
 FROM authroles r
 LEFT JOIN authrolepermissions rp ON rp.RoleId = r.Id
 LEFT JOIN authpermissions p ON p.Id = rp.PermissionId
 WHERE (@ClientId IS NULL OR r.ClientId = @ClientId OR (r.IsSystem = TRUE AND r.Code IN @AssignableRoleCodes))
 GROUP BY r.Id
-ORDER BY r.Name;", new { ClientId = clientId, AssignableRoleCodes = ClientAssignableSystemRoleCodes });
+ORDER BY r.Name;", new { ClientId = clientId, AssignableRoleCodes = ClientAssignableSystemRoleCodes })).ToList();
+        if (roles.Count > 0 && await HasNavigationVisibilityColumnAsync(connection))
+        {
+            var navigation = (await connection.QueryAsync<RoleNavigationRow>("SELECT Id,CAST(HiddenNavigationJson AS CHAR) NavigationJson FROM authroles WHERE Id IN @Ids", new { Ids = roles.Select(role => role.Id).ToArray() }))
+                .ToDictionary(row => row.Id, row => ReadHiddenNavigationIds(row.NavigationJson));
+            foreach (var role in roles) role.HiddenNavigationIds = navigation.GetValueOrDefault(role.Id) ?? [];
+        }
+        return roles;
     }
 
     public async Task<IEnumerable<AuditLog>> GetAuditLogsAsync(int limit = 100)
@@ -368,7 +380,11 @@ ORDER BY r.Name;", new { ClientId = clientId, AssignableRoleCodes = ClientAssign
             + Payroll.API.Services.EmployeeEmploymentRules.EligibleOn("e", "@Today") + @"))) IsActive,u.MustChangePassword
 FROM authusers u WHERE u.Id=@UserId", new { UserId = userId, Today = Payroll.API.Services.EmployeeEmploymentRules.Today });
         if (user is null) return null;
-        user.Roles = (await connection.QueryAsync<string>(@"SELECT r.Code FROM authroles r JOIN authuserroles ur ON ur.RoleId = r.Id WHERE ur.UserId = @UserId ORDER BY r.Code", new { UserId = userId })).ToList();
+        var hasNavigationVisibility = await HasNavigationVisibilityColumnAsync(connection);
+        var roleRows = (await connection.QueryAsync<UserRoleNavigationRow>(@"SELECT r.Code," + (hasNavigationVisibility ? "CAST(r.HiddenNavigationJson AS CHAR)" : "NULL") + @" NavigationJson
+FROM authroles r JOIN authuserroles ur ON ur.RoleId=r.Id WHERE ur.UserId=@UserId ORDER BY r.Code", new { UserId = userId })).ToList();
+        user.Roles = roleRows.Select(row => row.Code).ToList();
+        user.HiddenNavigationIds = EffectiveHiddenNavigationIds(user, roleRows);
         user.Permissions = (await connection.QueryAsync<string>(@"SELECT DISTINCT p.Code FROM authpermissions p JOIN authrolepermissions rp ON rp.PermissionId = p.Id JOIN authuserroles ur ON ur.RoleId = rp.RoleId WHERE ur.UserId = @UserId ORDER BY p.Code", new { UserId = userId })).ToList();
         user.DashboardAccess = BuildDashboardAccess(user.Permissions);
         user.DefaultDashboardCode = user.DashboardAccess.FirstOrDefault()?.Code ?? string.Empty;
@@ -960,6 +976,8 @@ WHERE ur.UserId=@SourceUserId AND r.Code IN @Roles;",
         await using var connection = CreateConnection();
         await connection.OpenAsync();
         await SeedSecurityCatalogAsync(connection);
+        var hiddenNavigationIds = request.HiddenNavigationIds is null ? null : ValidateHiddenNavigationIds(request.HiddenNavigationIds);
+        if (hiddenNavigationIds is not null) await EnsureNavigationVisibilityColumnAsync(connection);
         await using var transaction = await connection.BeginTransactionAsync();
         var code = request.Code.Trim().ToLowerInvariant().Replace(' ', '_');
         if (actorClientId.HasValue)
@@ -986,6 +1004,9 @@ SELECT LAST_INSERT_ID();", new { request.ClientId, Code = code, request.Name, re
             if (!isSystem)
                 await connection.ExecuteAsync("UPDATE authroles SET Name=@Name, Description=@Description WHERE Id=@Id", new { Id = roleId, request.Name, request.Description }, transaction);
         }
+        if (hiddenNavigationIds is not null)
+            await connection.ExecuteAsync("UPDATE authroles SET HiddenNavigationJson=CAST(@Json AS JSON) WHERE Id=@RoleId",
+                new { RoleId = roleId, Json = System.Text.Json.JsonSerializer.Serialize(hiddenNavigationIds) }, transaction);
         await connection.ExecuteAsync("DELETE FROM authrolepermissions WHERE RoleId=@RoleId", new { RoleId = roleId }, transaction);
         if (request.Permissions.Count > 0)
             await connection.ExecuteAsync(@"INSERT IGNORE INTO authrolepermissions (RoleId, PermissionId)

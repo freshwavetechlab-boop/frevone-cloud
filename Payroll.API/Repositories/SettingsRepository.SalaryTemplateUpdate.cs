@@ -13,7 +13,7 @@ public partial class SettingsRepository
 {
     private static readonly JsonSerializerOptions TemplateUpdateJson = new(JsonSerializerDefaults.Web);
 
-    public async Task<JsonObject?> UpdateClientSalaryTemplateAsync(int clientId, long templateId, SalaryTemplateUpdateRequest request)
+    public async Task<JsonObject?> UpdateClientSalaryTemplateAsync(int clientId, long templateId, SalaryTemplateUpdateRequest request, AuthUser? actor = null)
     {
         if (request?.Expected is null || request.Template is null)
             throw new InvalidOperationException("Submit the originally loaded template and its edited configuration.");
@@ -58,7 +58,7 @@ public partial class SettingsRepository
             }
 
             if (!JsonNode.DeepEquals(current["lines"], wanted["lines"]))
-                await UpdateTemplateLinesAsync(db, tx, templateId, currentLines, draft.Lines, wanted["lines"]!.AsArray());
+                await UpdateTemplateLinesAsync(db, tx, clientId, templateId, currentLines, draft.Lines, wanted["lines"]!.AsArray(), actor);
             if (header.Name != draft.Name.Trim() || header.AnnualCtc != annualCtc || header.Active != draft.Active)
                 await db.ExecuteAsync("UPDATE salarystructures SET Name=@name,AnnualCtc=@annualCtc,Active=@active WHERE Id=@templateId",
                     new { name = draft.Name.Trim(), annualCtc, draft.Active, templateId }, tx);
@@ -95,10 +95,10 @@ public partial class SettingsRepository
             FROM salarystructurelines WHERE StructureId=@templateId ORDER BY SortOrder, Id
             """, (line, sortOrder) => new(line, sortOrder), new { templateId }, tx, splitOn: "SortOrder")).AsList();
 
-    private sealed record TemplateEditMaster(long Id, string Category, string CalculationType, string Formula, string Value, bool Active);
+    private sealed record TemplateEditMaster(long Id, string Code, string Category, string CalculationType, string Formula, string Value, bool Active);
 
-    private static async Task UpdateTemplateLinesAsync(MySqlConnection db, MySqlTransaction tx, long templateId,
-        List<StoredTemplateLine> currentLines, List<SalaryTemplateCreateLine> lines, JsonArray wantedLines)
+    private static async Task UpdateTemplateLinesAsync(MySqlConnection db, MySqlTransaction tx, int clientId, long templateId,
+        List<StoredTemplateLine> currentLines, List<SalaryTemplateCreateLine> lines, JsonArray wantedLines, AuthUser? actor)
     {
         // An unchanged legacy override can remain in an existing template. Apply current
         // component and formula validation to newly selected or modified lines.
@@ -122,15 +122,21 @@ public partial class SettingsRepository
         {
             var ids = changed.Select(line => long.TryParse(line.ComponentId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0).ToArray();
             var masters = await db.QueryAsync<TemplateEditMaster>("""
-                SELECT Id, Category, CalculationType, Formula, ValueText AS Value, Active FROM salarycomponents WHERE Id IN @ids LOCK IN SHARE MODE
+                SELECT Id, Code, Category, CalculationType, Formula, ValueText AS Value, Active FROM salarycomponents WHERE Id IN @ids LOCK IN SHARE MODE
                 """, new { ids }, tx);
-            ValidateNewTemplateLines(changed, JsonSerializer.SerializeToNode(masters, TemplateUpdateJson)!.AsArray());
+            var masterJson = JsonSerializer.SerializeToNode(masters, TemplateUpdateJson)!.AsArray();
+            var dailyPlaceholders = await LocationDailyPlaceholdersAsync(db, tx, clientId, changed, masterJson);
+            ValidateNewTemplateLines(changed, masterJson, dailyPlaceholders);
         }
+        await ValidateLocationTemplateOperandsAsync(db, tx, clientId, lines, changedExpressions: changed);
         await PayrollFormulaStorage.RequireAsync(db, tx, lines.Select(line => line.Formula));
         var removed = previous.Keys.Except(lines.Select(line => line.ComponentId)).ToArray();
         if (removed.Length > 0)
+        {
             await db.ExecuteAsync("DELETE FROM salarystructurelines WHERE StructureId=@templateId AND ComponentId=@componentId",
                 removed.Select(componentId => new { templateId, componentId }), tx);
+            await PruneRemovedLocationTemplateBindingsAsync(db, tx, clientId, templateId, removed, actor);
+        }
         if (writes.Count == 0) return;
         // Upsert only added, edited or moved lines, retaining existing line identities.
         await db.ExecuteAsync("""

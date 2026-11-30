@@ -66,6 +66,13 @@ public static class RecruitmentDocumentEndpoints
             Results.Ok(new {Items=await repository.GetCatalogAsync(clientId,currentUser(context))}));
         routes.MapPost("/mail-preview",async(RecruitmentDocumentRepository repository,int clientId,RecruitmentOfferMailRequest request,HttpContext context)=>
             Results.Ok(new {Items=await repository.PreviewOfferMailAsync(clientId,request,currentUser(context))}));
+        routes.MapGet("/mail-compose",async(RecruitmentDocumentRepository repository,int clientId,HttpContext context)=>Results.Ok(await repository.OfferMailComposeAsync(clientId,currentUser(context))));
+        routes.MapGet("/mail-recipients",async(CommunicationRepository repository,int clientId,HttpContext context)=>Results.Ok(new{items=await repository.RecruitmentMailRecipientsAsync(clientId,currentUser(context),context.Request.Query["search"],CommunicationMailboxEndpoints.ReadRecipientLimit(context),context.RequestAborted)}));
+        routes.MapPost("/mail-drafts",async(RecruitmentDocumentRepository repository,int clientId,HttpContext context)=>Results.Ok(await repository.CreateOfferMailDraftAsync(clientId,currentUser(context))));
+        routes.MapGet("/rows/{id:long}/conversation",async(RecruitmentDocumentRepository repository,int clientId,long id,HttpContext context)=>Results.Ok(await repository.OfferConversationAsync(clientId,id,currentUser(context))));
+        routes.MapPost("/rows/{id:long}/conversation/reply",async(RecruitmentDocumentRepository repository,int clientId,long id,CommunicationConversationReplyRequest request,HttpContext context)=>Results.Ok(await repository.ReplyOfferConversationAsync(clientId,id,request,currentUser(context))));
+        routes.MapGet("/rows/{id:long}/released-pdf",async(RecruitmentDocumentRepository repository,int clientId,long id,long releaseId,HttpContext context)=>
+        {var result=await repository.ReleasedOfferPdfAsync(clientId,id,releaseId,currentUser(context));return Results.File(result.Bytes,"application/pdf",result.FileName);});
         routes.MapPost("/mail-jobs",async(RecruitmentDocumentRepository repository,int clientId,RecruitmentOfferMailRequest request,HttpContext context)=>
             Results.Ok(await repository.SubmitOfferMailAsync(clientId,request,currentUser(context))));
         routes.MapGet("/mail-jobs",async(RecruitmentDocumentRepository repository,int? clientId,HttpContext context)=>

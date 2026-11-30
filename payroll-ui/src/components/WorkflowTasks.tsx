@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { getJson, postJson } from '../services/apiClient'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { getJson, getJsonResult, postJson } from '../services/apiClient'
 import { getMyWorkflowRequestsResult } from '../services/workflowService'
 import { getPayRun, getPayRunDiagnostics } from '../services/payrollService'
 import type { PayRun, PayRunDiagnostics, WorkflowRequestProgress } from '../types/payroll'
 import type { RecruitmentJobDescriptionVersion } from '../types/recruitmentOrchestration'
 import { PayRunReview } from './PayRunsPanel'
+import { recruitmentWorkflowResource, scopedWorkflowTasks } from '../utils/workflowTaskScope'
 
-type Task = {
+export type WorkflowTask = {
   id: number
   instanceId: number
   stageName: string
@@ -21,6 +22,16 @@ type Task = {
   comment?: string
   createdAt: string
   actionedAt?: string
+}
+type Task = WorkflowTask
+export type WorkflowTaskActionReceipt = { taskId: number; instanceId: number; resourceType: string; resourceId: string; clientId?: number | null; action: 'Approved' | 'Rejected' | 'Sent Back' }
+type Props = {
+  clientId?: number
+  recruitmentOnly?: boolean
+  resolveTaskClient?: (task: WorkflowTask) => Promise<number | null>
+  onUnscopedCountChange?: (count: number) => void
+  onActionRecorded?: (receipt: WorkflowTaskActionReceipt) => void | Promise<void>
+  onBusyChange?: (busy: boolean) => void
 }
 
 type TaskView = 'pending' | 'actioned' | 'requests'
@@ -112,7 +123,7 @@ const jobDescriptionSnapshot = (payload: string): JobDescriptionApprovalSnapshot
   }
 }
 
-export default function WorkflowTasks() {
+export default function WorkflowTasks({ clientId, recruitmentOnly = false, resolveTaskClient, onUnscopedCountChange, onActionRecorded, onBusyChange }: Props = {}) {
   const [rows, setRows] = useState<Task[]>([])
   const [requestRows, setRequestRows] = useState<WorkflowRequestProgress[]>([])
   const [requestRowsLoading, setRequestRowsLoading] = useState(false)
@@ -126,14 +137,24 @@ export default function WorkflowTasks() {
   const [loadingJobDescription, setLoadingJobDescription] = useState(false)
   const [remark, setRemark] = useState('')
   const [message, setMessage] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
+  const [loadingTasks, setLoadingTasks] = useState(false)
+  const actionInFlight = useRef(false), readVersion = useRef(0)
+  const scopeKey = `${clientId ?? 'all'}:${recruitmentOnly}`
+  const currentScope = useRef(scopeKey)
+  currentScope.current = scopeKey
+  const scoped = clientId !== undefined || recruitmentOnly
   const materialVarianceCount = useMemo(() => payRun?.employees.filter(employee => !employee.isSkipped && (Math.abs(employee.variancePercent || 0) >= 10 || Math.abs(employee.netPayVariance || 0) >= 5000)).length ?? 0, [payRun])
 
   const load = useCallback(async (nextView: TaskView = view) => {
+    const version = ++readVersion.current
     if (nextView === 'requests') {
+      if (clientId !== undefined || recruitmentOnly) return
       setRequestRowsLoading(true)
       setRequestRowsError('')
       try {
         const result = await getMyWorkflowRequestsResult()
+        if (version !== readVersion.current) return
         if (result.ok) setRequestRows(result.data)
         else setRequestRowsError(result.error || 'Unable to load your submitted approval requests.')
       } finally {
@@ -141,11 +162,26 @@ export default function WorkflowTasks() {
       }
       return
     }
-    const taskRows = await getJson<Task[]>(nextView === 'actioned' ? '/api/workflows/tasks/actioned?scope=all' : '/api/workflows/tasks/pending', [])
-    setRows(taskRows)
-  }, [view])
+    setLoadingTasks(true)
+    if (scoped) setRows([])
+    const path = nextView === 'actioned' ? `/api/workflows/tasks/actioned${scoped ? '' : '?scope=all'}` : '/api/workflows/tasks/pending'
+    const response = scoped ? await getJsonResult<Task[]>(path, [], { loader: false, toast: false }) : null
+    if (response && !response.ok) {
+      if (version === readVersion.current) { setMessage(response.error || 'Assigned approvals could not be loaded.'); setRows([]); setLoadingTasks(false) }
+      return
+    }
+    const taskRows = response ? response.data : await getJson<Task[]>(path, [])
+    const filtered = await scopedWorkflowTasks(taskRows, { clientId, recruitmentOnly }, resolveTaskClient)
+    if (version !== readVersion.current) return
+    setRows(filtered.rows)
+    setLoadingTasks(false)
+    onUnscopedCountChange?.(filtered.unscopedCount)
+  }, [view, clientId, recruitmentOnly, resolveTaskClient, onUnscopedCountChange, scoped])
 
   useEffect(() => { void load(view) }, [load, view])
+  useEffect(() => { setSelected(null); setView('pending'); setRows([]); return () => { ++readVersion.current } }, [scopeKey])
+  useEffect(() => { onBusyChange?.(actionBusy) }, [actionBusy, onBusyChange])
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange])
 
   useEffect(() => {
     let cancelled = false
@@ -175,10 +211,15 @@ export default function WorkflowTasks() {
   }, [selected?.id, selected?.resourceType])
 
   const action = async (actionName: string) => {
-    if (!selected) return
-    const response = await postJson(`/api/workflows/tasks/${selected.id}/${actionName}`, { comment: remark.trim() }, null)
-    setMessage(response.ok ? `Task ${actionName.toLowerCase()}.` : response.error || 'Unable to update task.')
-    if (response.ok) {
+    if (!selected || actionInFlight.current || !['Approved', 'Rejected', 'Sent Back'].includes(actionName)
+      || clientId !== undefined && selected.clientId !== clientId || recruitmentOnly && !recruitmentWorkflowResource(selected.resourceType)) return
+    const target = selected, actionScope = scopeKey
+    actionInFlight.current = true; setActionBusy(true)
+    try {
+      const response = await postJson(`/api/workflows/tasks/${target.id}/${actionName}`, { comment: remark.trim() }, null)
+      if (currentScope.current !== actionScope) return
+      setMessage(response.ok ? `Task ${actionName.toLowerCase()}.` : response.error || 'Unable to update task.')
+      if (!response.ok) return
       setSelected(null)
       setPayRun(null)
       setDiagnostics(null)
@@ -187,10 +228,13 @@ export default function WorkflowTasks() {
       setLoadingJobDescription(false)
       setRemark('')
       await load()
-    }
+      await onActionRecorded?.({ taskId: target.id, instanceId: target.instanceId, resourceType: target.resourceType,
+        resourceId: target.resourceId, clientId: target.clientId, action: actionName as WorkflowTaskActionReceipt['action'] })
+    } finally { actionInFlight.current = false; setActionBusy(false) }
   }
 
   const openTask = (task: Task) => {
+    if (actionInFlight.current) return
     setPayRun(null)
     setDiagnostics(null)
     setLoadingPayRun(task.resourceType === 'PayRun')
@@ -207,7 +251,7 @@ export default function WorkflowTasks() {
     return <section className="card workflow-admin workflow-task-detail-page">
       <header className="workflow-detail-head">
         <div>
-          <button type="button" className="secondary" onClick={() => setSelected(null)}>Back to tasks</button>
+          <button type="button" className="secondary" disabled={actionBusy} onClick={() => setSelected(null)}>Back to tasks</button>
           <span className="eyebrow">{view === 'pending' ? 'Task review' : 'Task history'}</span>
           <h3>{referenceText(selected)}</h3>
           <p>{[selected.stageName, selected.status || (view === 'pending' ? 'Pending' : ''), selected.actorName ? `By ${selected.actorName}` : '', selected.actionedAt ? `Actioned ${formatTaskDate(selected.actionedAt)}` : ''].filter(Boolean).join(' / ')}</p>
@@ -227,12 +271,12 @@ export default function WorkflowTasks() {
         {loadingPayRun && <p className="form-warning">Loading payroll review...</p>}
         {payRun ? <PayRunReview selected={payRun} diagnostics={diagnostics} busy={false} materialVarianceCount={materialVarianceCount} actions={false} /> : !loadingPayRun && <p className="empty">Payroll run data is not available.</p>}
         {selected.comment && <section className="workflow-task-remarks"><span>Remarks</span><p>{selected.comment}</p></section>}
-        {view === 'pending' && <ApprovalControls task={selected} remark={remark} setRemark={setRemark} action={action} />}
+        {view === 'pending' && <ApprovalControls task={selected} remark={remark} setRemark={setRemark} action={action} busy={actionBusy} />}
       </> : selected.resourceType === 'RecruitmentJobDescription' ? <>
         {loadingJobDescription && <p className="form-warning">Loading the job description submitted for review...</p>}
         {jobDescription ? <JobDescriptionReview description={jobDescription} snapshot={approvalSnapshot} /> : !loadingJobDescription && <p className="empty">The submitted job-description details are not available.</p>}
         {selected.comment && <section className="workflow-task-remarks"><span>Remarks</span><p>{selected.comment}</p></section>}
-        {view === 'pending' && <ApprovalControls task={selected} remark={remark} setRemark={setRemark} action={action} />}
+        {view === 'pending' && <ApprovalControls task={selected} remark={remark} setRemark={setRemark} action={action} busy={actionBusy} />}
       </> : <>
         <section className="workflow-task-detail-table">
           {payloadDetails.map(([key, value]) => <div key={key}><span>{key}</span><b>{value}</b></div>)}
@@ -240,7 +284,7 @@ export default function WorkflowTasks() {
           {selected.comment && <div><span>Remarks</span><b>{selected.comment}</b></div>}
           {!payloadDetails.length && !selected.comment && <p className="empty">No additional request details were recorded.</p>}
         </section>
-        {view === 'pending' && <ApprovalControls task={selected} remark={remark} setRemark={setRemark} action={action} />}
+        {view === 'pending' && <ApprovalControls task={selected} remark={remark} setRemark={setRemark} action={action} busy={actionBusy} />}
       </>}
     </section>
   }
@@ -273,7 +317,7 @@ export default function WorkflowTasks() {
     <nav className="workflow-task-tabs" aria-label="Task status tabs">
       <button type="button" className={view === 'pending' ? 'active' : ''} onClick={() => { setView('pending'); setSelected(null); setMessage('') }}>Pending <b>{view === 'pending' ? rows.length : ''}</b></button>
       <button type="button" className={view === 'actioned' ? 'active' : ''} onClick={() => { setView('actioned'); setSelected(null); setMessage('') }}>Actioned <b>{view === 'actioned' ? rows.length : ''}</b></button>
-      <button type="button" onClick={() => { setView('requests'); setSelected(null); setMessage('') }}>My requests</button>
+      {!scoped && <button type="button" onClick={() => { setView('requests'); setSelected(null); setMessage('') }}>My requests</button>}
     </nav>
     {message && <p className="form-warning">{message}</p>}
     <div className="workflow-task-table-card">
@@ -291,7 +335,8 @@ export default function WorkflowTasks() {
           </tr>)}
         </tbody>
       </table>
-      {!rows.length && <div className="workflow-task-empty"><b>{view === 'pending' ? 'No pending tasks.' : 'No actioned tasks found.'}</b><span>{view === 'pending' ? 'New approvals assigned to you will appear here.' : 'Approved, rejected, and sent-back requests will appear here once workflow action is recorded.'}</span></div>}
+      {loadingTasks && <div className="workflow-task-empty" role="status"><b>Loading assigned approvals…</b><span>Checking the current task and client scope.</span></div>}
+      {!loadingTasks && !rows.length && <div className="workflow-task-empty"><b>{view === 'pending' ? 'No pending tasks.' : 'No actioned tasks found.'}</b><span>{view === 'pending' ? 'New approvals assigned to you will appear here.' : 'Approved, rejected, and sent-back requests will appear here once workflow action is recorded.'}</span></div>}
     </div>
   </section>
 }
@@ -365,7 +410,7 @@ function formatFileSize(value?: number) {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`
 }
 
-function ApprovalControls({ task, remark, setRemark, action }: { task: Task; remark: string; setRemark: (value: string) => void; action: (actionName: string) => Promise<void> }) {
+function ApprovalControls({ task, remark, setRemark, action, busy = false }: { task: Task; remark: string; setRemark: (value: string) => void; action: (actionName: string) => Promise<void>; busy?: boolean }) {
   const eventRoot = task.activityCode?.replace(/\.SUBMIT$/i, '') || task.resourceType.toUpperCase()
   const mailProps = (outcome: string, label: string) => ({
     'data-mail-event': `${eventRoot}.${outcome}`,
@@ -375,11 +420,11 @@ function ApprovalControls({ task, remark, setRemark, action }: { task: Task; rem
     'data-mail-action-label': label,
   })
   return <>
-    <label className="workflow-task-approval-remarks"><span>Remarks</span><textarea value={remark} onChange={event => setRemark(event.target.value)} placeholder="Add approval, rejection, or send-back remarks..." /></label>
+    <label className="workflow-task-approval-remarks"><span>Remarks</span><textarea disabled={busy} value={remark} onChange={event => setRemark(event.target.value)} placeholder="Add approval, rejection, or send-back remarks..." /></label>
     <div className="workflow-review-actions">
-      <button type="button" onClick={() => void action('Approved')} {...mailProps('APPROVED', `Approve ${task.resourceType}`)}>Approve</button>
-      <button type="button" className="secondary" onClick={() => void action('Sent Back')} {...mailProps('SENT_BACK', `Send back ${task.resourceType}`)}>Send back</button>
-      <button type="button" className="danger" onClick={() => void action('Rejected')} {...mailProps('REJECTED', `Reject ${task.resourceType}`)}>Reject</button>
+      <button type="button" disabled={busy} onClick={() => void action('Approved')} {...mailProps('APPROVED', `Approve ${task.resourceType}`)}>Approve</button>
+      <button type="button" disabled={busy} className="secondary" onClick={() => void action('Sent Back')} {...mailProps('SENT_BACK', `Send back ${task.resourceType}`)}>Send back</button>
+      <button type="button" disabled={busy} className="danger" onClick={() => void action('Rejected')} {...mailProps('REJECTED', `Reject ${task.resourceType}`)}>Reject</button>
     </div>
   </>
 }

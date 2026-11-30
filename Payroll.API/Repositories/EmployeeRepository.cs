@@ -444,7 +444,7 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
         if (!assignmentOnly) await PayrollDataTableStore.ApplyEmployeeTablesAsync(db, existing, tx);
         var resultRows = assignmentOnly
             ? BuildTemplateAssignmentRows(rows, map, GetEmployeeDataSheetName(workbook), existing)
-            : BuildImportIdentityPreflightRows(workbook, importMode, existing, includeFieldChanges: !identityOnly);
+            : BuildImportIdentityPreflightRows(workbook, importMode, existing, includeFieldChanges: !identityOnly, allowDuplicateRowChoice: !identityOnly);
 
         if (validateConfigured && !assignmentOnly)
         {
@@ -471,6 +471,7 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
 
         if (!identityOnly && rows.Count > 0)
             await ReviewBulkSalaryAsync(db, tx, clientId, workbook, rows, map, existing, resultRows, importMode);
+        FinalizeImportDuplicateGroups(resultRows);
 
         // A mixed workbook remains actionable: blocked rows can be explicitly
         // skipped while clean rows proceed. All-blocked/fatal files cannot import.
@@ -480,6 +481,10 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
     }
 
     private static (EmployeeImportWorkbook? Workbook, EmployeeImportResult? Error) ApplyImportReviewDecisions(EmployeeImportReviewState review, string? decisionsJson)
+        => ApplyImportReviewDecisions(review.Workbook, review.Result, decisionsJson);
+
+    internal static (EmployeeImportWorkbook? Workbook, EmployeeImportResult? Error) ApplyImportReviewDecisions(
+        EmployeeImportWorkbook sourceWorkbook, EmployeeImportPreflightResult review, string? decisionsJson)
     {
         List<EmployeeImportDecision> decisions;
         try
@@ -490,21 +495,21 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
         }
         catch (JsonException ex)
         {
-            return (null, new EmployeeImportResult(review.Result.TotalRows, 0, 0, [$"Decisions JSON is invalid: {ex.Message}"], review.Result.ReviewToken, true, review.Result.Rows));
+            return (null, new EmployeeImportResult(review.TotalRows, 0, 0, [$"Decisions JSON is invalid: {ex.Message}"], review.ReviewToken, true, review.Rows));
         }
 
         var decisionMap = decisions
             .GroupBy(decision => $"{Norm(decision.Sheet)}:{decision.RowNumber}", StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.Last(), StringComparer.OrdinalIgnoreCase);
-        var errors = new List<string>();
-        var workbook = CloneWorkbook(review.Workbook);
+        var errors = ValidateDuplicateImportChoices(review.Rows, decisionMap);
+        var workbook = CloneWorkbook(sourceWorkbook);
         var sheetName = GetEmployeeDataSheetName(workbook);
         if (!workbook.Sheets.TryGetValue(sheetName, out var rows) || rows.Count == 0)
-            return (null, new EmployeeImportResult(review.Result.TotalRows, 0, 0, ["Employee worksheet is no longer available."], review.Result.ReviewToken, true, review.Result.Rows));
+            return (null, new EmployeeImportResult(review.TotalRows, 0, 0, ["Employee worksheet is no longer available."], review.ReviewToken, true, review.Rows));
         var map = HeaderMap(rows[0]);
         var skipRows = new HashSet<int>();
 
-        foreach (var reviewRow in review.Result.Rows)
+        foreach (var reviewRow in review.Rows)
         {
             var prefix = $"{reviewRow.Sheet} row {reviewRow.RowNumber}";
             decisionMap.TryGetValue($"{Norm(reviewRow.Sheet)}:{reviewRow.RowNumber}", out var decision);
@@ -558,7 +563,7 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
                     continue;
                 }
                 var selectedCandidate = reviewedCandidates.FirstOrDefault(candidate => candidate.EmployeeId == employeeId.Value);
-                var selectedChanges = selectedCandidate?.Changes ?? reviewRow.Changes;
+                var selectedChanges = reviewRow.DuplicateGroup is not null ? reviewRow.Changes : selectedCandidate?.Changes ?? reviewRow.Changes;
                 var fieldChoices = decision?.FieldChoices is null
                     ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                     : new Dictionary<string, string>(decision.FieldChoices, StringComparer.OrdinalIgnoreCase);
@@ -620,7 +625,7 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
             }
             else
             {
-                if (reviewRow.MatchStatus is "MatchedByEmployeeId" or "MatchedByEmployeeCode" or "MatchedByIdentifiers" or "IdentityConflict")
+                if (reviewRow.MatchStatus is "MatchedByEmployeeId" or "MatchedByEmployeeCode" or "MatchedByIdentifiers" or "IdentityConflict" or "DuplicateWorkbookRows")
                 {
                     errors.Add($"{prefix}: an exact identifier already belongs to {reviewRow.MatchedEmployeeCode}; it cannot be inserted as another employee.");
                     continue;
@@ -634,7 +639,7 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
         }
 
         if (errors.Count > 0)
-            return (null, new EmployeeImportResult(review.Result.TotalRows, 0, 0, errors, review.Result.ReviewToken, true, review.Result.Rows));
+            return (null, new EmployeeImportResult(review.TotalRows, 0, 0, errors, review.ReviewToken, true, review.Rows));
         foreach (var rowNumber in skipRows.OrderByDescending(value => value))
             if (rowNumber > 1 && rowNumber <= rows.Count) rows.RemoveAt(rowNumber - 1);
         return (workbook, null);
@@ -814,7 +819,7 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
     }
 
     private static bool RowRequiresConfirmation(EmployeeImportPreflightRow row) =>
-        row.BlockingReasons.Count > 0
+        row.DuplicateGroup is not null || row.BlockingReasons.Count > 0
         || row.MatchStatus is "MatchedByIdentifiers" or "ProbableDuplicate"
         || row.Changes.Any(change => change.Sensitive || change.PayrollImpact);
 
@@ -2276,6 +2281,9 @@ public record EmployeeImportCodeSuggestion(
     string Mobile,
     string BankAccountNo,
     List<string> MatchReasons);
+public sealed record EmployeeImportDuplicateRow(int RowNumber, string Sheet, string EmployeeCode, string EmployeeName);
+public sealed record EmployeeImportDuplicateGroup(string Key, int EmployeeId, string EmployeeCode, string EmployeeName,
+    IReadOnlyList<EmployeeImportDuplicateRow> Rows);
 public record EmployeeImportPreflightRow(
     int RowNumber,
     string Sheet,
@@ -2294,6 +2302,8 @@ public record EmployeeImportPreflightRow(
 {
     public IReadOnlyList<EmployeeTestPayslip>? TestPayslips { get; init; }
     public bool CanGenerateEmployeeCode { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public EmployeeImportDuplicateGroup? DuplicateGroup { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<EmployeeImportCodeSuggestion>? CodeSuggestions { get; init; }
 }

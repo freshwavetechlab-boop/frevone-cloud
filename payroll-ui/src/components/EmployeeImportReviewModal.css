@@ -83,7 +83,8 @@
   gap: 8px;
 }
 
-.employee-import-review-summary span {
+.employee-import-review-summary > span,
+.employee-import-review-summary > button {
   display: grid;
   min-width: 86px;
   gap: 2px;
@@ -95,6 +96,90 @@
   font-size: .65rem;
   font-weight: 700;
   text-align: center;
+}
+
+.employee-import-review-summary > button {
+  cursor: pointer;
+  font-family: inherit;
+  border-color: #f3b5bd;
+  background: #fff5f5;
+  color: #9f1239;
+}
+
+.employee-import-review-summary > button:hover:not(:disabled),
+.employee-import-review-summary > button:focus-visible {
+  outline: 2px solid #6546e8;
+  outline-offset: 2px;
+}
+
+.employee-import-review-summary > button:disabled {
+  cursor: default;
+  opacity: .6;
+}
+
+.employee-import-duplicate-group {
+  display: grid;
+  gap: 10px;
+  border: 1px solid #eab56b;
+  border-radius: 12px;
+  background: #fffbeb;
+  padding: 14px;
+  scroll-margin-top: 12px;
+}
+
+.employee-import-duplicate-group:focus,
+.employee-import-review-row:focus {
+  outline: 2px solid #6546e8;
+  outline-offset: 2px;
+}
+
+.employee-import-duplicate-group > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.employee-import-duplicate-group > header > div {
+  display: grid;
+  gap: 3px;
+}
+
+.employee-import-duplicate-group b {
+  color: #713f12;
+  font-size: .8rem;
+}
+
+.employee-import-duplicate-group p,
+.employee-import-duplicate-group span,
+.employee-import-duplicate-group small {
+  margin: 0;
+  color: #786144;
+  font-size: .7rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.employee-import-duplicate-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 8px;
+}
+
+.employee-import-duplicate-options > button {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  height: auto;
+  padding: 10px 12px;
+  text-align: left;
+  white-space: normal;
+}
+
+.employee-import-duplicate-options > .ant-btn-primary b,
+.employee-import-duplicate-options > .ant-btn-primary span,
+.employee-import-duplicate-options > .ant-btn-primary small {
+  color: inherit;
 }
 
 .employee-import-review-summary b {
@@ -639,7 +724,8 @@
     grid-column: 1 / -1;
   }
 
-  .employee-import-review-summary span {
+  .employee-import-review-summary > span,
+  .employee-import-review-summary > button {
     flex: 1;
   }
 
@@ -759,7 +845,8 @@
     grid-template-columns: repeat(3, 1fr);
   }
 
-  .employee-import-review-summary span {
+  .employee-import-review-summary > span,
+  .employee-import-review-summary > button {
     min-width: 0;
     padding: 7px 4px;
   }

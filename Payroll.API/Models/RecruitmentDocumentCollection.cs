@@ -11,6 +11,7 @@ public sealed class RecruitmentDocumentRequestField
     public long FieldConfigurationId { get; set; }
     public string Label { get; set; } = "";
     public bool IsRequired { get; set; }
+    public bool DefaultRequired { get; set; } = true;
 }
 
 public sealed class PublicRecruitmentDocumentRequest

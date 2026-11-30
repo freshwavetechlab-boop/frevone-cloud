@@ -13,6 +13,7 @@ public partial class PayRunRepository
 {
     public static void ValidateSimulationRequest(PayrollSimulationRequest request)
     {
+        ValidateLocationSimulationInputs(request);
         if (request.Mode is not ("Template" or "Employee" or "EmployeeTemplate") || request.ClientId <= 0 || request.TemplateId is null || request.TemplateId.Length > 40
             || request.AnnualCtc is < 0 or > 1000000000m || request.PayrollDays is < 1 or > 31
             || request.PayableDays < 0 || request.PayableDays > (request.Mode == "Template" && request.ReviewedExtraDutyUnits ? 999.99m : 31m) || request.PresentDays is < 0 or > 31
@@ -23,7 +24,7 @@ public partial class PayRunRepository
         if (request.Mode is "Template" or "EmployeeTemplate")
         {
             if (request.Snapshot is null || request.Snapshot.Mode != "Template" || request.Snapshot.ClientId != request.ClientId) throw new InvalidOperationException("Provide the selected client's template draft.");
-            PayrollAdvisorService.Validate(request.Snapshot);
+            PayrollAdvisorService.Validate(request.Snapshot, request.LocationOperandTokens);
         }
         if (request.ClearedComponentIds is { Count: > 100 } || request.ClearedComponentIds?.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 40) == true
             || request.ClearedComponentIds is { } cleared && cleared.Distinct(StringComparer.Ordinal).Count() != cleared.Count
@@ -94,7 +95,7 @@ public partial class PayRunRepository
         if (overrides.Keys.Any(id => !structure.Lines.Any(l => l.ComponentId == id))) throw new InvalidOperationException("A what-if amount references a component outside this template.");
     }
 
-    private static List<PayrollSimulationIssue> InspectTemplate(List<PayrollComponent> components, SalaryStructureSetup structure, Dictionary<string, decimal> overrides,NamedFormulaInputContext? namedInputs=null)
+    private static List<PayrollSimulationIssue> InspectTemplate(List<PayrollComponent> components, SalaryStructureSetup structure, Dictionary<string, decimal> overrides,NamedFormulaInputContext? namedInputs=null,IReadOnlyDictionary<string,decimal>? locationOperands=null,IReadOnlySet<string>? locationFormulaIds=null)
     {
         if(namedInputs is not null)
         {
@@ -109,14 +110,14 @@ public partial class PayRunRepository
             if (c is null || !c.Active) { issues.Add(new("Error", c?.Code ?? line.ComponentId, "Component is missing or inactive.", "Choose an active component.")); continue; }
             var type = NormalizeCalculationType(FirstText(line.CalculationType, c.CalculationType));
             var formula = ComponentFormula(line, c);
-            if (type is "Fixed Amount" or "Daily Rate" && !overrides.ContainsKey(c.Id) && !overrides.ContainsKey(c.Code) && !decimal.TryParse(formula, NumberStyles.Number, CultureInfo.InvariantCulture, out _)) issues.Add(new("Error", c.Code, "Required amount or daily rate is missing or not numeric.", "Enter a component/template amount or supply an employee amount. An explicit zero is different from blank."));
+            if (type is "Fixed Amount" or "Daily Rate" && !overrides.ContainsKey(c.Id) && !overrides.ContainsKey(c.Code) && !decimal.TryParse(formula, NumberStyles.Number, CultureInfo.InvariantCulture, out _) && locationFormulaIds?.Contains(c.Id) != true) issues.Add(new("Error", c.Code, "Required amount or daily rate is missing or not numeric.", "Enter a component/template amount or supply an employee amount. An explicit zero is different from blank."));
             if (type == "Manual / Variable") issues.Add(new("Info", c.Code, "This component calculates zero; approved period adjustments are separate payroll lines.", "Review Employee mode for approved adjustments. No formula token for transaction units is currently supported."));
             if (type == "Formula" && (NullableBool(line.ProRataOverride) ?? c.ProRata) && Regex.IsMatch(formula, @"_EARNED\b|\b(PAYABLE_DAYS|PRESENT_DAYS|LOP_DAYS|GROSS_EARNED|EARNED_EARNINGS_BEFORE_THIS)\b", RegexOptions.IgnoreCase)) issues.Add(new("Warning", c.Code, "Formula uses earned/attendance values and applies attendance again.", "Review the pro-rata setting to avoid reducing the amount twice."));
-            if (type == "Formula") foreach (var token in FormulaReferences(formula).Distinct())
+            if (type == "Formula" || type == "Daily Rate" && locationFormulaIds?.Contains(c.Id) == true) foreach (var token in FormulaReferences(formula).Distinct())
             {
                 var definition = PayrollValueCatalogue.SystemValues.FirstOrDefault(d => d.Token == token);
                 if (definition?.Legacy == true) issues.Add(new("Warning", c.Code, $"{token}: {definition.Meaning}", "Keep existing semantics or explicitly choose the clearer token after review."));
-                if (definition is not null || namedInputs?.Values.ContainsKey(token)==true) continue;
+                if (definition is not null || namedInputs?.Values.ContainsKey(token)==true || locationOperands?.ContainsKey(token)==true) continue;
                 var dependency = components.FirstOrDefault(d => d.Code.Equals(BaseComponentToken(token), StringComparison.OrdinalIgnoreCase) || d.Id == BaseComponentToken(token));
                 if (dependency is null || !structure.Lines.Any(l => l.ComponentId == dependency.Id)) issues.Add(new("Error", c.Code, $"Required value {token} has no component in this template.", $"Add {dependency?.Code ?? BaseComponentToken(token)} to the template, or correct the formula."));
             }
@@ -234,13 +235,20 @@ public partial class PayRunRepository
         }
         ValidateTemplatePolicyLocations(employee);
         result.LocationAllocations=employee.LocationParts;
+        if(employee.ManagedLocationContext is {} managedLocation)
+        {
+            result.LocationInputs=ManagedSimulationLocationStates(request.PayPeriod,managedLocation.SavedRows);
+            if(result.LocationInputs.Count==0&&employee.WorkLocationId>0)result.LocationInputs=[new(employee.WorkLocationId,null,null)];
+        }
         result.EmployeeCode = employee.EmployeeCode;
         result.EmployeeName = $"{employee.FirstName} {employee.LastName}".Trim();
         // IDs come from the same effective employee / reviewed parts used below
         // by the native calculator. Never display a current-Master substitute.
         var simulationLocations = employee.LocationParts is { Parts.Count: > 0 }
             ? employee.LocationParts.Parts.Select(part => (part.WorkLocationId, TemplateId: part.SalaryStructureId)).Distinct().ToArray()
-            : [(employee.WorkLocationId, TemplateId: employee.SalaryStructureId)];
+            : employee.ManagedLocationContext is not null&&result.LocationInputs.Count>0
+                ?result.LocationInputs.Select(part=>(part.WorkLocationId,TemplateId:employee.SalaryStructureId)).ToArray()
+                : [(employee.WorkLocationId, TemplateId: employee.SalaryStructureId)];
         var locationNames = new Dictionary<int, string>();
         // Bulk/workbook contexts already carry their own location metadata. Keep
         // this UI-only name lookup out of their employee loop.
@@ -254,7 +262,7 @@ public partial class PayRunRepository
         }
         SetSimulationLocations(result, simulationLocations.Select(item => new PayrollSimulationLocation(item.WorkLocationId,
             locationNames.GetValueOrDefault(item.WorkLocationId, ""), item.TemplateId)).ToList());
-        if(employee.LocationParts is not null && (request.PayrollDays.HasValue||request.PresentDays.HasValue||request.PayableDays.HasValue||request.AnnualCtc.HasValue||request.AmountOverrides.Count>0))
+        if(employee.LocationParts is {ManagedRules:false} && (request.PayrollDays.HasValue||request.PresentDays.HasValue||request.PayableDays.HasValue||request.AnnualCtc.HasValue||request.AmountOverrides.Count>0))
         {
             result.Issues.Add(new("Error","Location allocation","Aggregate what-if overrides cannot redistribute reviewed location attendance/rate inputs.","Review the per-location assignment and allocation inputs, then simulate their saved native totals."));
             return result;
@@ -264,6 +272,18 @@ public partial class PayRunRepository
             (s.ClientId.Split([';', ',', '|']).Any(v => v.Split(':')[0].Trim() == request.ClientId.ToString(CultureInfo.InvariantCulture))
              || employee.UsesExplicitTemplateInputs && IsSharedSalaryTemplate(s)));
         if (structure is null && employee.LocationParts is null) { result.Issues.Add(new("Error", "Salary assignment", "Employee has no explicit active salary template for this client.", "Assign the intended salary template in Employee Master. Simulation will not guess a template.")); return result; }
+        if (employee.ManagedLocationContext is null && employee.LocationParts is null && structure is not null
+            && (request.LocationInputs is not null || request.WorkLocationId is > 0))
+        {
+            var rules = await LocationSalaryRulesRepository.ReadAsync(db, tx, employee.ClientId);
+            var ids = structure.Lines.Select(line => line.ComponentId).ToArray();
+            var locations = request.LocationInputs?.Select(row => row.WorkLocationId).ToArray() ?? [request.WorkLocationId!.Value];
+            if (request.LocationInputs is not null || LocationSalaryRules.AutomaticComponentIds(rules, ids, locations, requireAllLocations: false, templateId: structure.Id).Count > 0
+                || LocationSalaryRules.LegacyComponentIds(rules, structure.Id, ids, locations).Count > 0)
+                employee.ManagedLocationContext = new() { Rules = rules, TemporaryRows = request.LocationInputs,
+                    ReferenceLocationId = request.WorkLocationId ?? employee.WorkLocationId,
+                    Locations = (await db.QueryAsync<WorkLocation>("SELECT Id,ClientId,Name,State,City,IsActive FROM worklocations WHERE ClientId=@ClientId AND IsActive=TRUE", new { employee.ClientId }, tx)).ToDictionary(location => location.Id) };
+        }
         var allocationTemplateIds=employee.LocationParts?.Parts.Select(part=>part.SalaryStructureId).Distinct().ToArray();
         result.TemplateId = allocationTemplateIds is null ? structure!.Id : string.Join(";",allocationTemplateIds);
         if (!string.IsNullOrWhiteSpace(request.TemplateId) && (allocationTemplateIds is null ? request.TemplateId!=structure!.Id : !allocationTemplateIds.Contains(request.TemplateId))) { result.Issues.Add(new("Error", "Salary assignment", "This employee is assigned to a different salary template for this period.", "Select an employee assigned to this template, or simulate their assigned template.")); return result; }
@@ -303,12 +323,26 @@ public partial class PayRunRepository
                 employee.SalaryComponents.Remove(component.Code);
             employee.SalaryComponents[item.Key] = item.Value;
         }
+        if (employee.ManagedLocationContext is not null)
+            result.ComponentInputs = ManagedMainInputs(setup.Components, structure!, employee.SalaryComponents.Count > 0 ? employee.SalaryComponents : ParseSalaryComponentMap(employee.SalaryJson));
+        if(employee.ManagedLocationContext is {} managed)
+        {
+            employee.ManagedLocationContext=new() {Rules=managed.Rules,Locations=managed.Locations,SavedRows=managed.SavedRows,
+                TemporaryRows=request.LocationInputs,ReferenceLocationId=request.WorkLocationId??managed.ReferenceLocationId};
+            try { employee.LocationParts=BuildManagedLocationParts(employee,setup,period!.Value,present,payable!.Value); }
+            catch(InvalidOperationException error){result.Issues.Add(new("Error","Location attendance / rules",error.Message,"Review location rules or enter explicit temporary location days."));return result;}
+            result.LocationAllocations=employee.LocationParts;
+            result.LocationInputs=employee.LocationParts.Parts.Select(p=>new PayrollSimulationLocationState(p.WorkLocationId,p.PresentDays,p.PayableDays)).ToList();
+            result.LocationComponentIds=LocationSalaryRules.LegacyComponentIds(managed.Rules, employee.SalaryStructureId, structure!.Lines.Select(line=>line.ComponentId).ToArray(),employee.LocationParts.Parts.Select(part=>part.WorkLocationId).ToArray()).ToList();
+            SetSimulationLocations(result,employee.LocationParts.Parts.Select(p=>new PayrollSimulationLocation(p.WorkLocationId,managed.Locations[p.WorkLocationId].Name,p.SalaryStructureId)).ToList());
+        }
         if(employee.LocationParts is null)result.Issues.AddRange(InspectTemplate(setup.Components, structure!, employee.SalaryComponents,employee.NamedInputs));
         else foreach(var part in employee.LocationParts.Parts)
         {
-            var assigned=setup.Structures.SingleOrDefault(item=>item.Id==part.SalaryStructureId&&item.Active);
+            var effectiveSetup=employee.LocationParts.ManagedRules?ManagedFormulaSetup(setup,part.SalaryStructureId,part.LocationFormulas):setup;
+            var assigned=effectiveSetup.Structures.SingleOrDefault(item=>item.Id==part.SalaryStructureId&&item.Active);
             if(assigned is null)result.Issues.Add(new("Error","Location assignment","A reviewed location salary template is missing or inactive.","Review the saved Settings template before simulation."));
-            else result.Issues.AddRange(InspectTemplate(setup.Components,assigned,part.SalaryInputs,part.NamedInputs));
+            else result.Issues.AddRange(InspectTemplate(effectiveSetup.Components,assigned,part.SalaryInputs,part.NamedInputs,part.LocationOperands,part.LocationFormulas.Keys.ToHashSet(StringComparer.Ordinal)));
         }
         if (!result.Complete) return result;
         try

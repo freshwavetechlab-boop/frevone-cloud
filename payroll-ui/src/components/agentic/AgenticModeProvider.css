@@ -1,0 +1,9 @@
+.agentic-mode-button.ant-btn {
+  color: var(--accent, #714bff);
+  border-color: var(--accent-border, #d8cfff);
+}
+
+@media (max-width: 767px) {
+  .agentic-mode-button-label { display: none; }
+  .agentic-mode-button.ant-btn { padding-inline: 9px; }
+}

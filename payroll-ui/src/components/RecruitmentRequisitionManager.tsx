@@ -1,4 +1,5 @@
 import { clientChoice, clientSelectProps } from './ClientOption'
+import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import DataTable, { type Column } from './DataTable'
 import RecruitmentRecordList from './RecruitmentRecordList'
 import { useRecruitmentPreference, useRecruitmentView } from '../hooks/useRecruitmentPreferences'
@@ -29,7 +30,8 @@ import type {
   Client, Drop, Employee, RecruitmentOpenPosition, RecruitmentRequisition, RecruitmentRequestDocumentParseResult, SaveRecruitmentRequisition, WorkLocation,
 } from '../types/payroll'
 import { recruitmentStageColor } from '../utils/recruitmentStage'
-import { eligibleRecruitmentRequesters, recruitmentRequesterSelection, type RecruitmentRequesterSnapshot } from '../utils/recruitmentRequesters'
+import { recruitmentRequesterOptions, recruitmentRequesterSelection, type RecruitmentRequesterSnapshot } from '../utils/recruitmentRequesters'
+import { buildRecruitmentRequisitionOptions } from '../utils/recruitmentRequisitionOptions'
 import RecruitmentEditorDrawer from './RecruitmentEditorDrawer'
 import RecruitmentMasterSelect from './RecruitmentMasterSelect'
 import RecruitmentSeedPackModal from './RecruitmentSeedPackModal'
@@ -38,6 +40,7 @@ import EntityAttachmentPanel from './EntityAttachmentPanel'
 import { downloadHiringSeedTemplate } from '../services/recruitmentSeedPackService'
 import { PageHeaderPortal } from './layout/AppPageHeader'
 import { canCreateHiringRequests, canEditHiringRequest, canMaintainApprovedRequisitions, hiringRequestDeleteBlock } from '../utils/requisitionAccess'
+import { useRecruitmentAgenticTask } from './agentic/RecruitmentAgenticContext'
 import { requisitionOperationError, type RequisitionOperationError, type RequisitionOperationStage, type RequisitionRequestFailure } from '../utils/requisitionOperationError'
 import './RecruitmentRequisitionManager.css'
 
@@ -112,6 +115,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   const [readOnly, setReadOnly] = useState(false)
   const [activeRequest, setActiveRequest] = useState<RecruitmentRequisition | null>(null)
   const [jdHistoryRequest, setJdHistoryRequest] = useState<RecruitmentRequisition | null>(null)
+  const [agenticApprovalRequest, setAgenticApprovalRequest] = useState<RecruitmentRequisition | null>(null)
   const [sourcePrefillLoading, setSourcePrefillLoading] = useState(initialOpen)
   const [sourcePrefillWarning, setSourcePrefillWarning] = useState('')
   const recordView = useRecruitmentView()
@@ -144,6 +148,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   const targetJoiningManual = useRef(false)
   const targetSlaLoad = useRef(0)
   const embeddedJdRef = useRef<RecruitmentJobDescriptionManagerHandle>(null)
+  const agenticApprovalJdRef = useRef<RecruitmentJobDescriptionManagerHandle>(null)
   const activeBrowserDraftKey = useRef('')
   const sourceFileRef = useRef<File | null>(null)
   const sourceParseRef = useRef<RecruitmentRequestDocumentParseResult | null>(null)
@@ -341,6 +346,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     } finally { setLoading(false) }
   }
 
+  useRecruitmentRefresh(initialClientId, async () => { await refreshRows(false) }, !dialogOpen && !saving && !submitting && !sourceParsing && !sourcePrefillLoading)
   const filteredRows = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return rows.filter(row => {
@@ -354,47 +360,19 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   }, [recordView, rows, clientFilter, statusFilter, query, statusScope])
 
   const statuses = useMemo(() => unique(rows.map(row => row.status)), [rows])
-  const departmentOptions = useMemo(() => asOptions(unique([
-    ...dropValues(dropdowns, 'Department', selectedClientId),
-    ...employees.filter(row => !selectedClientId || row.clientId === selectedClientId).map(row => row.department),
-  ])), [dropdowns, employees, selectedClientId])
-  const businessUnitOptions = useMemo(() => asOptions(dropValues(dropdowns, 'Business Unit', selectedClientId)), [dropdowns, selectedClientId])
-  const costCenterOptions = useMemo(() => asOptions(dropValues(dropdowns, 'Cost Center', selectedClientId)), [dropdowns, selectedClientId])
-  const employmentOptions = useMemo(() => asOptions(unique([
-    ...dropValues(dropdowns, 'Employment Type', selectedClientId), 'Contractual', 'Permanent', 'Contract', 'Intern',
-  ])), [dropdowns, selectedClientId])
-  const hiringOptions = useMemo(() => asOptions(unique([
-    ...dropValues(dropdowns, 'Hiring Type', selectedClientId), ...masters.hiringTypes, 'Contractual',
-  ])), [dropdowns, masters.hiringTypes, selectedClientId])
-  const categoryOptions = useMemo(() => asOptions(unique([
-    ...dropValues(dropdowns, 'Position Category', selectedClientId), ...masters.positionCategories,
-  ])), [dropdowns, masters.positionCategories, selectedClientId])
-  const experienceOptions = useMemo(() => asOptions(unique([
-    ...dropValues(dropdowns, 'Experience Range', selectedClientId), ...masters.experienceRanges,
-  ])), [dropdowns, masters.experienceRanges, selectedClientId])
-  const priorityOptions = useMemo(() => asOptions(unique([
-    ...dropValues(dropdowns, 'Assignment Priority', selectedClientId), ...masters.priorities,
-    'Low', 'Normal', 'High', 'Critical',
-  ])), [dropdowns, masters.priorities, selectedClientId])
-  const workModeOptions = useMemo(() => unique([...dropValues(dropdowns, 'Work Mode', selectedClientId), 'Office', 'Hybrid', 'Remote']), [dropdowns, selectedClientId])
-  const currencyOptions = useMemo(() => unique([...dropValues(dropdowns, 'Currency', selectedClientId), 'INR', 'USD', 'EUR', 'GBP']), [dropdowns, selectedClientId])
-  const sourceTypeOptions = useMemo(() => unique([...dropValues(dropdowns, 'Recruitment Request Source Type', selectedClientId), 'Formal Approval Letter', 'Hiring Initiation Email', 'Job Description', 'Modified Job Description', 'Client Work Order', 'Other']), [dropdowns, selectedClientId])
-  const clientApprovalOptions = useMemo(() => unique([...dropValues(dropdowns, 'Client Approval Status', selectedClientId), 'Approved for Hiring', 'Hiring Initiated', 'JD Received', 'JD Awaited', 'Pending Client Confirmation', 'Not Available']), [dropdowns, selectedClientId])
-  const locationOptions = useMemo(() => asOptions(unique(locations
-    .filter(row => row.isActive && (!selectedClientId || row.clientId === selectedClientId))
-    .flatMap(row => [row.name, [row.city, row.state].filter(Boolean).join(', ')]))), [locations, selectedClientId])
+  const requestOptions = useMemo(() => buildRecruitmentRequisitionOptions(selectedClientId, dropdowns, employees, locations, masters), [selectedClientId, dropdowns, employees, locations, masters])
+  const departmentOptions = asOptions(requestOptions.department), businessUnitOptions = asOptions(requestOptions.businessUnit), costCenterOptions = asOptions(requestOptions.costCenter)
+  const employmentOptions = asOptions(requestOptions.employmentType), hiringOptions = asOptions(requestOptions.hiringType), categoryOptions = asOptions(requestOptions.positionCategory)
+  const experienceOptions = asOptions(requestOptions.experienceRange), priorityOptions = asOptions(requestOptions.hiringPriority)
+  const workModeOptions = requestOptions.workMode, currencyOptions = requestOptions.currency, sourceTypeOptions = requestOptions.sourceType, clientApprovalOptions = requestOptions.externalApprovalStatus
+  const locationOptions = asOptions(requestOptions.jobLocation)
   const replacementOptions = useMemo(() => employees
     .filter(row => row.isActive && (!selectedClientId || row.clientId === selectedClientId))
     .map(row => ({ value: row.id, label: `${row.employeeCode} · ${row.firstName} ${row.lastName}` })), [employees, selectedClientId])
   const positionByRequisition = useMemo(() => new Map(pipelinePositions.map(position => [position.requisitionId, position])), [pipelinePositions])
 
   const requesterOptions = useMemo(() => {
-    const options = eligibleRecruitmentRequesters(requesterSnapshot, selectedClientId)
-      .map(row => ({ value: row.userId, label: `${row.displayName}${row.email ? ` · ${row.email}` : ''}` }))
-    if (activeRequest && activeRequest.id === watchedForm.id && activeRequest.requesterUserId && !options.some(row => row.value === activeRequest.requesterUserId)) {
-      options.push({ value: activeRequest.requesterUserId, label: activeRequest.requestedByName || `Saved requester (${activeRequest.requesterUserId})` })
-    }
-    return options
+    return recruitmentRequesterOptions(requesterSnapshot, selectedClientId, activeRequest?.id === watchedForm.id ? activeRequest : null)
   }, [requesterSnapshot, selectedClientId, activeRequest, watchedForm.id])
   const requesterUnresolved = !watchedForm.id && selectedClientId > 0
     && (requesterSnapshot.clientId !== selectedClientId || requesterSnapshot.status !== 'ready')
@@ -562,6 +540,100 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     setSourceUploadProgress(0)
     setDialogOpen(true)
   }
+
+  const agenticHiring = useRecruitmentAgenticTask({
+    id: 'hiring-request', clientId: initialClientId || clientFilter,
+    enabled: canCreateHiringRequests(session?.user),
+    ready: !loading && !saving && !sourceParsing && !sourcePrefillLoading && textLimits.length > 0,
+    run: async context => {
+      const scope = initialClientId || clientFilter
+      if (context.clientId !== scope) return
+      // Initial work-order deep links already use the native source-prefill path.
+      if (initialOpen && dialogOpen) return
+      const editable = rows.filter(row => row.clientId === scope && canEditHiringRequest(session?.user, row))
+      const current = editable.find(row => row.id === context.requisitionId)
+      const choice = current?.id ?? (editable.length ? await agenticHiring.choose({
+        title: 'Create a hiring request or continue a saved one?',
+        description: 'The same document parser, prefill review and approval route will open.',
+        choices: [{ value: 'new', label: 'Create a new hiring request' }, ...editable.map(row => ({ value: row.id, label: `${row.rfrNumber} · ${row.positionTitle}`, description: row.status }))],
+        initialValue: 'new',
+      }) : 'new')
+      if (choice == null) return agenticHiring.cancel()
+      const selected = editable.find(row => row.id === Number(choice))
+      if (selected) openRequest(selected)
+      else if (choice === 'new') await openNew()
+    },
+  })
+
+  const agenticJd = useRecruitmentAgenticTask({
+    id: 'jd', clientId: initialClientId || clientFilter,
+    enabled: canCreateHiringRequests(session?.user),
+    ready: !loading && !saving && !sourceParsing && !sourcePrefillLoading && textLimits.length > 0,
+    run: async context => {
+      const scope = initialClientId || clientFilter
+      if (context.clientId !== scope) return
+      const editable = rows.filter(row => row.clientId === scope && canEditHiringRequest(session?.user, row))
+      if (!editable.length) {
+        message.info('Create a hiring request first, or ask its owner for editing access. No JD was changed.')
+        return agenticJd.cancel()
+      }
+      const current = editable.find(row => row.id === context.requisitionId)
+      const choice = current?.id ?? await agenticJd.choose({
+        title: 'Which hiring request is this JD for?',
+        description: 'Upload in Job description & ATS screening, review the parsed sections, then Save draft. Approval remains in the existing workflow.',
+        choices: editable.map(row => ({ value: row.id, label: `${row.rfrNumber} · ${row.positionTitle}`, description: row.status })),
+      })
+      if (choice == null) return agenticJd.cancel()
+      const selected = editable.find(row => row.id === Number(choice))
+      if (selected) { openRequest(selected); setJdOpen(['job-description']) }
+    },
+  })
+  const agenticHiringReview = useRecruitmentAgenticTask({
+    id: 'hiring-review', clientId: initialClientId || clientFilter,
+    enabled: canCreateHiringRequests(session?.user), ready: !loading && !submitting,
+    run: async context => {
+      const scope = initialClientId || clientFilter
+      if (context.clientId !== scope) return
+      const eligible = rows.filter(row => row.clientId === scope && (canEditHiringRequest(session?.user, row) || ['Approved', 'Pending Approval'].includes(row.status)))
+      const current = eligible.find(row => row.id === context.requisitionId)
+      const choice = current?.id ?? await agenticHiringReview.choose({
+        title: 'Which hiring request should be reviewed for submission?',
+        description: 'Use the existing submit confirmation. Workflow approvals still belong to the configured approver.',
+        choices: eligible.map(row => ({ value: row.id, label: `${row.rfrNumber} · ${row.positionTitle}`, description: row.status })),
+      })
+      if (choice == null) return agenticHiringReview.cancel()
+      const selected = eligible.find(row => row.id === Number(choice))
+      if (!selected) return
+      if (selected.status === 'Approved') return agenticHiringReview.complete('Hiring request is already approved.', {
+        requisitionId: selected.id, ...(selected.openPositionId ? { positionId: selected.openPositionId } : {}),
+      })
+      if (selected.status === 'Pending Approval') {
+        openRequest(selected, true)
+        message.info(`Approval is pending${selected.pendingApproverName ? ` with ${selected.pendingApproverName}` : ' with the configured approver'}.`)
+        return
+      }
+      setSubmissionNotice(null); setSubmitDraft(selected)
+    },
+  })
+  const agenticJdApproval = useRecruitmentAgenticTask({
+    id: 'jd-approval', clientId: initialClientId || clientFilter,
+    enabled: canCreateHiringRequests(session?.user), ready: !loading && !saving && !sourceParsing,
+    run: async context => {
+      const scope = initialClientId || clientFilter
+      if (context.clientId !== scope) return
+      const eligible = rows.filter(row => row.clientId === scope && row.status === 'Approved')
+      const current = eligible.find(row => row.id === context.requisitionId)
+      const choice = current?.id ?? await agenticJdApproval.choose({
+        title: 'Which approved hiring request has the JD to review?',
+        description: 'The same JD editor opens with its direct-approval or workflow route and current approval progress.',
+        choices: eligible.map(row => ({ value: row.id, label: `${row.rfrNumber} · ${row.positionTitle}`, description: row.jobDescriptionStatus || 'JD preparation' })),
+      })
+      if (choice == null) return agenticJdApproval.cancel()
+      const selected = eligible.find(row => row.id === Number(choice))
+      if (selected) { setDialogOpen(false); setAgenticApprovalRequest(selected) }
+    },
+  })
+  function cancelAgenticEditor() { agenticHiring.cancel(); agenticJd.cancel(); agenticHiringReview.cancel() }
 
   async function parseSourceFile(file: File) {
     if (!/\.(pdf|docx|txt)$/i.test(file.name)) return void message.error('Select a PDF, DOCX or text hiring document.')
@@ -766,6 +838,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
         reportSaveFailure('linked-jd', embeddedJdRef.current.getLastSaveFailure?.() || { error: 'The linked job description could not be saved. Review the JD message before retrying.' })
         return
       }
+      const reviewedJd = embeddedJdRef.current?.getCurrentDescription()
       operationStage = 'save'
       const saved = await saveRecruitmentRequisition(normalize(values))
       if (!saved.ok || !saved.data) {
@@ -821,6 +894,22 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       onChanged?.(completed)
       const refreshed = await refreshRows(false)
       if (!refreshed.ok) reportSaveFailure('refresh', refreshed, completed)
+      // Only an explicit, successful editor save completes an assistant task.
+      // Parser prefill and the embedded JD's background autosave never advance it.
+      if (agenticJd.active && reviewedJd?.id) {
+        setDialogOpen(false)
+        agenticJd.complete(`JD reviewed and saved (${reviewedJd.status}). Use its existing approval controls before publishing.`, {
+          requisitionId: completed.id, jobDescriptionId: reviewedJd.id,
+          ...(completed.openPositionId ? { positionId: completed.openPositionId } : {}),
+        }, { suggestNext: completed.status !== 'Pending Approval' })
+      } else if (agenticHiring.active) {
+        setDialogOpen(false)
+        agenticHiring.complete(`Hiring request saved (${completed.status}).${completed.status === 'Pending Approval' ? ' The configured approver must approve it before publishing.' : ''}`, {
+          requisitionId: completed.id,
+          ...(completed.workOrderId ? { workOrderId: completed.workOrderId } : {}),
+          ...(completed.openPositionId ? { positionId: completed.openPositionId } : {}),
+        }, { suggestNext: completed.status !== 'Pending Approval' })
+      }
     } catch (cause) {
       persistBrowserDraft()
       reportSaveFailure(savedRequest && operationStage === 'save' ? 'refresh' : operationStage, { error: cause instanceof Error ? cause.message : 'The operation could not finish.' }, savedRequest)
@@ -848,6 +937,9 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       setSubmitDraft(null)
       onChanged?.(response.data)
       await refreshRows()
+      agenticHiringReview.complete(submissionSuccess(response.data), {
+        requisitionId: response.data.id, ...(response.data.openPositionId ? { positionId: response.data.openPositionId } : {}),
+      }, { suggestNext: response.data.status === 'Approved' })
     } finally {
       setSubmitting(false)
     }
@@ -923,14 +1015,14 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       : <DataTable<RecruitmentRequisition> fillHeight rows={filteredRows} loading={loading} hideSearch exportFileName="hiring-requests" columns={recordColumns} actions={recordActions} emptyText="No hiring requests match the selected filters." />}
 
     <RecruitmentEditorDrawer className="rfr-dialog" open={dialogOpen} width="min(1120px, 96vw)" destroyOnClose={false}
-      onClose={() => { if (!saving && !sourceParsing) { persistBrowserDraft(); setDialogOpen(false) } }} kicker="Hiring request"
+      onClose={() => { if (!saving && !sourceParsing) { persistBrowserDraft(); setDialogOpen(false); cancelAgenticEditor() } }} kicker="Hiring request"
       title={readOnly ? 'Request details' : approvedEdit ? 'Edit approved request' : watchedForm.id ? 'Edit draft' : 'New hiring request'}
       description={readOnly ? activeRequest?.status === 'Pending Approval' ? 'Review the submitted demand and its current approval ownership.' : 'Review the approved demand and its hiring context.' : 'Capture the essential demand first; advanced role and approval context is available below.'}
       extra={!readOnly && watchedForm.id > 0 ? <Tooltip title="Weights are automatically redistributed so the cumulative ATS skill weight never exceeds 100%."><div className="rfr-ats-weight-indicator"><Progress type="circle" size={52} percent={Math.min(100, Math.max(0, atsSkillWeight))} status={Math.abs(atsSkillWeight - 100) < 0.01 ? 'success' : 'normal'} format={() => `${Math.round(atsSkillWeight)}%`} /><span>Cumulative<br />skill weight</span></div></Tooltip> : undefined}
       footer={<div className="rfr-dialog-actions">
         {!readOnly && !approvedEdit && <span className={`rfr-autosave-status is-${autoSaveState}`} data-testid="hiring-request-autosave-status">{autoSaveLabel(autoSaveState, autoSavedAt)}</span>}
         <div className="rfr-dialog-action-buttons">
-        <Button disabled={saving || sourceParsing} onClick={() => { persistBrowserDraft(); setDialogOpen(false) }}>Close</Button>
+        <Button disabled={saving || sourceParsing} onClick={() => { persistBrowserDraft(); setDialogOpen(false); cancelAgenticEditor() }}>Close</Button>
         {!readOnly && !approvedEdit && <Popconfirm title="Clear this browser draft and start a new request?" description="Browser-only changes will be removed. An existing submitted or server-saved record is not deleted." onConfirm={() => openNew(true)}><Button disabled={saving || sourceParsing} data-testid="clear-hiring-request-draft">Clear draft / New</Button></Popconfirm>}
         {!readOnly && !approvedEdit && <Button icon={<SaveOutlined />} loading={saving} disabled={sourceParsing || sourcePrefillLoading || !textLimits.length || requesterUnresolved} onClick={() => void saveRequest(false)} data-testid="save-draft-open-jd">{watchedForm.id ? 'Save draft' : 'Save draft & open JD / ATS'}</Button>}
         {!readOnly && (approvedEdit
@@ -1046,6 +1138,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
                 initialClientId={watchedForm.clientId}
                 clientScopeManaged
                 initialRequisitionId={watchedForm.id}
+                requireSourceAttachment={agenticJd.active}
                 onWeightChange={setAtsSkillWeight}
               />
             : <Alert type="info" showIcon message="Prepare JD & ATS screening" description="Review the parsed fields, then choose Save draft & open JD / ATS below. This saves a draft without submitting it for approval and opens the full JD editor with the parsed skills." />}
@@ -1054,6 +1147,30 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       {watchedForm.id > 0 && <EntityAttachmentPanel key={`${watchedForm.id}-${attachmentRefresh}`} entityType="RECRUITMENT_REQUISITION" entityId={watchedForm.id} clientId={watchedForm.clientId} moduleCode="RECRUITMENT" formCodes={['HIRING_REQUEST']} title="Original hiring request / JD" description="Saved source document. Preview or download it here; replacement is handled from the prefill control above." readOnly />}
       </Spin>
     </RecruitmentEditorDrawer>
+
+    <Modal open={Boolean(agenticApprovalRequest)} width="min(1180px, 96vw)" destroyOnClose title="Review JD and approval route"
+      onCancel={() => { setAgenticApprovalRequest(null); agenticJdApproval.cancel() }} footer={<Button onClick={() => {
+        const description = agenticApprovalJdRef.current?.getCurrentDescription()
+        if (!description?.id || description.status !== 'Approved') {
+          message.info('Use the JD approval controls above. A pending workflow still needs its assigned approver.')
+          return
+        }
+        setAgenticApprovalRequest(null)
+        agenticJdApproval.complete('Reviewed the existing approved JD.', { requisitionId: description.requisitionId, jobDescriptionId: description.id,
+          ...(agenticApprovalRequest?.openPositionId ? { positionId: agenticApprovalRequest.openPositionId } : {}) })
+      }}>Use reviewed approved JD</Button>}>
+      {agenticApprovalRequest && <RecruitmentJobDescriptionManager key={`agentic-approval-${agenticApprovalRequest.id}`}
+        ref={agenticApprovalJdRef}
+        initialClientId={agenticApprovalRequest.clientId} clientScopeManaged initialRequisitionId={agenticApprovalRequest.id}
+        onApprovalChanged={description => {
+          setAgenticApprovalRequest(null)
+          agenticJdApproval.complete(description.status === 'Approved' ? 'JD approved using the existing approval route.' : `JD submitted (${description.status}). Wait for the assigned workflow approval before publishing.`, {
+            requisitionId: description.requisitionId, jobDescriptionId: description.id,
+            ...(agenticApprovalRequest.openPositionId ? { positionId: agenticApprovalRequest.openPositionId } : {}),
+          }, { suggestNext: description.status === 'Approved' })
+          void refreshRows()
+        }} />}
+    </Modal>
 
     <Modal title={jdHistoryRequest ? 'JD versions - ' + jdHistoryRequest.rfrNumber : 'JD versions'}
       open={Boolean(jdHistoryRequest)} width="min(720px, 96vw)" destroyOnClose
@@ -1095,7 +1212,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       confirmLoading={submitting}
       closable={!submitting}
       maskClosable={!submitting}
-      onCancel={() => !submitting && setSubmitDraft(null)}
+      onCancel={() => { if (!submitting) { setSubmitDraft(null); agenticHiringReview.cancel() } }}
       onOk={() => void submitSelectedRequest()}
     >
       <p><strong>{submitDraft?.rfrNumber}</strong> will move to the configured approval workflow.</p>
@@ -1138,7 +1255,7 @@ function autoSaveLabel(state: AutoSaveState, savedAt: Date | null) {
   return 'Changes stay in this browser until saved or submitted'
 }
 
-function blankRequest(clientId: number): SaveRecruitmentRequisition {
+export function blankRequest(clientId: number): SaveRecruitmentRequisition {
   return {
     id: 0, requestDate: today(), requesterUserId: null, requestedByEmployeeId: null, clientId: clientId || undefined, workOrderId: null, workOrderLineNumber: null, branchId: 0, businessUnit: '', department: '', costCenter: '', positionTitle: '',
     positionCategory: '', employmentType: 'Contractual', hiringType: 'Contractual', numberOfOpenings: 1, isReplacement: false,
@@ -1150,7 +1267,7 @@ function blankRequest(clientId: number): SaveRecruitmentRequisition {
   }
 }
 
-async function publishedCumulativeSlaDays(clientId: number) {
+export async function publishedCumulativeSlaDays(clientId: number) {
   try {
     const definitions = (await getRecruitmentPipelines(clientId)).filter(row => row.isActive)
     const groups = await Promise.all(definitions.map(async definition => ({ definition, versions: await getRecruitmentPipelineVersions(definition.id) })))
@@ -1165,7 +1282,7 @@ async function publishedCumulativeSlaDays(clientId: number) {
   } catch { return null }
 }
 
-function addDays(value: string, days: number) {
+export function addDays(value: string, days: number) {
   const [year, month, day] = value.slice(0, 10).split('-').map(Number)
   if (!year || !month || !day) return null
   const date = new Date(Date.UTC(year, month - 1, day))
@@ -1183,7 +1300,7 @@ async function fetchWorkspace() {
   return { dropRows, locationRows, employeeRows, hiringTypes, positionCategories, experienceRanges, priorities, fieldLimits }
 }
 
-function fromRow(row: RecruitmentRequisition): SaveRecruitmentRequisition {
+export function fromRow(row: RecruitmentRequisition): SaveRecruitmentRequisition {
   return {
     id: row.id, requestDate: row.requestDate?.slice(0, 10) || today(), requesterUserId: row.requesterUserId, requestedByEmployeeId: row.requestedByEmployeeId, clientId: row.clientId, workOrderId: row.workOrderId ?? null, workOrderLineNumber: row.workOrderLineNumber ?? null, branchId: row.branchId || 0, businessUnit: row.businessUnit || '', department: row.department || '',
     costCenter: row.costCenter || '', positionTitle: row.positionTitle || '', positionCategory: row.positionCategory || '',
@@ -1203,7 +1320,7 @@ function fromRow(row: RecruitmentRequisition): SaveRecruitmentRequisition {
   }
 }
 
-function normalize(row: SaveRecruitmentRequisition): SaveRecruitmentRequisition {
+export function normalize(row: SaveRecruitmentRequisition): SaveRecruitmentRequisition {
   const clean = (value?: string | null) => String(value || '').trim()
   return {
     ...row, id: Number(row.id || 0), requesterUserId: Number(row.requesterUserId || 0) || null, requestedByEmployeeId: row.id ? Number(row.requestedByEmployeeId || 0) || null : null, clientId: Number(row.clientId || 0) || undefined, workOrderId: Number(row.workOrderId || 0) || null, workOrderLineNumber: Number(row.workOrderLineNumber || 0) || null, branchId: Number(row.branchId || 0),
@@ -1242,9 +1359,6 @@ function matchExperienceMaster(value: string, options: string[]) {
   }) || raw
 }
 
-function dropValues(rows: Drop[], type: string, clientId: number) {
-  return rows.filter(row => row.isActive && row.type.toLowerCase() === type.toLowerCase() && (!row.clientId || !clientId || row.clientId === clientId)).map(row => row.value)
-}
 function unique(values: (string | undefined | null)[]) { return [...new Set(values.map(value => String(value || '').trim()).filter(Boolean))] }
 function asOptions(values: string[]) { return values.map(value => ({ value, label: value })) }
 function displayDate(value: string) { const date = new Date(value); return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) }

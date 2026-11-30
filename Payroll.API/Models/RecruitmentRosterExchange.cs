@@ -48,5 +48,6 @@ public sealed class RosterExchangeResult
     public int Updated { get; set; }
     public int Unchanged { get; set; }
     public int Skipped { get; set; }
+    public List<long> SavedRosterIds { get; set; } = [];
     public List<RosterExchangePreviewRow> Items { get; set; } = [];
 }

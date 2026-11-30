@@ -27,7 +27,7 @@ export const emptyBulkUploadPreview: BulkUploadPreviewState = { open: false, tit
 
 type SheetValidator = (data: ImportPreviewData) => ImportPreviewIssue[]
 
-export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewState; importing?: boolean; syncEmployeeCtc?: boolean; onCancel: () => void; onConfirm: (preview: BulkUploadPreviewState) => void; onResolveDuplicates?: (mode: 'skip' | 'replace' | 'replaceAll', sheetName: string, draft: BulkUploadPreviewState) => void; renderSheetTools?: (sheet: BulkUploadPreviewSheet, applyRows: (rows: string[][], validate?: SheetValidator) => void, sheets: BulkUploadPreviewSheet[]) => ReactNode; renderCellExtra?: (sheet: BulkUploadPreviewSheet, rowIndex: number, colIndex: number, change: (value: string) => void, sheets: BulkUploadPreviewSheet[]) => ReactNode; uniqueFields?: string[][]; validateSheet?: SheetValidator }) {
+export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewState; importing?: boolean; syncEmployeeCtc?: boolean; reviewEmployeeDuplicates?: boolean; confirmText?: string; readyMessage?: string; onCancel: () => void; onConfirm: (preview: BulkUploadPreviewState) => void; onResolveDuplicates?: (mode: 'skip' | 'replace' | 'replaceAll', sheetName: string, draft: BulkUploadPreviewState) => void; renderSheetTools?: (sheet: BulkUploadPreviewSheet, applyRows: (rows: string[][], validate?: SheetValidator) => void, sheets: BulkUploadPreviewSheet[]) => ReactNode; renderCellExtra?: (sheet: BulkUploadPreviewSheet, rowIndex: number, colIndex: number, change: (value: string) => void, sheets: BulkUploadPreviewSheet[]) => ReactNode; uniqueFields?: string[][]; validateSheet?: SheetValidator }) {
   const [activeSheet, setActiveSheet] = useState(0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(100)
@@ -43,6 +43,8 @@ export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewSt
   const visibleRows = allVisibleRows.slice(pageStart, pageStart + pageSize)
   const hasErrors = draft.issues.length > 0
   const hasDuplicateIssues = draft.issues.some(issue => issue.message.toLowerCase().includes('duplicates row'))
+  const reviewableDuplicates = Boolean(p.reviewEmployeeDuplicates && hasErrors && draft.issues.every(issue =>
+    issue.column?.replace(/[\s_-]/g, '').toLowerCase() === 'employeecode' && issue.message.toLowerCase().includes('duplicates row')))
   useEffect(() => {
     setDraft(p.preview)
     if (p.preview.open) { setActiveSheet(0); setPage(1) }
@@ -81,7 +83,7 @@ export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewSt
     }
     applyDraft({ ...draft, rows: draft.rows.filter((_, r) => r !== rowIndex) })
   }
-  return <Drawer className="bulk-preview-modal" width="min(1280px,96vw)" placement="right" open={draft.open} title={draft.title} onClose={p.onCancel} maskClosable={!p.importing} closable={!p.importing} footer={<Space><Button disabled={p.importing} onClick={p.onCancel}>Cancel</Button><Button data-testid="bulk-preview-import" type="primary" loading={p.importing} disabled={hasErrors || !draft.rows.length} onClick={() => p.onConfirm(draft)}>Import</Button></Space>}>
+  return <Drawer className="bulk-preview-modal" width="min(1280px,96vw)" placement="right" open={draft.open} title={draft.title} onClose={p.onCancel} maskClosable={!p.importing} closable={!p.importing} footer={<Space><Button disabled={p.importing} onClick={p.onCancel}>Cancel</Button><Button data-testid="bulk-preview-import" type="primary" loading={p.importing} disabled={hasErrors && !reviewableDuplicates || !draft.rows.length} onClick={() => p.onConfirm(draft)}>{reviewableDuplicates ? 'Review duplicate rows' : p.confirmText || 'Import'}</Button></Space>}>
     <div className="bulk-preview-content" data-testid="smart-bulk-preview">
       <Space wrap>
         <Tag>{draft.fileName || 'Selected file'}</Tag>
@@ -89,9 +91,9 @@ export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewSt
         <Tag color={hasErrors ? 'red' : 'green'}>{hasErrors ? `${draft.issues.length} issue(s)` : 'Ready to import'}</Tag>
       </Space>
       {current && p.renderSheetTools?.(current, replaceSheetRows, sheets)}
-      {hasErrors && <Alert type="error" showIcon message="Review highlighted cells before import." description={draft.issues.slice(0, 8).map(issue => <div key={`${issue.rowNumber}-${issue.column}-${issue.message}`}>Row {issue.rowNumber}{issue.column ? `, ${issue.column}` : ''}: {issue.message}</div>)} />}
-      {!hasErrors && <Alert type="info" showIcon message="Preview looks okay. Click Import to start upload." />}
-      {hasDuplicateIssues && p.onResolveDuplicates && <div className="bulk-preview-resolve">
+      {hasErrors && <Alert type={reviewableDuplicates ? 'warning' : 'error'} showIcon message={reviewableDuplicates ? 'Repeated employee codes need row selection.' : 'Review highlighted cells before import.'} description={<>{reviewableDuplicates && <p>Continue to identity review to compare the employee and row numbers, then choose which row to keep. All rows remain in this preview.</p>}{draft.issues.slice(0, 8).map(issue => <div key={`${issue.rowNumber}-${issue.column}-${issue.message}`}>Row {issue.rowNumber}{issue.column ? `, ${issue.column}` : ''}: {issue.message}</div>)}</>} />}
+      {!hasErrors && <Alert type="info" showIcon message={p.readyMessage || 'Preview looks okay. Click Import to start upload.'} />}
+      {hasDuplicateIssues && p.onResolveDuplicates && !p.reviewEmployeeDuplicates && <div className="bulk-preview-resolve">
         <span>Repeated employee codes found. Choose which row supplies the Employee Master values.</span>
         <Space wrap size={8}>
           <Button size="small" onClick={() => p.onResolveDuplicates?.('skip', current?.name ?? '', draft)}>Keep first per code</Button>

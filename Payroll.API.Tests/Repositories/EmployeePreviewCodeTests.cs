@@ -41,7 +41,7 @@ public sealed class EmployeePreviewCodeTests
         ] });
 
         var row = Assert.Single(EmployeeRepository.BuildImportIdentityPreflightRows(workbook, "update", employees));
-        Assert.Equal("Blocked", row.MatchStatus);
+        Assert.Equal("NameOnlyMatch", row.MatchStatus);
         Assert.Null(row.MatchedEmployeeId);
         Assert.Null(row.MatchedEmployeeCode);
         Assert.Empty(row.CandidateEmployees!);
@@ -59,9 +59,10 @@ public sealed class EmployeePreviewCodeTests
             Assert.Equal("9876543210", employee.PersonalDetails.Mobile);
             Assert.Equal("123456789012", employee.PaymentDetails.BankAccountNo);
         });
-        // A hint alone does not change the existing unmatched/upsert rule.
+        // A name hint cannot silently become a new generated identity on reupload.
         var upsert = Assert.Single(EmployeeRepository.BuildImportIdentityPreflightRows(workbook, "upsert", employees));
-        Assert.True(upsert.CanGenerateEmployeeCode);
+        Assert.Equal("NameOnlyMatch", upsert.MatchStatus);
+        Assert.False(upsert.CanGenerateEmployeeCode);
         Assert.Null(upsert.MatchedEmployeeId);
     }
 

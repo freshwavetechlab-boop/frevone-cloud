@@ -31,13 +31,14 @@ public sealed class RecruitmentRequesterTests
         var repository = new RecruitmentRepository(f.Config);
         await f.Db.ExecuteAsync("INSERT INTO employees(Id,ClientId,EmployeeCode,FirstName,LastName,IsActive) VALUES(51,55,'CAN-STAFF','Synthetic','Staff',TRUE),(52,20,'UIDAI-STAFF','Legacy','Staff',TRUE)");
         var rows = await repository.GetRequestersAsync(55, Manager());
-        Assert.Equal(3337, Assert.Single(rows).UserId); Assert.Equal("ICMR JD Approver", rows[0].DisplayName); Assert.Equal(55, rows[0].ClientId);
+        var employer = Assert.Single(rows, row => row.UserId == 3337); Assert.Equal("ICMR JD Approver", employer.DisplayName); Assert.Equal(55, employer.ClientId);
+        Assert.Contains(rows, row => row.UserId == 1); // The authorized signed-in global manager can request for this client.
         Assert.Null(await f.Db.ExecuteScalarAsync<int?>("SELECT EmployeeId FROM authusers WHERE Id=3337"));
-        Assert.Empty(await repository.GetRequestersAsync(20, Manager())); // A sole employee is not an employer user.
+        Assert.Equal(1, Assert.Single(await repository.GetRequestersAsync(20, Manager())).UserId); // The employee is never a requester fallback.
         await f.Db.ExecuteAsync("DROP TABLE employees");
-        Assert.Equal(3337, Assert.Single(await repository.GetRequestersAsync(55, Manager())).UserId);
+        Assert.Contains(await repository.GetRequestersAsync(55, Manager()), row => row.UserId == 3337);
         await f.Db.ExecuteAsync("UPDATE authusers SET IsActive=FALSE WHERE Id=3337");
-        Assert.Empty(await repository.GetRequestersAsync(55, Manager())); // No employee fallback after deactivation.
+        Assert.Equal(1, Assert.Single(await repository.GetRequestersAsync(55, Manager())).UserId); // No employee fallback after deactivation.
     }
 
     [LocalInterviewDatabaseFact]
@@ -55,7 +56,7 @@ INSERT INTO authuserroles VALUES(4001,3),(4002,4),(4003,4),(4004,4),(4005,5);
 INSERT INTO authuser_clients VALUES(4002,20),(4004,55);
 """);
         var repository = new RecruitmentRepository(f.Config); var rows = await repository.GetRequestersAsync(55, Manager());
-        Assert.Equal(new[] { 3337, 4004 }, rows.Select(row => row.UserId).Order().ToArray());
+        Assert.Equal(new[] { 1, 3337, 4004 }, rows.Select(row => row.UserId).Order().ToArray());
         Assert.False(await RecruitmentRepository.IsRequesterUserSelectionAllowedAsync(f.Db, Manager(), 55, 4001));
         Assert.False(await RecruitmentRepository.IsRequesterUserSelectionAllowedAsync(f.Db, Manager(), 55, 4002));
         Assert.False(await RecruitmentRepository.IsRequesterUserSelectionAllowedAsync(f.Db, Manager(), 55, 4003));
@@ -86,10 +87,30 @@ INSERT INTO authuser_clients VALUES(4002,20),(4004,55);
         Assert.False(RecruitmentRepository.HasRecruitmentCreateAccess(selectedUser));
         var (approvalOnly, approvalOnlyError) = await repository.SaveDraftAsync(Draft(), selectedUser);
         Assert.Null(approvalOnly); Assert.Contains("does not allow hiring request creation", approvalOnlyError);
-        var (denied, deniedError) = await repository.SaveDraftAsync(Draft(requesterId: 1), Manager());
+        var (denied, deniedError) = await repository.SaveDraftAsync(Draft(requesterId: 9999), Manager());
         Assert.Null(denied); Assert.Contains("authorized employer user", deniedError);
         var (missing, missingError) = await repository.SaveDraftAsync(Draft(clientId: 20, requesterId: null), Manager());
         Assert.Null(missing); Assert.Contains("Configure a requester user", missingError);
+    }
+
+    [LocalInterviewDatabaseFact]
+    public async Task GloballyScopedActorCanChooseSelfWithoutExposingOtherGlobalUsersOrBypassingAssignments()
+    {
+        await using var f = await RecruitmentPipelineCloneTests.Database.CreateAsync(); await PrepareAsync(f);
+        await f.Db.ExecuteAsync("INSERT INTO authusers(Id,ClientId,Email,DisplayName,IsActive,ClientAccessMode) VALUES(4005,NULL,'global@example.invalid','Global requester',TRUE,'Legacy');INSERT INTO authuserroles VALUES(4005,5)");
+        var repository = new RecruitmentRepository(f.Config);
+        var actor = new AuthUser { Id = 4005, IsActive = true, Permissions = ["settings.manage"], ClientAccessMode = "Legacy" };
+        Assert.Contains(await repository.GetRequestersAsync(55, actor), row => row.UserId == actor.Id && row.ClientId == 55);
+        Assert.DoesNotContain(await repository.GetRequestersAsync(55, Manager()), row => row.UserId == actor.Id);
+        Assert.True(await RecruitmentRepository.IsRequesterUserSelectionAllowedAsync(f.Db, actor, 55, actor.Id));
+        var (saved, error) = await repository.SaveDraftAsync(Draft(requesterId: actor.Id), actor);
+        Assert.Empty(error); Assert.NotNull(saved); Assert.Equal(actor.Id, saved.RequesterUserId); Assert.Equal(actor.Id, saved.RequestedByUserId);
+        actor.ClientAccessMode = "Selected"; actor.AssignedClientIds = [20];
+        Assert.False(await RecruitmentRepository.IsRequesterUserSelectionAllowedAsync(f.Db, actor, 55, actor.Id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repository.GetRequestersAsync(55, actor));
+        actor.ClientAccessMode = "Legacy"; actor.AssignedClientIds = [];
+        await f.Db.ExecuteAsync("UPDATE authusers SET IsActive=FALSE WHERE Id=4005");
+        Assert.DoesNotContain(await repository.GetRequestersAsync(55, actor), row => row.UserId == actor.Id);
     }
 
     [LocalInterviewDatabaseFact]
