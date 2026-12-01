@@ -21,7 +21,7 @@ test('blank location stays pending; explicit zero is an attendance input', () =>
   const ctx = context(), data = fill(cells(workbook(ctx, 0)[0]), 0, 0)
   assert.deepEqual(read(data, ctx, 0).map(r => [r.key, r.presentDays]), [['A', 0]])
   assert.throws(() => read(cells(workbook(ctx, 0)[0]), ctx, 0), /Blank days stay pending/)
-  data.rows[1][4] = '13'; assert.throws(() => read(data, ctx, 0), /both present and payable/)
+  data.rows[1][data.headers.indexOf('PresentDays')] = '13'; assert.throws(() => read(data, ctx, 0), /both present and payable/)
 })
 test('client, month, location, code, formula version and duplicate parts are rejected atomically', () => {
   const ctx = context()
@@ -44,4 +44,21 @@ test('saved payroll and ambiguous salary mappings remain protected', () => {
   const ctx = context(), data = fill(cells(workbook(ctx, 10)[0]), 0, 17)
   ctx.rows[0].lockedPayRunId = 81; assert.throws(() => read(data, ctx, 10), /payroll #81/)
   delete ctx.rows[0].lockedPayRunId; ctx.rows[0].issue = 'Review salary assignment'; assert.throws(() => read(data, ctx, 10), /Review salary/)
+})
+
+test('location export reads State from the exact client Work Location Master and old workbooks still import', () => {
+  const ctx = context(), before = JSON.stringify(ctx)
+  const master = [{ id: 10, clientId: 99, state: 'Foreign state' }, { id: 10, clientId: 7, state: 'Delhi' }, { id: 20, clientId: 7, state: '' }]
+  const book = workbook(ctx, 0, master)[0], data = cells(book)
+  assert.equal(data.headers.indexOf('State'), data.headers.indexOf('Location') + 1)
+  assert.equal(data.rows[0][data.headers.indexOf('State')], 'Delhi')
+  assert.equal(data.rows[1][data.headers.indexOf('State')], '')
+  fill(data, 0, 17); fill(data, 1, 13)
+  const expected = read(data, ctx, 0)
+  data.rows[0][data.headers.indexOf('State')] = 'Reference text is not an identity override'
+  assert.deepEqual(read(data, ctx, 0), expected)
+  const stateIndex = data.headers.indexOf('State')
+  data.headers.splice(stateIndex, 1); data.rows.forEach(row => row.splice(stateIndex, 1))
+  assert.deepEqual(read(data, ctx, 0), expected)
+  assert.equal(JSON.stringify(ctx), before)
 })

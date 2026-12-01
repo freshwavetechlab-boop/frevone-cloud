@@ -99,12 +99,13 @@ OR (source.Source='Draft' AND EXISTS(SELECT 1 FROM communication_mailbox_drafts 
         return source switch
         {
             "Incoming"=>$$"""
-SELECT i.Id,'Incoming' Source,COALESCE(t.ThreadKey,originalThread.ThreadKey,CONCAT('incoming:',i.Id)) ThreadKey,i.MessageId,i.Subject,LEFT(i.BodyText,4000) BodyText,
+SELECT i.Id,'Incoming' Source,{{MailboxIncomingThreadKeySql}} ThreadKey,i.MessageId,i.Subject,LEFT(i.BodyText,4000) BodyText,
 i.Sender FromAddress,i.FromName,COALESCE(i.ToJson,'[]') ToJson,COALESCE(i.CcJson,'[]') CcJson,IF(i.Direction='Outbound',COALESCE(i.BccJson,'[]'),'[]') BccJson,
 i.Status,i.ReceivedAt DateUtc,COALESCE(i.Direction,'Inbound') Direction,COALESCE(state.IsRead,i.Direction='Outbound') IsRead,COALESCE(state.IsStarred,FALSE) IsStarred,COALESCE(state.IsArchived,FALSE) IsArchived,
 GREATEST(i.ExpectedAttachmentCount,(SELECT COUNT(*) FROM notification_incoming_mail_attachments file WHERE file.IncomingMailId=i.Id)) AttachmentCount
 FROM notification_incoming_mail i LEFT JOIN communication_mailbox_links l ON l.SourceKind='Incoming' AND l.SourceId=i.Id LEFT JOIN communication_mailbox_threads t ON t.Id=l.ThreadId
 LEFT JOIN communication_mailbox_links original ON original.SourceKind='Outgoing' AND original.SourceId=i.QueueId LEFT JOIN communication_mailbox_threads originalThread ON originalThread.Id=original.ThreadId
+LEFT JOIN notification_queue originalQueue ON originalQueue.Id=i.QueueId AND originalQueue.ClientId<=>i.ClientId
 LEFT JOIN communication_mailbox_states state ON state.UserId=@Actor AND state.SourceKind='Incoming' AND state.SourceId=i.Id
 WHERE i.Id IN @Ids {{incoming}}
 """,

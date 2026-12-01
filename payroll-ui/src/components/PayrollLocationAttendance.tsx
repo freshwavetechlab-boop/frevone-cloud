@@ -16,6 +16,7 @@ import type { AttendanceGroup } from '../types/payroll'
 import type { ToastType } from './ToastProvider'
 import { PageHeaderPortal } from './layout/AppPageHeader'
 import './PayrollLocationFlow.css'
+import { getWorkLocationsResult } from '../services/settingsService'
 
 type Props = { clientId: number; group: AttendanceGroup; groupIds: number[]; policyBatchId: string; reviewMonth: string; initialLocationId: number; clientControl: ReactNode; onPayrollNavigate?: AttendancePayrollNavigate; onMessage: (message: string, type?: ToastType) => void }
 const currentMonth = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}` }
@@ -30,6 +31,7 @@ export default function PayrollLocationAttendance(p: Props) {
   const [context, setContext] = useState<LocationAttendanceContext | null>(null)
   const [legacyApi, setLegacyApi] = useState(false)
   const [error, setError] = useState(''), [loading, setLoading] = useState(false), [saving, setSaving] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   const [draft, setDraft] = useState<LocationAttendanceRequest | null>(null)
   const [editing, setEditing] = useState(false)
   const [attendancePath, setAttendancePath] = useState<'main' | 'location'>('main')
@@ -132,9 +134,17 @@ export default function PayrollLocationAttendance(p: Props) {
       <div aria-disabled={saving} style={{ display: 'contents', ...(saving ? { pointerEvents: 'none' as const } : {}) }}>{controls}</div><label className="attendance-review-field attendance-review-month"><span><CalendarOutlined /> Payroll month</span><Input type="month" value={month} disabled={saving} onChange={e => { setMonth(e.target.value); setDraft(null) }} /></label>
       <div className="attendance-review-actions">
       <AttendancePayrollNavigation headerSlot="attendance-review-navigation-controls" onNavigate={p.onPayrollNavigate} month={month} workLocationId={selectedLocation} employeeIds={[...new Set(rows.map(row => row.employeeId))]} busy={saving} canContinue={!!context && !loading && !!rows.length} hasUnsavedChanges={!!draft || changedRows.length > 0} />
-      <Button aria-label="Download template" icon={<DownloadOutlined />} disabled={!context || loading || saving || !rows.length} onClick={() => {
-        try { downloadXlsx(`location-attendance-${month}-${selectedLocation || 'all'}.xlsx`, buildLocationAttendanceWorkbook(scopedContext!, selectedLocation)) }
-        catch (e) { setError(e instanceof Error ? e.message : 'Unable to download template.') }
+      <Button aria-label="Download template" icon={<DownloadOutlined />} loading={downloading} disabled={!context || loading || saving || downloading || !rows.length} onClick={async () => {
+        const downloadScope = activeScope.current
+        setDownloading(true)
+        try {
+          const locations = await getWorkLocationsResult()
+          if (activeScope.current !== downloadScope) return
+          if (!locations.ok) throw Error(locations.error || 'Unable to read work location states. Please retry the download.')
+          downloadXlsx(`location-attendance-${month}-${selectedLocation || 'all'}.xlsx`, buildLocationAttendanceWorkbook(scopedContext!, selectedLocation, locations.data))
+        }
+        catch (e) { if (activeScope.current === downloadScope) setError(e instanceof Error ? e.message : 'Unable to download template.') }
+        finally { setDownloading(false) }
       }}>Download template</Button>
       <label title={!context?.storageAvailable ? 'Attendance saving is unavailable. See the warning below.' : undefined} className={`attendance-file-action ant-btn ant-btn-default${!context?.storageAvailable || loading || saving ? ' ant-btn-disabled' : ''}`}><input style={{ display: 'none' }} aria-label="Upload location attendance" type="file" accept=".xlsx,.csv" disabled={!context?.storageAvailable || loading || saving} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f) }} /><UploadOutlined />Upload &amp; review</label>
       {editing ? <><Button icon={<UndoOutlined />} disabled={saving} onClick={() => { setEditing(false); setDayEdits({}); setDraft(null) }}>Cancel edits</Button><Button icon={<CheckCircleOutlined />} data-testid="attendance-review-changes" type="primary" disabled={saving || !changedRows.length} onClick={reviewEdits}>Review changes ({changedRows.length})</Button></> : <Button data-testid="attendance-edit" icon={<EditOutlined />} disabled={!context?.storageAvailable || loading || saving || !editableRows.length} title={!context?.storageAvailable ? 'Attendance saving is unavailable. See the warning below.' : !editableRows.length ? 'Resolve the row issues below before editing attendance.' : 'Enter days directly in the table'} onClick={() => setEditing(true)}>Edit attendance</Button>}

@@ -2,10 +2,41 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Drawer, Popconfirm, Space, Spin, Tag } from 'antd'
 import { DeleteOutlined, SaveOutlined, SendOutlined } from '@ant-design/icons'
 import CommunicationComposeSurface, { CommunicationAttachmentArea, CommunicationRecipientRow } from './CommunicationComposeSurface'
+import CommunicationEmailConversation from './CommunicationEmailConversation'
 import { useMailDraft } from '../hooks/useMailDraft'
-import type { MailComposeSession, MailSendResult, MailWorkspaceAdapter } from '../types/mailWorkspace'
-import { mailAttachmentIdentity } from '../utils/mailWorkspace'
+import type { MailComposeSession, MailMessageDetail, MailReference, MailSendResult, MailWorkspaceAdapter } from '../types/mailWorkspace'
+import { mailAttachmentIdentity, mailMessageForConversation } from '../utils/mailWorkspace'
 import MailRecipientInput from './MailRecipientInput'
+import './MailDraftComposer.css'
+
+function ReplySourcePreview({ adapter, source, senderName }: { adapter: MailWorkspaceAdapter; source: MailReference; senderName: string }) {
+  const [expanded, setExpanded] = useState(false), [retry, setRetry] = useState(0)
+  const [message, setMessage] = useState<MailMessageDetail | null>(null)
+  const [loading, setLoading] = useState(false), [error, setError] = useState('')
+  useEffect(() => {
+    if (!expanded || message) return
+    let current = true
+    setLoading(true); setError('')
+    void adapter.detail(source.kind, source.id).then(result => {
+      if (!current) return
+      if (!result.ok || !result.data) { setError(result.error || 'The previous message could not be loaded.'); return }
+      setLoading(false); setMessage(result.data)
+    }).catch(failure => {
+      if (current) setError(failure instanceof Error ? failure.message : 'The previous message could not be loaded.')
+    }).finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
+  }, [adapter, source.kind, source.id, expanded, retry, message])
+  return <details className="mail-draft-source-preview" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>Previous message <span>Read only</span></summary>
+    {expanded && <div className="mail-draft-source-content">
+      {loading && <Spin size="small" />}
+      {error && <Alert type="warning" showIcon message={error} action={<Button size="small" onClick={() => setRetry(value => value + 1)}>Retry</Button>} />}
+      {message && <CommunicationEmailConversation senderName={senderName} blockRemoteContent
+        detail={{ employeeName: message.fromName || message.fromAddress, destination: message.fromAddress, messages: [mailMessageForConversation(message)] }}
+        renderAttachments={() => null} />}
+    </div>}
+  </details>
+}
 
 export default function MailDraftComposer({ adapter, scopeKey, session, senderName, readOnlyTo = false, onClose, onSaved, onSent, onBusyChange }: {
   adapter: MailWorkspaceAdapter; scopeKey: string; session: MailComposeSession; senderName: string; readOnlyTo?: boolean
@@ -15,6 +46,7 @@ export default function MailDraftComposer({ adapter, scopeKey, session, senderNa
   const composer = useMailDraft(adapter, scopeKey, session)
   const [showCc, setShowCc] = useState(false), [showBcc, setShowBcc] = useState(false)
   const draft = composer.draft
+  const isReply = draft?.mode === 'Reply' || draft?.mode === 'ReplyAll'
   const busy = composer.loading || composer.saving || composer.uploading || composer.sending
   useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false) }, [busy, onBusyChange])
   const disabled = busy || composer.locked
@@ -38,6 +70,9 @@ export default function MailDraftComposer({ adapter, scopeKey, session, senderNa
     {composer.loading ? <Spin /> : draft && <>
       <CommunicationComposeSurface senderName={senderName} subject={draft.subject} onSubjectChange={subject => composer.update({ subject })}
         body={draft.body} onBodyChange={body => composer.update({ body })} disabled={disabled}
+        editorPlaceholder={isReply ? 'Write your reply here…' : undefined}
+        beforeMessage={isReply ? <div className="mail-draft-reply-heading"><strong>Your reply</strong><span>Write your message below. Previous messages are shown separately.</span></div> : undefined}
+        afterMessage={isReply && draft.source ? <ReplySourcePreview key={`${scopeKey}:${draft.source.kind}:${draft.source.id}`} adapter={adapter} source={draft.source} senderName={senderName} /> : undefined}
         onFilesPasted={files => files.forEach(file => void composer.upload(file))}
         recipients={<>
           <CommunicationRecipientRow label="To" field="to" actions={<Space size={2}><Button size="small" type="text" disabled={disabled} onClick={() => setShowCc(value => !value)}>Cc</Button><Button size="small" type="text" disabled={disabled} onClick={() => setShowBcc(value => !value)}>Bcc</Button></Space>}>

@@ -7,7 +7,7 @@ import { Alert, Button, Card, Input, Space, Typography } from 'antd'
 import type { AttendanceBatchJobStatus, AttendanceGroup, AttendanceReviewContext, Drop, EmployeeDailyAttendance, EmployeeMonthlyAttendance, LeaveAttendancePreferences, LeaveType } from '../types/payroll'
 import { getAttendanceReviewContextResult, getDailyAttendanceBatchJob, getDailyAttendanceGridResult, getLeaveTypesResult, getMonthlyAttendanceResult, saveMonthlyAttendance, startDailyAttendanceBatchJob } from '../services/leaveAttendanceService'
 import { prepareMonthlyAttendanceImport } from '../utils/monthlyAttendanceImport'
-import { getDropdownsResult } from '../services/settingsService'
+import { getDropdownsResult, getWorkLocationsResult } from '../services/settingsService'
 import BulkUploadProgressModal, { type BulkUploadState } from './BulkUploadProgressModal'
 import SearchSelect from './SearchSelect'
 import type { ToastType } from './ToastProvider'
@@ -604,18 +604,25 @@ function AttendanceCalendar({ clientId, group = null, reviewMonth = '', onReview
     }
   }
 
-  const exportAttendanceCsv = () => {
-    const rows = [
-      ['EmployeeCode', 'EmployeeName', 'EmployeeId', 'Department', ...monthDays],
-      ...filteredRows.map((row) => [row.employeeCode, row.employeeName, row.employeeId, row.department, ...monthDays.map((date) => {
-        const cell = gridCell(row, date), source = cell.row
-        if (cell.text === '-') return ''
-        return source?.status === 'Present' && source.checkInTime && source.checkOutTime ? `${cell.text} ${cleanTime(source.checkInTime)}-${cleanTime(source.checkOutTime)}` : cell.text
-      })])
-    ]
-    const blob = new Blob([rows.map((row) => row.map(csvEscape).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(blob); link.download = `attendance-${month}.csv`; link.click(); URL.revokeObjectURL(link.href)
+  const exportAttendanceCsv = async () => {
+    const requested = calendarScopeRef.current
+    try {
+      const result = await getWorkLocationsResult()
+      if (calendarScopeRef.current !== requested) return
+      if (!result.ok) throw Error(result.error || 'Work locations could not be read for the attendance export.')
+      const locations = new Map(result.data.filter(location => location.clientId === clientId).map(location => [location.id, location]))
+      const rows = [
+        ['EmployeeCode', 'EmployeeName', 'EmployeeId', 'Department', 'WorkLocationId', 'WorkLocation', 'State', ...monthDays],
+        ...filteredRows.map((row) => [row.employeeCode, row.employeeName, row.employeeId, row.department, row.workLocationId || 0, locations.get(row.workLocationId)?.name || '', locations.get(row.workLocationId)?.state || '', ...monthDays.map((date) => {
+          const cell = gridCell(row, date), source = cell.row
+          if (cell.text === '-') return ''
+          return source?.status === 'Present' && source.checkInTime && source.checkOutTime ? `${cell.text} ${cleanTime(source.checkInTime)}-${cleanTime(source.checkOutTime)}` : cell.text
+        })])
+      ]
+      const blob = new Blob([rows.map((row) => row.map(csvEscape).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob); link.download = `attendance-${month}.csv`; link.click(); URL.revokeObjectURL(link.href)
+    } catch (error) { if (calendarScopeRef.current === requested) onMessage(error instanceof Error ? error.message : 'Attendance export could not be downloaded.', 'error') }
   }
   const importMonthlyTotals = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]

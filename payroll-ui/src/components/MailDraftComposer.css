@@ -1,0 +1,12 @@
+.mail-workspace-compose .mail-draft-reply-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 14px 2px 7px; }
+.mail-workspace-compose .mail-draft-reply-heading > strong { color: #24304a; font-size: 12px; }
+.mail-workspace-compose .mail-draft-reply-heading > span { color: #667085; font-size: 11px; }
+.mail-workspace-compose .mail-draft-source-preview { margin-top: 12px; border: 1px solid #dfe5ed; border-radius: 10px; background: #fff; }
+.mail-workspace-compose .mail-draft-source-preview > summary { padding: 10px 13px; color: #475467; font-size: 12px; font-weight: 650; cursor: pointer; }
+.mail-workspace-compose .mail-draft-source-preview > summary > span { margin-left: 7px; color: #7b8494; font-size: 10px; font-weight: 400; }
+.mail-workspace-compose .mail-draft-source-preview > summary:focus-visible { outline: 2px solid #7c5cf1; outline-offset: 2px; border-radius: 10px; }
+.mail-workspace-compose .mail-draft-source-content { min-width: 0; padding: 0 12px 12px; border-top: 1px solid #edf0f5; }
+.mail-workspace-compose .mail-draft-source-content > .ant-spin { display: block; padding: 14px; }
+.mail-workspace-compose .mail-draft-source-content > .ant-alert { margin-top: 12px; }
+.mail-workspace-compose .mail-draft-source-content .email-thread { min-width: 0; overflow: visible; padding: 10px 0 0; }
+.mail-workspace-compose .mail-draft-source-content .email-thread-message { margin: 0; box-shadow: none; }

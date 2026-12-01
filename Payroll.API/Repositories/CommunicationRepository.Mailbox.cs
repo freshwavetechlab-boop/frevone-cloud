@@ -120,16 +120,23 @@ SELECT 'Incoming',i.Id,COALESCE(l.ThreadId,t.Id) FROM notification_incoming_mail
 
     private static DateTime? ParseMailboxDate(string? value)=>string.IsNullOrWhiteSpace(value)?null:DateTime.ParseExact(value,"yyyy-MM-dd",CultureInfo.InvariantCulture);
 
+    // Summary and detail must resolve the same thread even when an older message
+    // has no index link. QueueId is the server-recorded reply relationship; never
+    // infer a conversation from a matching subject or recipient address.
+    private const string MailboxIncomingThreadKeySql="COALESCE(t.ThreadKey,originalThread.ThreadKey,CASE WHEN originalQueue.Id IS NOT NULL THEN CONCAT('queue:',originalQueue.Id) END,CONCAT('incoming:',i.Id))";
+
     private static string MailboxRowsSql(CommunicationMailboxScope? scope)
     {
         var (incomingScope,outgoingScope)=MailboxScopeFilters(scope);
         return $$"""
-SELECT i.Id,'Incoming' Source,t.ThreadKey,i.MessageId,i.Subject,i.BodyText,COALESCE(i.BodyHtml,'') BodyHtml,i.Sender FromAddress,COALESCE(i.FromName,'') FromName,COALESCE(i.ToJson,'[]') ToJson,COALESCE(i.CcJson,'[]') CcJson,IF(i.Direction='Outbound',COALESCE(i.BccJson,'[]'),'[]') BccJson,i.Status,i.ReceivedAt DateUtc,(i.Direction='Outbound') DefaultRead,COALESCE(i.InReplyTo,'') InReplyTo,COALESCE(i.ReferencesJson,'[]') ReferencesJson,COALESCE(i.Direction,'Inbound') Direction,
+SELECT i.Id,'Incoming' Source,{{MailboxIncomingThreadKeySql}} ThreadKey,i.MessageId,i.Subject,i.BodyText,COALESCE(i.BodyHtml,'') BodyHtml,i.Sender FromAddress,COALESCE(i.FromName,'') FromName,COALESCE(i.ToJson,'[]') ToJson,COALESCE(i.CcJson,'[]') CcJson,IF(i.Direction='Outbound',COALESCE(i.BccJson,'[]'),'[]') BccJson,i.Status,i.ReceivedAt DateUtc,(i.Direction='Outbound') DefaultRead,COALESCE(i.InReplyTo,'') InReplyTo,COALESCE(i.ReferencesJson,'[]') ReferencesJson,COALESCE(i.Direction,'Inbound') Direction,
 GREATEST(i.ExpectedAttachmentCount,(SELECT COUNT(*) FROM notification_incoming_mail_attachments a WHERE a.IncomingMailId=i.Id)) AttachmentCount
-FROM notification_incoming_mail i JOIN communication_mailbox_links l ON l.SourceKind='Incoming' AND l.SourceId=i.Id JOIN communication_mailbox_threads t ON t.Id=l.ThreadId WHERE 1=1 {{incomingScope}}
+FROM notification_incoming_mail i LEFT JOIN communication_mailbox_links l ON l.SourceKind='Incoming' AND l.SourceId=i.Id LEFT JOIN communication_mailbox_threads t ON t.Id=l.ThreadId
+LEFT JOIN communication_mailbox_links original ON original.SourceKind='Outgoing' AND original.SourceId=i.QueueId LEFT JOIN communication_mailbox_threads originalThread ON originalThread.Id=original.ThreadId
+LEFT JOIN notification_queue originalQueue ON originalQueue.Id=i.QueueId AND originalQueue.ClientId<=>i.ClientId WHERE 1=1 {{incomingScope}}
 UNION ALL
-SELECT q.Id,'Outgoing',t.ThreadKey,COALESCE((SELECT ProviderMessageId FROM notification_logs log WHERE log.QueueId=q.Id AND log.Status='Sent' ORDER BY log.Id DESC LIMIT 1),''),q.Subject,q.BodyHtml,q.BodyHtml,COALESCE((SELECT FromAddress FROM employee_communication_messages m WHERE m.EmailQueueId=q.Id ORDER BY m.Id LIMIT 1),smtp.FromEmail,''),COALESCE(smtp.FromName,''),q.ToJson,q.CcJson,q.BccJson,q.Status,COALESCE(q.SentAt,q.CreatedAt),TRUE,'','[]','Outbound',(SELECT COUNT(*) FROM notification_queue_attachments a WHERE a.QueueId=q.Id)+(CASE WHEN q.EventCode='RECRUITMENT_ROSTER.OFFER_SEND' THEN 1 ELSE 0 END)+(SELECT COUNT(*) FROM communication_mailbox_queue_releases releaseCopy WHERE releaseCopy.QueueId=q.Id)
-FROM notification_queue q LEFT JOIN notification_smtp_settings smtp ON smtp.Id=1 JOIN communication_mailbox_links l ON l.SourceKind='Outgoing' AND l.SourceId=q.Id JOIN communication_mailbox_threads t ON t.Id=l.ThreadId WHERE 1=1 {{outgoingScope}}
+SELECT q.Id,'Outgoing',COALESCE(t.ThreadKey,CONCAT('queue:',q.Id)),COALESCE((SELECT ProviderMessageId FROM notification_logs log WHERE log.QueueId=q.Id AND log.Status='Sent' ORDER BY log.Id DESC LIMIT 1),''),q.Subject,q.BodyHtml,q.BodyHtml,COALESCE((SELECT FromAddress FROM employee_communication_messages m WHERE m.EmailQueueId=q.Id ORDER BY m.Id LIMIT 1),smtp.FromEmail,''),COALESCE(smtp.FromName,''),q.ToJson,q.CcJson,q.BccJson,q.Status,COALESCE(q.SentAt,q.CreatedAt),TRUE,'','[]','Outbound',(SELECT COUNT(*) FROM notification_queue_attachments a WHERE a.QueueId=q.Id)+(CASE WHEN q.EventCode='RECRUITMENT_ROSTER.OFFER_SEND' THEN 1 ELSE 0 END)+(SELECT COUNT(*) FROM communication_mailbox_queue_releases releaseCopy WHERE releaseCopy.QueueId=q.Id)
+FROM notification_queue q LEFT JOIN notification_smtp_settings smtp ON smtp.Id=1 LEFT JOIN communication_mailbox_links l ON l.SourceKind='Outgoing' AND l.SourceId=q.Id LEFT JOIN communication_mailbox_threads t ON t.Id=l.ThreadId WHERE 1=1 {{outgoingScope}}
 UNION ALL
 SELECT d.Id,'Draft',COALESCE(t.ThreadKey,''),'',d.Subject,d.BodyHtml,d.BodyHtml,COALESCE(smtp.FromEmail,''),COALESCE(smtp.FromName,''),d.ToJson,d.CcJson,d.BccJson,'Draft',d.UpdatedAtUtc,TRUE,'','[]','Outbound',(SELECT COUNT(*) FROM entity_attachments a WHERE a.entity_type='EMPLOYEE_COMMUNICATION_DRAFT' AND a.entity_id=d.Id AND a.is_current=TRUE AND a.is_deleted=FALSE)+(SELECT COUNT(*) FROM communication_mailbox_draft_files originalFile WHERE originalFile.DraftId=d.Id)
 FROM communication_mailbox_drafts d JOIN employee_communication_drafts draft ON draft.Id=d.Id LEFT JOIN notification_smtp_settings smtp ON smtp.Id=1 LEFT JOIN communication_mailbox_threads t ON t.Id=d.ThreadId
@@ -204,9 +211,25 @@ SELECT 'Incoming',i.Id,ctx.ContextType,ctx.ContextId,ctx.ClientId,ctx.CandidateI
     {
         RequireMailboxUser(user,scope);if(threadKey.Length>120)throw new InvalidOperationException("Select a valid email thread.");
         await using var db=Db();await db.OpenAsync();await RequireMailboxScopeAsync(db,user,scope);await EnsureMailboxSchemaAsync(db);await IndexMailboxAsync(db);
-        var rows=(await db.QueryAsync<(long Id,string Source)>($"SELECT source.Id,source.Source FROM ({MailboxRowsSql(scope)}) source WHERE source.ThreadKey=@Key AND source.Source<>'Draft' ORDER BY source.DateUtc,source.Id LIMIT 250",new{Actor=user.Id,Key=threadKey,ScopeType=scope?.Type,ScopeId=scope?.Id,ScopeClient=scope?.ClientId})).ToList();
+        var rows=(await db.QueryAsync<(long Id,string Source,DateTime DateUtc)>($"SELECT source.Id,source.Source,source.DateUtc FROM ({MailboxRowsSql(scope)}) source WHERE source.ThreadKey=@Key AND source.Source<>'Draft' ORDER BY source.DateUtc,source.Id LIMIT 250",new{Actor=user.Id,Key=threadKey,ScopeType=scope?.Type,ScopeId=scope?.Id,ScopeClient=scope?.ClientId})).ToList();
         if(rows.Count==0)throw new UnauthorizedAccessException();
-        var messages=new List<CommunicationMailboxMessage>();foreach(var row in rows)messages.Add(await LoadMailboxMessageAsync(db,user,row.Source,row.Id,scope));return new(threadKey,messages);
+        // Older index gaps can leave an incoming reply in its own physical thread.
+        // Include its exact original queue message without moving either thread or
+        // dropping replies already attached to the current thread. Both ends pass
+        // the same scope predicates; subject/address similarity never adds mail.
+        var incomingIds=rows.Where(row=>row.Source=="Incoming").Select(row=>row.Id).ToArray();
+        if(incomingIds.Length>0)
+            rows.AddRange(await db.QueryAsync<(long Id,string Source,DateTime DateUtc)>($"""
+SELECT source.Id,source.Source,source.DateUtc FROM ({MailboxRowsSql(scope)}) source
+WHERE source.Source='Outgoing' AND source.Id IN (
+ SELECT originalQueue.Id FROM notification_incoming_mail incoming
+ JOIN notification_queue originalQueue ON originalQueue.Id=incoming.QueueId AND originalQueue.ClientId<=>incoming.ClientId
+ WHERE incoming.Id IN @IncomingIds)
+""",new{Actor=user.Id,IncomingIds=incomingIds,ScopeType=scope?.Type,ScopeId=scope?.Id,ScopeClient=scope?.ClientId}));
+        var messages=new List<CommunicationMailboxMessage>();
+        foreach(var row in rows.DistinctBy(row=>(row.Source,row.Id)).OrderBy(row=>row.DateUtc).ThenBy(row=>row.Id))
+            messages.Add(await LoadMailboxMessageAsync(db,user,row.Source,row.Id,scope));
+        return new(threadKey,messages);
     }
 
     public async Task MailboxStateAsync(AuthUser user,string source,long id,CommunicationMailboxStateRequest request,CommunicationMailboxScope? scope=null)

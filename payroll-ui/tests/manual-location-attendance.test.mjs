@@ -42,15 +42,15 @@ test('Pending, N/A and explicit zero remain distinct through workbook roundtrip'
 test('month grid has exactly 28, 29, 30 or 31 date columns', () => {
   for (const [month, count] of [['2026-02', 28], ['2028-02', 29], ['2026-04', 30], ['2026-10', 31]]) {
     const c = context(month, count), file = utils.locationAttendanceWorkbook(c, [row(c)])[0]
-    assert.equal(file.rows[0].length, count + 10)
+    assert.equal(file.rows[0].length, count + 11)
     assert.equal(file.rows[0].at(-1), `${month}-${count}`)
     assert.equal(utils.readLocationAttendanceWorkbook(c, [row(c)], sheet(file))[0].payrollDivisor, count)
   }
 })
 test('legacy portal upload keeps strict client/month/revision and ID/name identities while retaining omitted locations', () => {
   const c = context(), a = row(c), b = row(c, 20, 'N/A'), original = sheet(utils.locationAttendanceWorkbook(c, [a, b], { format: 'portal' })[0])
-  for (const [column, value] of [[0, '8'], [1, '2026-09'], [2, '2'], [3, '99'], [4, 'OTHER'], [6, '99'], [7, 'Other location'], [9, 'stale-proof']]) {
-    const changed = structuredClone(original); changed.rows[0][column] = value
+  for (const [column, value] of [['ClientId', '8'], ['Month', '2026-09'], ['Revision', '2'], ['EmployeeId', '99'], ['EmployeeCode', 'OTHER'], ['WorkLocationId', '99'], ['Location', 'Other location'], ['PolicyVersion', 'stale-proof']]) {
+    const changed = structuredClone(original); changed.rows[0][original.headers.indexOf(column)] = value
     assert.throws(() => utils.readLocationAttendanceWorkbook(c, [a, b], changed), /scope or identity changed|must match one/)
   }
   assert.deepEqual(utils.readLocationAttendanceWorkbook(c, [a, b], { ...original, rows: [original.rows[0]] }), [a, b])
@@ -335,4 +335,36 @@ test('5000 employees plus 500 second-location rows retain bounded proofs and mer
   assert.equal(merged.length, 1000); assert.equal(new Set(merged.map(utils.locationAttendanceKey)).size, 1000)
   const totals = utils.reviewLocationAttendance(c, merged)
   assert.equal(totals.length, 500); assert.ok(totals.every(total => total.complete && total.present === 31 && total.payable === 31))
+})
+
+test('daily location templates show each row State without changing location identities or legacy imports', () => {
+  const c = context(), a = row(c), b = row(c, 20, 'N/A'); b.days[2] = 'A'
+  c.locations[0].state = 'Delhi'; c.locations[1].state = 'Uttar Pradesh'
+  const before = JSON.stringify(c)
+  for (const format of ['simple', 'portal']) {
+    const book = utils.locationAttendanceWorkbook(c, [a, b], { format, baselineRows: [a, b] })[0], file = sheet(book)
+    const state = file.headers.indexOf('State'), location = file.headers.indexOf(format === 'portal' ? 'Location' : 'Work location')
+    assert.equal(state, location + 1)
+    assert.equal(file.rows[0][state], 'Delhi'); assert.equal(file.rows[1][state], 'Uttar Pradesh')
+    assert.equal(book.hiddenColumns.includes(state), false)
+    assert.equal(book.columnWidths.length, file.headers.length)
+    const expected = utils.readLocationAttendanceWorkbook(c, [a, b], file)
+    file.rows[0][state] = 'Display only'
+    assert.deepEqual(utils.readLocationAttendanceWorkbook(c, [a, b], file), expected)
+    file.headers.splice(state, 1); file.rows.forEach(cells => cells.splice(state, 1))
+    assert.deepEqual(utils.readLocationAttendanceWorkbook(c, [a, b], file), expected)
+  }
+  assert.equal(JSON.stringify(c), before)
+  c.locations[1].state = ''
+  assert.equal(simple(c, [b]).rows[0][simple(c, [b]).headers.indexOf('State')], '')
+})
+
+test('one employee on twenty-one unique location rows retains State and combines into one 31-day attendance', () => {
+  const c = context(); c.employees[0].applicableDays = Array.from({ length: 31 }, (_, i) => i + 1)
+  c.locations = Array.from({ length: 21 }, (_, i) => ({ id: i + 10, name: `Site ${i + 1}`, state: `Master state ${i + 1}` }))
+  const parts = c.locations.map((location, i) => ({ ...row(c, location.id), days: Object.fromEntries(Array.from({ length: 31 }, (_, d) => [d + 1, d === i || i === 20 && d >= 20 ? 'P' : 'N/A'])) }))
+  const file = simple(c, parts), imported = utils.readLocationAttendanceWorkbook(c, parts, file)
+  assert.equal(imported.length, 21)
+  assert.equal(file.rows[20][file.headers.indexOf('State')], 'Master state 21')
+  assert.deepEqual(utils.reviewLocationAttendance(c, imported).map(item => [item.employeeId, item.present, item.payable, item.complete]), [[1, 31, 31, true]])
 })

@@ -13,6 +13,7 @@ import { parseImportPreviewSheets } from '../utils/importPreview'
 import { prepareMonthlyAttendanceImport } from '../utils/monthlyAttendanceImport'
 import { buildMonthlyAttendanceWorkbook } from '../utils/monthlyAttendanceWorkbook'
 import { downloadXlsx } from '../utils/xlsx'
+import { getWorkLocationsResult } from '../services/settingsService'
 
 type Props = { clientId: number; reviewMonth?: string; onReviewMonthChange?: (month: string) => void; clientControl?: ReactNode; headerControlsSlot?: string;
   metadata: LocationAttendanceRow[]; navigationLocationId: number; onPayrollNavigate?: AttendancePayrollNavigate; onMessage: (message: string, type?: ToastType) => void; onOpenLocationGrid?: () => void; viewControls?: ReactNode; onViewStateChange?: (state: { dirty: boolean; busy: boolean }) => void }
@@ -25,6 +26,7 @@ export default function MonthlyAttendanceInputs(p: Props) {
   const [draft, setDraft] = useState<EmployeeMonthlyAttendance[] | null>(null)
   const [loading, setLoading] = useState(false), [saving, setSaving] = useState(false), [error, setError] = useState('')
   const [uploading, setUploading] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   const [revision, setRevision] = useState(0)
   const sequence = useRef(0), busy = useRef(false), importSequence = useRef(0)
   const scope = JSON.stringify([p.clientId, month, p.navigationLocationId, p.metadata.map(row => [row.employeeId, row.employeeTemplateId, row.rulesHash, row.lockedPayRunId, row.issue])])
@@ -41,12 +43,12 @@ export default function MonthlyAttendanceInputs(p: Props) {
       presentDays: row.presentDays == null ? '' : String(row.presentDays), payableDays: row.workingDays <= 0 && row.presentDays == null ? '' : String(row.payableDays) }
   }
   const changes = rows.filter(row => edits[row.employeeId] && (Object.keys(edits[row.employeeId]) as DayField[]).some(field => edits[row.employeeId][field] !== inputs(row)[field]))
-  useEffect(() => { p.onViewStateChange?.({ dirty: changes.length > 0 || !!draft, busy: saving || uploading }) }, [changes.length, draft, saving, uploading, p.onViewStateChange])
+  useEffect(() => { p.onViewStateChange?.({ dirty: changes.length > 0 || !!draft, busy: saving || uploading || downloading }) }, [changes.length, draft, saving, uploading, downloading, p.onViewStateChange])
   useEffect(() => { if (p.reviewMonth) setMonth(p.reviewMonth) }, [p.reviewMonth])
   useEffect(() => { p.onReviewMonthChange?.(month) }, [month, p.onReviewMonthChange])
   useEffect(() => {
     const requested = scope, id = ++sequence.current
-    setLoading(true); setRows([]); setEdits({}); setDraft(null); setError(''); setUploading(false)
+    setLoading(true); setRows([]); setEdits({}); setDraft(null); setError(''); setUploading(false); setDownloading(false)
     void getMonthlyAttendanceResult(p.clientId, month, p.navigationLocationId).then(result => {
       if (activeScope.current !== requested || sequence.current !== id) return
       if (!result.ok) throw Error(result.error || 'Monthly attendance could not be loaded.')
@@ -110,12 +112,20 @@ export default function MonthlyAttendanceInputs(p: Props) {
     } catch (e) { if (activeScope.current === requested && editScope.current === editVersion && importSequence.current === id) setError(e instanceof Error ? e.message : 'Review the monthly attendance upload.') }
     finally { if (activeScope.current === requested && importSequence.current === id) setUploading(false) }
   }
-  const downloadTemplate = () => {
+  const downloadTemplate = async () => {
+    if (downloading || loading || saving) return
+    const requested = activeScope.current
+    setDownloading(true)
     try {
+      const result = await getWorkLocationsResult()
+      if (activeScope.current !== requested) return
+      if (!result.ok) throw Error(result.error || 'Work locations could not be read for the attendance template.')
+      const locations = new Map(result.data.filter(location => location.clientId === p.clientId).map(location => [location.id, location]))
       downloadXlsx(`monthly-attendance-${month}.xlsx`, buildMonthlyAttendanceWorkbook(rows.map(row => ({ ...row,
-        hasRecordedAttendance: row.workingDays > 0, workingDays: Number(inputs(row).workingDays), workLocationName: locationName(row),
+        hasRecordedAttendance: row.workingDays > 0, workingDays: Number(inputs(row).workingDays), workLocationName: locationName(row), workLocationState: locations.get(row.workLocationId)?.state || '',
       })), month))
-    } catch (e) { setError(e instanceof Error ? e.message : 'Attendance template could not be downloaded.') }
+    } catch (e) { if (activeScope.current === requested) setError(e instanceof Error ? e.message : 'Attendance template could not be downloaded.') }
+    finally { if (activeScope.current === requested) setDownloading(false) }
   }
   const dayCell = (row: EmployeeMonthlyAttendance, field: DayField) => {
     return <Input type="number" className="attendance-day-input" min={field === 'workingDays' ? 1 : 0} max={31} step={field === 'workingDays' ? 1 : 0.01} aria-label={`${row.employeeName} ${field}`} title={readOnlyReason(row) || undefined} disabled={loading || saving || uploading || !!readOnlyReason(row)}
@@ -128,7 +138,7 @@ export default function MonthlyAttendanceInputs(p: Props) {
     </div>
     <div className="attendance-review-actions">
       {!p.viewControls && p.onOpenLocationGrid && <Button icon={<EnvironmentOutlined />} disabled={saving || !!changes.length || !!draft} onClick={p.onOpenLocationGrid}>Location-wise attendance</Button>}
-      <Button icon={<DownloadOutlined />} disabled={loading || saving || !!changes.length || !!draft || !rows.length} onClick={downloadTemplate}>Download template</Button>
+      <Button icon={<DownloadOutlined />} loading={downloading} disabled={loading || saving || downloading || !!changes.length || !!draft || !rows.length} onClick={downloadTemplate}>Download template</Button>
       <label className={`attendance-file-action ant-btn ant-btn-default${loading || saving || uploading || changes.length || draft ? ' ant-btn-disabled' : ''}`}><input style={{ display: 'none' }} aria-label="Upload monthly attendance" type="file" accept=".xlsx,.csv" disabled={loading || saving || uploading || !!changes.length || !!draft} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importFile(file) }} /><UploadOutlined />{uploading ? 'Reading attendance…' : 'Upload & review'}</label>
       <Button icon={<CheckCircleOutlined />} data-testid="monthly-attendance-review" type="primary" disabled={loading || saving || !changes.length} onClick={review}>Review changes ({changes.length})</Button>
       <Button icon={<UndoOutlined />} disabled={saving || uploading || !Object.keys(edits).length} onClick={() => { setEdits({}); setDraft(null); setError('') }}>Cancel edits</Button></div></div>

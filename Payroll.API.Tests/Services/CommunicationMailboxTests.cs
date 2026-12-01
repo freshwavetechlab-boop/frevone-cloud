@@ -87,13 +87,15 @@ public class CommunicationMailboxTests
     }
 
     [Fact]
-    public void Reply_all_excludes_the_mailbox_and_bcc_and_preserves_full_safe_quoted_content()
+    public void Reply_all_starts_empty_with_correct_recipients_and_forward_preserves_safe_quoted_content()
     {
         var source=new CommunicationMailboxMessage{Source="Incoming",Direction="Inbound",FromAddress="candidate@example.invalid",ToAddresses=["mailbox@example.invalid","team@example.invalid"],CcAddresses=["hr@example.invalid"],BccAddresses=["secret@example.invalid"],Subject="Offer",Body="<table><tr><td>"+new string('x',1800)+"</td></tr></table><img src='https://remote.invalid/pixel'><div style='background:url(https://remote.invalid/x)'>Text</div>",DateUtc=DateTime.UtcNow};
         var reply=CommunicationRepository.MailboxDraftDefaults("ReplyAll",source,"mailbox@example.invalid");
         Assert.Equal(["candidate@example.invalid"],reply.To);Assert.Equal(["team@example.invalid","hr@example.invalid"],reply.Cc);Assert.Empty(reply.Bcc);
-        Assert.Contains(new string('x',1800),reply.Body);Assert.Contains("<table",reply.Body);Assert.DoesNotContain("remote.invalid",reply.Body);Assert.DoesNotContain("style=",reply.Body);
-        Assert.Empty(CommunicationRepository.MailboxDraftDefaults("Forward",source,"mailbox@example.invalid").To);
+        Assert.Empty(reply.Body);
+        var forward=CommunicationRepository.MailboxDraftDefaults("Forward",source,"mailbox@example.invalid");
+        Assert.Contains(new string('x',1800),forward.Body);Assert.Contains("<table",forward.Body);Assert.DoesNotContain("remote.invalid",forward.Body);Assert.DoesNotContain("style=",forward.Body);
+        Assert.Empty(forward.To);
         source.Direction="Outbound";Assert.Equal(["team@example.invalid"],CommunicationRepository.MailboxDraftDefaults("Reply",source,"mailbox@example.invalid").To);
     }
 }

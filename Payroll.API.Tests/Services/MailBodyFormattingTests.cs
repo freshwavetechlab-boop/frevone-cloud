@@ -64,14 +64,18 @@ public class MailBodyFormattingTests
     [InlineData("Reply")]
     [InlineData("ReplyAll")]
     [InlineData("Forward")]
-    public void MailDraftQuotesUseTheSamePlainHistoryFormatting(string mode)
+    public void MailDraftRepliesStartEmptyAndForwardKeepsPlainHistoryFormatting(string mode)
     {
         var source = new CommunicationMailboxMessage { Direction = "Inbound", FromAddress = "candidate@example.invalid",
             ToAddresses = ["mailbox@example.invalid"], Subject = "Acceptance", BodyText = Acceptance,
             DateUtc = new DateTime(2026, 11, 20, 10, 0, 0, DateTimeKind.Utc) };
         var draft = CommunicationRepository.MailboxDraftDefaults(mode, source, "mailbox@example.invalid");
-        Assert.Contains("<strong>GAD/HR/2026/SYNTHETIC</strong>", draft.Body);
-        Assert.DoesNotContain("&gt; Dear Candidate", draft.Body);
+        if (mode == "Forward")
+        {
+            Assert.Contains("<strong>GAD/HR/2026/SYNTHETIC</strong>", draft.Body);
+            Assert.DoesNotContain("&gt; Dear Candidate", draft.Body);
+        }
+        else Assert.Empty(draft.Body);
         Assert.Equal(Acceptance, source.BodyText);
     }
 

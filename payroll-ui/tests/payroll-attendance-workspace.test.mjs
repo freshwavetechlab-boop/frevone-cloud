@@ -59,6 +59,7 @@ function location(initialContext, extras = {}) {
     './AuthGate': () => ({ useAuthSession: () => auth }),
     '../hooks/useRecruitmentPreferences': react => ({ useSessionPreference: (_, value) => react.useState(value) }),
     '../services/payrollLocationService': () => ({ getPayrollLocationAttendance: (...args) => { const pending = deferred(); loads.push({ args, ...pending }); return pending.promise }, savePayrollLocationAttendance: request => { saves.push(request); return Promise.resolve({ ok: true, data: { savedParts: request.rows.length, publishedEmployees: 1, pendingEmployees: 0, context: initialContext } }) } }),
+    '../services/settingsService': () => ({ getWorkLocationsResult: async () => extras.workLocationsResult || { ok: true, data: [{ id: 10, clientId: 7, state: 'Delhi' }, { id: 20, clientId: 7, state: 'Rajasthan' }] } }),
     '../utils/payrollLocationAttendance': () => utilities,
     '../utils/importPreview': () => ({ parseImportPreviewSheets: parse }),
     '../utils/xlsx': () => ({ downloadXlsx: (...args) => downloads.push(args) }),
@@ -66,7 +67,7 @@ function location(initialContext, extras = {}) {
   return Object.assign(h, { loads, saves, downloads, load: async (ctx = initialContext) => { loads.at(-1).resolve({ ok: true, data: ctx }); await flush(h) }, table: () => h.one(p => p.fillHeight && p.columns), control: id => h.one(p => p['data-testid'] === `attendance-${id}`), day: (id, field) => h.table().columns.find(c => c.key === field).render(h.table().rows.find(r => r.employeeId === id)) })
 }
 const cells = sheet => ({ name: 'Attendance', headers: sheet.rows[0].map(c => typeof c === 'object' ? String(c.value) : String(c)), rows: sheet.rows.slice(1).map(r => r.map(c => typeof c === 'object' ? String(c.value) : String(c))) })
-const filled = ctx => { const data = cells(utilities.buildLocationAttendanceWorkbook(ctx, 0)[0]); data.rows.forEach(values => { values[4] = '0'; values[5] = '0' }); return data }
+const filled = ctx => { const data = cells(utilities.buildLocationAttendanceWorkbook(ctx, 0)[0]); data.rows.forEach(values => { values[data.headers.indexOf('PresentDays')] = '0'; values[data.headers.indexOf('PayableDays')] = '0' }); return data }
 
 test('location rows show the current employee template and retain the saved calculation explicitly', async () => {
   const h = location(context([row(1, { issue: 'Main differs from saved location calculation' })])); await h.load()
@@ -108,9 +109,10 @@ test('selected employees scope the displayed rows, download and upload together'
   const ctx = context([row(1), row(2, { workLocationId: 20, workLocationName: 'Other location' })])
   const h = location(ctx); await h.load()
   assert.deepEqual(h.table().rows.map(r => r.employeeId), [1])
-  h.one(p => p['aria-label'] === 'Download template').onClick()
+  await h.one(p => p['aria-label'] === 'Download template').onClick()
   assert.equal(h.downloads[0][1][0].rows.length, 2)
   assert.equal(h.downloads[0][1][0].rows[1][0].value, 'EMP1')
+  assert.equal(cells(h.downloads[0][1][0]).rows[0][cells(h.downloads[0][1][0]).headers.indexOf('State')], 'Delhi')
   const upload = h.one(p => p['aria-label'] === 'Upload location attendance')
   upload.onChange({ target: { files: [{ sheets: [filled(ctx)] }], value: '' } }); await flush(h)
   assert.match(h.text(), /employee or location changed/)
@@ -268,6 +270,7 @@ function monthly(meta = [row(1, { nativePart: false, usesEmployeeTemplatePolicy:
     '../utils/monthlyAttendanceImport': () => monthlyImportUtilities,
     '../utils/monthlyAttendanceWorkbook': () => monthlyWorkbookUtilities,
     '../utils/xlsx': () => ({ downloadXlsx: (...args) => downloads.push(args) }),
+    '../services/settingsService': () => ({ getWorkLocationsResult: extras.locationRead || (async () => ({ ok: true, data: extras.locations || [{ id: 10, clientId: 7, name: 'Synthetic HQ', state: 'Delhi' }] })) }),
   })
   return Object.assign(h, { loads, saves, messages, downloads, load: async (rows = [monthlyRow(1)]) => { loads.at(-1).resolve({ ok: true, data: rows }); await flush(h) }, table: () => h.one(p => p.fillHeight && p.columns), day: (id, field) => h.one(p => p.fillHeight && p.columns).columns.find(c => c.key === field).render(h.one(p => p.fillHeight && p.columns).rows.find(r => r.employeeId === id)) })
 }
@@ -387,10 +390,11 @@ test('monthly scope changes ignore stale reads, save results and notifications w
 
 test('monthly template upload reuses the scoped monthly importer and requires review before saving', async () => {
   const h = monthly(); await h.load()
-  h.one(p => p.children === 'Download template').onClick()
+  await h.one(p => p.children === 'Download template').onClick()
   const data = cells(h.downloads[0][1][0]); data.rows[0][data.headers.indexOf('PresentDays')] = '0'; data.rows[0][data.headers.indexOf('PayableDays')] = '0'
   assert.equal(data.rows[0][data.headers.indexOf('WorkLocation')], 'Synthetic HQ')
   assert.equal(data.rows[0][data.headers.indexOf('WorkLocationId')], '10')
+  assert.equal(data.rows[0][data.headers.indexOf('State')], 'Delhi')
   assert.equal(data.headers.includes('LopDays'), false)
   h.one(p => p['aria-label'] === 'Upload monthly attendance').onChange({ target: { files: [{ sheets: [data] }], value: '' } }); await flush(h)
   assert.equal(h.saves.length, 0); assert.equal(h.one(p => p.title === 'Review monthly attendance').open, true)
@@ -414,7 +418,7 @@ test('monthly divisor and stored day precision are validated before review; fetc
 
 test('monthly uploads cannot apply rows outside the cohort or overwrite edits made while parsing', async () => {
   const pending = deferred(), h = monthly(undefined, { parse: () => pending.promise }); await h.load()
-  h.one(p => p.children === 'Download template').onClick()
+  await h.one(p => p.children === 'Download template').onClick()
   const data = cells(h.downloads[0][1][0])
   h.one(p => p['aria-label'] === 'Upload monthly attendance').onChange({ target: { files: [{}], value: '' } })
   h.day(1, 'presentDays').props.onChange({ target: { value: '19' } }); h.render()
@@ -423,4 +427,28 @@ test('monthly uploads cannot apply rows outside the cohort or overwrite edits ma
   const outside = monthly(); await outside.load()
   outside.one(p => p['aria-label'] === 'Upload monthly attendance').onChange({ target: { files: [{ sheets: [{ headers: data.headers, rows: [[...data.rows[0]].map((cell, i) => i === data.headers.indexOf('EmployeeCode') ? 'OTHER-EMPLOYEE' : cell)] }] }], value: '' } }); await flush(outside)
   assert.match(outside.text(), /outside the selected policy/); assert.equal(outside.saves.length, 0)
+})
+
+test('monthly State uses the actual client/location master and keeps blank or missing master states blank', async () => {
+  const locations = [{ id: 10, clientId: 7, name: 'Same name', state: 'Delhi' }, { id: 10, clientId: 8, name: 'Same name', state: 'Foreign state' }, { id: 20, clientId: 7, name: 'Same name', state: '' }]
+  const before = JSON.stringify(locations)
+  const h = monthly([row(1), row(2, { workLocationId: 20 }), row(3, { workLocationId: 30 })], { locations })
+  await h.load([monthlyRow(1), monthlyRow(2, { workLocationId: 20 }), monthlyRow(3, { workLocationId: 30 })])
+  await h.one(p => p.children === 'Download template').onClick()
+  const data = cells(h.downloads[0][1][0]), state = data.headers.indexOf('State')
+  assert.equal(state, data.headers.indexOf('WorkLocation') + 1)
+  assert.deepEqual(data.rows.map(row => row[state]), ['Delhi', '', ''])
+  assert.equal(JSON.stringify(locations), before)
+  assert.equal(h.saves.length, 0)
+})
+
+test('monthly State export does not silently download after failed master read or changed client scope', async () => {
+  const h = monthly(undefined, { locationRead: async () => ({ ok: false, error: 'Synthetic master read failed' }) }); await h.load()
+  await h.one(p => p.children === 'Download template').onClick(); h.render()
+  assert.equal(h.downloads.length, 0); assert.match(h.text(), /master read failed/)
+  const pending = deferred(), stale = monthly(undefined, { locationRead: () => pending.promise }); await stale.load()
+  const download = stale.one(p => p.children === 'Download template').onClick()
+  stale.render({ clientId: 8 })
+  pending.resolve({ ok: true, data: [{ id: 10, clientId: 7, state: 'Delhi' }] }); await download
+  assert.equal(stale.downloads.length, 0)
 })

@@ -145,6 +145,12 @@ export const locationAttendanceRowSignature = (context: ManualLocationContext, r
 export type LocationAttendanceWorkbookOptions = { format?: 'simple' | 'portal'; baselineRows?: ManualLocationRow[] }
 export function locationAttendanceWorkbook(context: ManualLocationContext, rows: ManualLocationRow[], options: LocationAttendanceWorkbookOptions = {}): XlsxSheet[] {
   const portal = options.format === 'portal', baselines = options.baselineRows || locationAttendanceRows(context), index = contextIndex(context)
+  const headers = [...(portal ? portalHeaders(context) : simpleHeaders(context))]
+  const stateColumn = headers.indexOf(portal ? 'Location' : 'Work location') + 1
+  headers.splice(stateColumn, 0, 'State')
+  const widths = [12, 12, 10, 12, 18, 26, portal ? 12 : 34, portal ? 28 : 16, 14, 12, ...Array.from({ length: context.calendarDays }, () => 9)]
+  widths.splice(stateColumn, 0, 24)
+  const hidden = portal ? ['ClientId', 'Revision', 'EmployeeId', 'WorkLocationId', 'PolicyVersion'] : ['ClientId', 'Revision', 'FormatVersion', 'PolicyVersion', 'EmployeeLocationBaselines']
   const byEmployee = new Map<number, ManualLocationRow[]>()
   for (const row of baselines) { const parts = byEmployee.get(row.employeeId) || []; parts.push(row); byEmployee.set(row.employeeId, parts) }
   const snapshots = new Map<number, string>()
@@ -155,21 +161,24 @@ export function locationAttendanceWorkbook(context: ManualLocationContext, rows:
       revision: context.document.revision, policyVersion: context.employeePolicyVersions[id],
       locations: Object.fromEntries(parts.map(row => [row.workLocationId, locationAttendanceRowSignature(context, row)])) }))
   }
-  return [{ name: 'Location attendance', freezeRows: 1, freezeColumns: portal ? 8 : 7, hiddenColumns: portal ? [0, 2, 3, 6, 9] : [0, 2, 3, 8, 9],
-    columnWidths: [12, 12, 10, 12, 18, 26, portal ? 12 : 34, portal ? 28 : 16, 14, 12, ...Array.from({ length: context.calendarDays }, () => 9)],
-    rows: [portal ? portalHeaders(context) : simpleHeaders(context), ...rows.map(row => {
+  return [{ name: 'Location attendance', freezeRows: 1, freezeColumns: stateColumn + 1, hiddenColumns: hidden.map(name => headers.indexOf(name)),
+    columnWidths: widths,
+    rows: [headers, ...rows.map(row => {
       const employee = index.employees.get(row.employeeId)
       if (!employee) throw Error(`Employee ${row.employeeId} does not belong to this client.`)
       const location = index.locations.get(row.workLocationId)
       if (!location) throw Error(`Work location ${row.workLocationId} does not belong to this client.`)
       const scope = [context.document.clientId, context.document.month, context.document.revision]
-      return [...scope, ...(portal ? [row.employeeId, employee.employeeCode, employee.employeeName, row.workLocationId, location.name, row.payrollDivisor, context.employeePolicyVersions[row.employeeId]]
+      const values = [...scope, ...(portal ? [row.employeeId, employee.employeeCode, employee.employeeName, row.workLocationId, location.name, row.payrollDivisor, context.employeePolicyVersions[row.employeeId]]
         : [2, employee.employeeCode, employee.employeeName, locationAttendanceLocationLabel(context, row.workLocationId), row.payrollDivisor, context.employeePolicyVersions[row.employeeId], snapshots.get(row.employeeId) || '{}']),
       ...Array.from({ length: context.calendarDays }, (_, day) => ({ value: normalizeLocationDay(row.days[day + 1]), style: 'text' as const }))]
+      values.splice(stateColumn, 0, location.state || '')
+      return values
     })] },
     { name: 'Work locations', freezeRows: 1, columnWidths: [48, 26, 26], rows: [['Work location', 'City', 'State'], ...context.locations.map(location => [locationAttendanceLocationLabel(context, location.id), location.city || '', location.state || ''])] },
     { name: 'Instructions', columnWidths: [24, 110], rows: [
       ['Employee / location', 'Use this client’s Employee code and a Work location from the Work locations sheet. Repeat the employee on a second row for another location. Do not guess names or change the hidden scope/proof columns.'],
+      ['State', 'Read from the Work Location Master for this row. This is for reference; attendance is matched by the employee and work location, not by edited State text.'],
       ['Separate files', 'Upload one location or several. Omitted employee/location rows are retained. Review and save to combine them into one employee month.'],
       ['Re-upload', 'An unchanged employee/location baseline can be updated. A file that would overwrite a changed location is rejected; download its current grid first. Identical uploads do not create duplicates.'],
       ['P / 1', 'Present and payable 1'], ['A / 0', 'Explicit absent and payable 0'], ['HD / 0.5', 'Half-day'], ['N/A', 'Not assigned to this location on this date'], ['Blank', 'Pending for this uploaded location; never converted to absence or used to erase another location.'],

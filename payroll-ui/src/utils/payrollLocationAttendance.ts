@@ -1,6 +1,7 @@
 import type { LocationAttendanceContext, LocationAttendanceInput } from '../services/payrollLocationService'
 import type { ImportPreviewData } from './importPreview'
 import type { XlsxSheet } from './xlsx'
+import type { WorkLocation } from '../types/payroll'
 
 export function payrollLocationOptions(context: LocationAttendanceContext | null) {
   const locations = new Map<number, { name: string; employees: Set<number> }>()
@@ -14,13 +15,15 @@ export function payrollLocationOptions(context: LocationAttendanceContext | null
 }
 
 const headers = ['EmployeeCode', 'EmployeeName', 'Location', 'PayrollDays', 'PresentDays', 'PayableDays', 'ClientId', 'Month', 'PartKey', 'EmployeeId', 'WorkLocationId', 'TemplateId', 'RulesHash', 'ContextVersion', 'InputVersion']
-export function buildLocationAttendanceWorkbook(context: LocationAttendanceContext, workLocationId: number): XlsxSheet[] {
+export function buildLocationAttendanceWorkbook(context: LocationAttendanceContext, workLocationId: number, locations: Pick<WorkLocation, 'id' | 'clientId' | 'state'>[] = []): XlsxSheet[] {
   const rows = context.rows.filter(row => !workLocationId || row.workLocationId === workLocationId)
   if (!rows.length) throw Error('No employees belong to this policy/location.')
-  return [{ name: 'Attendance', freezeRows: 1, freezeColumns: 3, columnWidths: [22, 30, 28, 17, 17, 17, 12, 14, 44, 14, 17, 24, 38, 38], rows: [
-    headers.map(value => ({ value, style: 'header' })),
+  const states = new Map(locations.filter(location => location.clientId === context.clientId).map(location => [location.id, location.state]))
+  const exportHeaders = [...headers]; exportHeaders.splice(3, 0, 'State')
+  return [{ name: 'Attendance', freezeRows: 1, freezeColumns: 4, columnWidths: [22, 30, 28, 24, 17, 17, 17, 12, 14, 44, 14, 17, 24, 38, 38, 38], rows: [
+    exportHeaders.map(value => ({ value, style: 'header' })),
     ...rows.map(row => [
-      { value: row.employeeCode, style: 'text' as const }, row.employeeName, row.workLocationName,
+      { value: row.employeeCode, style: 'text' as const }, row.employeeName, row.workLocationName, states.get(row.workLocationId) || '',
       { value: row.payrollDays, style: 'input' as const }, { value: row.presentDays ?? '', style: 'input' as const }, { value: row.payableDays ?? '', style: 'input' as const },
       context.clientId, context.month, row.key, row.employeeId, row.workLocationId, row.templateId, row.rulesHash, context.version, row.inputVersion,
     ]),

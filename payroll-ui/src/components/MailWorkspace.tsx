@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Alert, Button, Checkbox, Dropdown, Empty, Input, Pagination, Popover, Select, Space, Spin, Tag, Tooltip } from 'antd'
 import { ArrowLeftOutlined, EditOutlined, FilterOutlined, InboxOutlined, MailOutlined, MoreOutlined, PaperClipOutlined, ReloadOutlined, SendOutlined, StarFilled, StarOutlined, SyncOutlined } from '@ant-design/icons'
 import CommunicationEmailConversation from './CommunicationEmailConversation'
@@ -6,7 +6,7 @@ import { CommunicationAttachmentArea } from './CommunicationComposeSurface'
 import MailDraftComposer from './MailDraftComposer'
 import { useAuthSession } from './AuthGate'
 import { useSessionPreference } from '../hooks/useRecruitmentPreferences'
-import { mailMessageForConversation } from '../utils/mailWorkspace'
+import { mailConversationNewestFirst, mailMessageForConversation } from '../utils/mailWorkspace'
 import type { MailComposeMode, MailComposeSession, MailFolder, MailList, MailListQuery, MailMessage, MailMessageDetail, MailSetup, MailWorkspaceAdapter } from '../types/mailWorkspace'
 import './MailWorkspace.css'
 
@@ -51,7 +51,7 @@ export default function MailWorkspace({ adapter, scopeKey, title = 'Mail', initi
   const rows = list.key === listKey ? list.value.items : []
   const selected = rows.find(item => rowKey(item) === selectedKey) || (initialMessageKey && initialMessageKey === selectedKey ? initialMessage : undefined)
   const message = detail?.key === `${accessScope}:${selectedKey}` ? detail.value : null
-  const messages = message && detail ? detail.thread : []
+  const messages = useMemo(() => message && detail ? mailConversationNewestFirst(detail.thread, message) : [], [message, detail])
   const refresh = () => setRevision(value => value + 1)
   const clearDeniedMailbox = () => {
     setupGeneration.current++; listGeneration.current++; detailGeneration.current++
@@ -222,7 +222,7 @@ export default function MailWorkspace({ adapter, scopeKey, title = 'Mail', initi
       </div>
         {detailError && <Alert className="mail-workspace-feedback" type="error" showIcon message={detailError} />}
         <div className="mail-workspace-thread-region">{detailLoading ? <div className="mail-workspace-placeholder"><Spin /></div> : message ? <>
-          <div className="mail-workspace-message-heading"><h3>{message.subject || '(No subject)'}</h3><span>{dateLabel(message.dateUtc)}</span>{messages.length > 1 && <Tag>{messages.length} messages</Tag>}</div>
+          <div className="mail-workspace-message-heading"><h3>{message.subject || '(No subject)'}</h3><span>{dateLabel(message.dateUtc)}</span>{messages.length > 1 && <><Tag>{messages.length} messages</Tag><span>Latest first</span></>}</div>
           {(message.attachmentError || needsFileRetry) && <Alert className="mail-workspace-feedback" type="warning" showIcon message={message.attachmentError || 'This message’s original files are not ready. Retry files before forwarding.'}
             action={needsFileRetry ? <Button size="small" loading={retryingFiles} disabled={retryingFiles} onClick={() => void retryMessageFiles()}>Retry files</Button> : undefined} />}
           <CommunicationEmailConversation blockRemoteContent senderName={effectiveSetup?.fromName || effectiveSetup?.fromAddress || session?.user.displayName || 'HR team'}

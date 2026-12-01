@@ -45,7 +45,7 @@ function mount(options = {}) {
       getDailyAttendanceGridResult: async () => ({ ok: true, data: options.daily || [] }),
       startDailyAttendanceBatchJob: async (...args) => { saves.push(args); return { ok: false, error: 'No real save in this test.' } },
     }
-    if (name === '../services/settingsService') return { getDropdownsResult: async () => ({ ok: true, data: [] }) }
+    if (name === '../services/settingsService') return { getDropdownsResult: async () => ({ ok: true, data: [] }), getWorkLocationsResult: async () => options.locationError ? { ok: false, error: options.locationError } : { ok: true, data: options.locations || [] } }
     return { default: name, PageHeaderPortal: 'PageHeaderPortal' }
   })
   const props = { clientId: 7, reviewMonth: options.month || '2026-10', onReviewMonthChange() {}, onMessage: (...args) => messages.push(args), onOpenLocationGrid() {} }
@@ -304,4 +304,20 @@ test('unsupported values, malformed times, disabled half-days and out-of-grid re
     assert.equal(view.saves.length, 0)
     assert.equal(view.button('Save').disabled, true)
   } finally { view.close() }
+})
+
+test('Date calendar export joins WorkLocation and State by client/location identity without changing day cells', async () => {
+  const locations = [{ id: 10, clientId: 7, name: 'Shared name', state: 'Delhi' }, { id: 10, clientId: 8, name: 'Foreign name', state: 'Foreign state' }, { id: 20, clientId: 7, name: 'Shared name', state: '' }]
+  const view = mount({ locations, monthly: [employee(1), { ...employee(2), workLocationId: 20 }, { ...employee(3), workLocationId: 30 }] })
+  const originalDocument = globalThis.document, originalCreate = URL.createObjectURL, originalRevoke = URL.revokeObjectURL
+  let blob, clicked = 0
+  globalThis.document = { createElement: () => ({ click() { clicked++ } }) }
+  URL.createObjectURL = value => { blob = value; return 'blob:synthetic-attendance' }; URL.revokeObjectURL = () => {}
+  try {
+    await view.flush(); await view.button('Export').onClick()
+    const lines = (await blob.text()).split('\r\n').map(line => line.split(','))
+    assert.deepEqual(lines[0].slice(0, 8), ['EmployeeCode', 'EmployeeName', 'EmployeeId', 'Department', 'WorkLocationId', 'WorkLocation', 'State', '2026-10-01'])
+    assert.deepEqual(lines.slice(1).map(cells => cells.slice(4, 7)), [['10', 'Shared name', 'Delhi'], ['20', 'Shared name', ''], ['30', '', '']])
+    assert.equal(lines[0].length, 38); assert.equal(clicked, 1); assert.equal(view.saves.length, 0)
+  } finally { view.close(); globalThis.document = originalDocument; URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke }
 })

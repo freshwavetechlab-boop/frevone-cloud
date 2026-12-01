@@ -42,7 +42,7 @@ public sealed partial class CommunicationRepository
         var defaults=MailboxDraftDefaults(request.Mode,source,smtp.FromEmail);
         var normalized=NormalizeMailboxDraft(new(){To=request.To??defaults.To,Cc=request.Cc??defaults.Cc,Bcc=request.Bcc??defaults.Bcc,Subject=request.Subject??defaults.Subject,Body=request.Body??defaults.Body},false);
         await using var tx=await db.BeginTransactionAsync();
-        long? threadId=null;if(source is not null&&request.Mode!="Forward")threadId=await db.ExecuteScalarAsync<long?>("SELECT Id FROM communication_mailbox_threads WHERE ThreadKey=@Key",new{Key=source.ThreadKey},tx);
+        long? threadId=null;if(source is not null&&request.Mode!="Forward")threadId=await ResolveSourceMailboxThreadAsync(db,tx,source);
         var id=await db.ExecuteScalarAsync<long>("INSERT INTO employee_communication_drafts(ClientId,Channel,Status,CreatedByUserId) VALUES(@Client,'Email','Draft',@Actor);SELECT LAST_INSERT_ID();",new{Client=scope?.ClientId??0,Actor=user.Id},tx);
         await db.ExecuteAsync("""
 INSERT INTO communication_mailbox_drafts(Id,ActorUserId,ClientId,ContextType,ContextId,ContextCandidateId,Mode,SourceKind,SourceId,ThreadId,ToJson,CcJson,BccJson,Subject,BodyHtml)
@@ -63,7 +63,10 @@ VALUES(@Id,@Actor,@Client,@ContextType,@ContextId,@Candidate,@Mode,@SourceKind,@
         var sourceBody=string.IsNullOrWhiteSpace(source.Body)||source.Body==source.BodyText
             ?IncomingMailContent.PlainTextHtml(source.BodyText):IncomingMailContent.SafeHtml(source.Body);
         var quote=$"<p></p><hr><p>From: {WebUtility.HtmlEncode(source.FromAddress)}<br>Date: {source.DateUtc:O}<br>Subject: {WebUtility.HtmlEncode(source.Subject)}<br>To: {WebUtility.HtmlEncode(string.Join(", ",source.ToAddresses))}</p><blockquote>{sourceBody}</blockquote>";
-        return new(){To=mode=="Forward"?[]:replyTo,Cc=cc,Bcc=[],Subject=subject,Body=quote};
+        // A reply starts with the author's own text. Its source remains linked by
+        // SourceKind/SourceId/ThreadId and is displayed read-only in the mailbox.
+        // Forwarding still includes the original message and its attachments.
+        return new(){To=mode=="Forward"?[]:replyTo,Cc=cc,Bcc=[],Subject=subject,Body=mode=="Forward"?quote:""};
     }
 
     internal static SaveCommunicationMailboxDraft NormalizeMailboxDraft(SaveCommunicationMailboxDraft request,bool sending)
@@ -147,7 +150,11 @@ VALUES(@Id,@Actor,@Client,@ContextType,@ContextId,@Candidate,@Mode,@SourceKind,@
         var fingerprint=MailCompositionHash(new{Draft=id,row.Revision,Content=content,Attachments=attachments,Source=row.SourceKind,row.SourceId,row.Mode});
         var alreadyUsed=await db.ExecuteScalarAsync<long?>("SELECT Id FROM communication_mailbox_drafts WHERE ActorUserId=@Actor AND SendRequestId=@Request",new{Actor=user.Id,Request=requestId.ToString("N")},tx);
         if(alreadyUsed.HasValue)throw new InvalidOperationException("This send request ID belongs to another draft.");
-        var threadId=row.ThreadId??await db.ExecuteScalarAsync<long>("INSERT INTO communication_mailbox_threads(ThreadKey,Subject) VALUES(@Key,@Subject);SELECT LAST_INSERT_ID();",new{Key="mail:"+Guid.NewGuid().ToString("N"),content.Subject},tx);
+        // Legacy drafts can predate a persisted thread index. Follow the re-authorized
+        // source's canonical key so the sent reply stays beside its original mail.
+        var threadId=source is not null&&(row.Mode is "Reply" or "ReplyAll")
+            ?await ResolveSourceMailboxThreadAsync(db,tx,source)
+            :row.ThreadId??await db.ExecuteScalarAsync<long>("INSERT INTO communication_mailbox_threads(ThreadKey,Subject) VALUES(@Key,@Subject);SELECT LAST_INSERT_ID();",new{Key="mail:"+Guid.NewGuid().ToString("N"),content.Subject},tx);
         var queueId=await db.ExecuteScalarAsync<long>("""
 INSERT INTO notification_queue(RuleId,EventCode,ResourceType,ResourceId,ClientId,ToJson,CcJson,BccJson,Subject,BodyHtml,Status)
 VALUES(NULL,@Event,'CommunicationMailboxDraft',@Resource,@Client,@To,@Cc,@Bcc,@Subject,@Body,'Pending');SELECT LAST_INSERT_ID();
@@ -166,6 +173,9 @@ VALUES(NULL,@Event,'CommunicationMailboxDraft',@Resource,@Client,@To,@Cc,@Bcc,@S
         await db.ExecuteAsync("UPDATE communication_mailbox_drafts SET ThreadId=@Thread,SentQueueId=@Queue,SendRequestId=@Request,SendFingerprint=@Fingerprint WHERE Id=@Id;UPDATE employee_communication_drafts SET Status='Consumed',ConsumedAtUtc=UTC_TIMESTAMP(),UpdatedAtUtc=UTC_TIMESTAMP() WHERE Id=@Id",new{Thread=threadId,Queue=queueId,Request=requestId.ToString("N"),Fingerprint=fingerprint,Id=id},tx);
         await tx.CommitAsync();return new(queueId,conversation,id,"Queued");
     }
+
+    private static Task<long> ResolveSourceMailboxThreadAsync(MySqlConnection db,MySqlTransaction tx,CommunicationMailboxMessage source)=>
+        db.ExecuteScalarAsync<long>("INSERT INTO communication_mailbox_threads(ThreadKey,Subject) VALUES(@Key,@Subject) ON DUPLICATE KEY UPDATE Id=LAST_INSERT_ID(Id);SELECT LAST_INSERT_ID();",new{Key=source.ThreadKey,source.Subject},tx);
 
     private static async Task<long> RecordMailboxOutgoingAsync(MySqlConnection db,MySqlTransaction tx,CommunicationMailboxScope? scope,long threadId,long queueId,int actor,SaveCommunicationMailboxDraft content,List<long> attachments)
     {

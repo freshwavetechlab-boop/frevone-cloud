@@ -21,4 +21,13 @@ export function mailMessageForConversation(message: MailMessageDetail): Communic
     fromAddress: message.fromAddress, toAddresses: message.toAddresses, ccAddresses: message.ccAddresses, bccAddresses: message.bccAddresses,
     attachments: message.attachments.map(file => ({ ...file, messageId: file.messageId || message.id, entityAttachmentId: file.entityAttachmentId || file.id, contentType: file.contentType || 'application/octet-stream' })) }
 }
+// Keep the selected message even when a partial thread response omits it.
+// Use source + ID because inbound and outbound records have separate ID sequences.
+export function mailConversationNewestFirst(messages: MailMessageDetail[], selected: MailMessageDetail): MailMessageDetail[] {
+  const unique = new Map(messages.map(message => [`${message.source}:${message.id}`, message]))
+  unique.set(`${selected.source}:${selected.id}`, selected)
+  return [...unique.values()].map((message, index) => ({ message, index, time: Date.parse(message.dateUtc) || 0 }))
+    .sort((left, right) => right.time - left.time || left.index - right.index)
+    .map(item => item.message)
+}
 export const escapeMailText = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!)
