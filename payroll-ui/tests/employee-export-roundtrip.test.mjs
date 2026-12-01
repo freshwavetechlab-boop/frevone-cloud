@@ -86,6 +86,10 @@ test('complete export → real XLSX parser → mapping → actual employee revie
       const moduleUrl = 'data:text/javascript;base64,' + Buffer.from(parserCode).toString('base64')
       const parse = async file => page.evaluate(async ({ moduleUrl, bytes }) => (await import(moduleUrl)).parseImportPreviewSheets(new File([new Uint8Array(bytes)], 'employee.xlsx')),
         { moduleUrl, bytes: [...new Uint8Array(await file.arrayBuffer())] })
+      const { prepareEmployeeTemplateUpload } = load('../src/utils/employeeTemplateDownload.ts', {
+        './employeeFields': fields, './employeeSalaryImport': salaryImport, './employeeSalaryTemplate': templates, './salaryTemplateContext': context,
+        './salaryTemplateInput': input, './salary': {}, './payrollFormulaWorkbook': {}, './importPreview': { parseImportPreviewSheets: parse }, './xlsx': xlsx,
+      })
       const pipeline = pagePreview(parse), original = structuredClone(employee)
       fields.exportCompleteEmployees([employee], fields.emptyEmployeeFields, [], [], [template], components)
       const baseline = structuredClone(downloaded), exported = (await parse(fileOf(downloaded)))[0]
@@ -95,12 +99,12 @@ test('complete export → real XLSX parser → mapping → actual employee revie
       assert.equal(exported.headers.some(header => header.includes('SALARY_INPUT:5')), false, 'derived PF is not an employee input')
       assert.equal(exported.headers.includes('Salary Json'), false)
 
-      await t.test('HRMS template route retains row template ID, reviewed date, corrected Basic/CTC and unchanged zero', async () => {
+      await t.test('HRMS template route converts a legacy date and retains template ID, corrected Basic/CTC and explicit zero', async () => {
         const edited = structuredClone(baseline), [headers, row] = edited[0].rows
         row[column(headers, 'SALARY_INPUT:1')] = '14000'
         row[headers.indexOf('Monthly CTC')] = '26000'; row[headers.indexOf('Annual CTC')] = ''
-        row[headers.indexOf('Salary Effective From')] = '2030-01-01'
-        const reviewed = await pipeline.parseEmployeePreviewData(fileOf(edited), 'update')
+        headers.push('Salary Effective From'); row.push('2030-01-01')
+        const reviewed = await pipeline.parseEmployeePreviewData(await prepareEmployeeTemplateUpload(fileOf(edited)), 'update')
         assert.deepEqual(reviewed.issues, []); assert.equal(reviewed.sheets.length, 1)
         const payload = pipeline.employeePreviewFile(reviewed, reviewed.sourceSheets, 'employee.xlsx')
         const [sheet] = await parse(payload), values = rowObject(sheet)
@@ -110,11 +114,12 @@ test('complete export → real XLSX parser → mapping → actual employee revie
         assert.equal(values[sheet.headers[column(sheet.headers, 'SALARY_INPUT:3')]], '0')
         assert.equal(values[sheet.headers[column(sheet.headers, 'SALARY_INPUT:4')]], '123.4567')
         assert.equal(values[sheet.headers[column(sheet.headers, 'SALARY_INPUT:6')]], '')
-        assert.equal(values['Salary Template Id'], '81'); assert.equal(values['Salary Effective From'], '2030-01-01')
+        assert.equal(values['Salary Template Id'], '81'); assert.equal(values['Salary Apply Mode'], 'Recurring')
+        assert.equal(sheet.headers.includes('Salary Effective From'), false)
         assert.equal(values['Employee ID'], '15'); assert.equal(values['Employee Code'], employee.employeeCode)
         assert.equal((await parse(payload)).find(sheet => sheet.name === 'References').rows[0][3], employee.salaryJson)
       })
-      await t.test('mapped route uses selected reviewed template/date and derives monthly CTC from annual without backup JSON conflict', async () => {
+      await t.test('mapped route uses the selected template for recurring Basic Pay and derives monthly CTC from annual', async () => {
         const source = structuredClone(exported)
         source.rows[0][column(source.headers, 'SALARY_INPUT:1')] = '15000'
         source.rows[0][source.headers.indexOf('Annual CTC')] = '360000'; source.rows[0][source.headers.indexOf('Monthly CTC')] = ''
@@ -124,22 +129,23 @@ test('complete export → real XLSX parser → mapping → actual employee revie
         assert.equal(mapped['SALARY_INPUT:1'], column(source.headers, 'SALARY_INPUT:1'))
         assert.equal(mapped.SalaryJson, undefined); assert.equal(mapped.SalaryTemplateId, undefined)
         const prepared = mapping.prepareMappedBulkImport(fileOf(baseline), source, definition, mapped,
-          { operation: 'update', employeeSalaryContext: { templateId: '81', effectiveFrom: '2030-02-01' } })
+          { operation: 'update', employeeSalaryContext: { templateId: '81' } })
         const reviewed = await pipeline.parseEmployeePreviewData(prepared.file, 'update')
         assert.deepEqual(reviewed.issues, [])
         const values = rowObject((await parse(pipeline.employeePreviewFile(reviewed, reviewed.sourceSheets, 'mapped.xlsx')))[0])
         assert.equal(values['Annual CTC'], '360000'); assert.equal(values['Monthly CTC'], '30000')
-        assert.equal(values['Salary Template Id'], '81'); assert.equal(values['Salary Effective From'], '2030-02-01')
+        assert.equal(values['Salary Template Id'], '81'); assert.equal(values['Salary Apply Mode'], 'Recurring')
+        assert.equal(values['Salary Effective From'], undefined)
         assert.equal(values['BASIC · Monthly amount [SALARY_INPUT:1]'], '15000')
         assert.equal(values['PHONE · Monthly amount [SALARY_INPUT:3]'], '0')
         assert.equal(values['MISSING · Monthly amount [SALARY_INPUT:6]'], '')
       })
-      await t.test('stale conflicting CTC counterpart and missing effective date remain review blockers', async () => {
+      await t.test('a stale conflicting CTC counterpart remains a review blocker in recurring mode', async () => {
         const edited = structuredClone(baseline), [headers, row] = edited[0].rows
         row[headers.indexOf('Monthly CTC')] = '26000'
-        const reviewed = await pipeline.parseEmployeePreviewData(fileOf(edited), 'update')
+        const reviewed = await pipeline.parseEmployeePreviewData(await prepareEmployeeTemplateUpload(fileOf(edited)), 'update')
         assert.ok(reviewed.issues.some(issue => issue.column === 'Monthly CTC'))
-        assert.ok(reviewed.issues.some(issue => issue.column === 'Salary Effective From'))
+        assert.ok(!reviewed.issues.some(issue => issue.column === 'Salary Effective From'))
       })
       assert.deepEqual(employee, original); assert.deepEqual(downloaded, baseline); assert.deepEqual(requests, [])
     } finally { await browser.close() }

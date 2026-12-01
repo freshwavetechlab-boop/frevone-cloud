@@ -1,5 +1,5 @@
 import type { AuditLog, AuthPermission, AuthRole, AuthUser, Client, Employee, EmployeeLoginProvisionPreview, EmployeeLoginProvisionResponse, WorkLocation } from '../types/payroll'
-import { deleteJson, getJson, postJson } from './apiClient'
+import { deleteJson, getJson, postJson, type ApiOptions } from './apiClient'
 
 export const loadSecurityData = async () => {
   const [users, roles, permissions, auditLogs, clients, employees, workLocations] = await Promise.all([
@@ -15,12 +15,12 @@ export const loadSecurityData = async () => {
   return { users, roles, permissions, auditLogs, clients, employees, workLocations }
 }
 
-export async function saveSecurityUser(body: unknown, clientAccessRequired = false) {
+export async function saveSecurityUser(body: unknown, clientAccessRequired = false, options: ApiOptions = {}) {
   const selected = typeof body === 'object' && body !== null && 'clientAccessMode' in body && body.clientAccessMode === 'Selected'
   // The distinct endpoint makes an older API fail closed instead of ignoring
   // new scope fields and interpreting a null ClientId as All clients.
   const path = clientAccessRequired || selected ? '/api/security/users/client-access' : '/api/security/users'
-  const response = await postJson(path, body, null)
+  const response = await postJson(path, body, null, options)
   return { ok: response.ok, error: response.error }
 }
 

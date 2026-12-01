@@ -9,23 +9,11 @@ import { configureGoogleDrive, connectGoogleDrive, deleteAttachmentStorageServer
 import { apiUrl } from '../services/apiClient'
 import type { AttachmentAttribute, AttachmentFieldConfiguration, AttachmentStorageServer, AttachmentStorageType, AttachmentTargetOption, Client, EntityAttachment, GoogleDriveSetup } from '../types/payroll'
 import { attachmentTargetLabel } from '../utils/attachmentConfigurationLabel'
+import { defaultAttachmentAttribute as attribute0, defaultAttachmentConfiguration as configuration0 } from '../utils/attachmentDefaults'
 import './AttachmentSettings.css'
 
 type DrawerMode = 'attribute' | 'configuration' | 'storage' | null
 
-const attribute0: AttachmentAttribute = {
-  id: 0, clientId: 0, clientName: 'Global', attributeCode: '', attributeName: '', description: '', dataClassification: 'Internal',
-  requiresDocumentNumber: false, requiresIssueDate: false, requiresExpiryDate: false, isActive: true
-}
-const configuration0: AttachmentFieldConfiguration = {
-  id: 0, clientId: 0, clientName: 'Global', attachmentAttributeId: 0, attributeCode: '', attributeName: '', dataClassification: 'Internal',
-  requiresDocumentNumber: false, requiresIssueDate: false, requiresExpiryDate: false, moduleCode: 'EMPLOYEE',
-  formCode: 'EMPLOYEE_CREATE_EDIT', sectionCode: 'DOCUMENTS', fieldKey: '', fieldLabel: '', helpText: '', isRequired: false,
-  allowMultiple: false, minimumFileCount: 0, maximumFileCount: 1, allowedExtensionsJson: '["pdf","jpg","jpeg","png"]',
-  allowedMimeTypesJson: '["application/pdf","image/jpeg","image/png"]', maximumFileSizeBytes: 5 * 1024 * 1024, maximumTotalSizeBytes: null,
-  ownerCanView: true, ownerCanUpload: false, ownerCanReplace: false, ownerCanDelete: false, requiresVerification: false,
-  versioningEnabled: true, requirementScope: 'NewEntitiesOnly', displayOrder: 100, effectiveFromUtc: null, effectiveUntilUtc: null, isActive: true
-}
 const storage0: AttachmentStorageServer = {
   id: 0, serverCode: '', serverName: '', accountLabel: '', storageType: 'LocalFileSystem', basePath: '', serviceUrl: '', credential: '', hasCredential: false,
   isReadEnabled: true, isWriteEnabled: true, isDefaultWriteServer: false, priority: 100, maximumCapacityBytes: null,

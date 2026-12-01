@@ -27,6 +27,8 @@ public class Employee
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool UsesDatedSalaryInputs { get; internal set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? RecurringSalaryRevision { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public EmployeeBulkTemplateAssignment? LatestBulkSalaryAssignment { get; internal set; }
     public decimal AnnualCtc { get; set; }
     public string SalaryJson { get; set; } = "{}";

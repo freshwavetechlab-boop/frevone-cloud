@@ -13,6 +13,8 @@
 
 /* Keep primary actions readable without changing buttons outside bulk upload. */
 .smart-bulk-suggestion-status{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:0 0 auto;border:1px solid #ddd6fe;border-radius:9px;background:#faf8ff;padding:8px 11px;color:#4c3b83}.smart-bulk-suggestion-status>div{display:grid;gap:3px;min-width:0}.smart-bulk-suggestion-status span{font-size:.69rem;font-weight:700;line-height:1.45;overflow-wrap:anywhere}.smart-bulk-suggestion-status small{color:#7b7491;font-size:.61rem;line-height:1.4}.smart-bulk-preview-suggested-tag{max-width:100%;width:max-content;margin:0!important;font-size:.56rem!important;line-height:19px!important}.smart-bulk-pair>em{border-radius:5px;background:#ede9fe;padding:2px 5px;color:#6d28d9;font-size:.56rem;font-style:normal}.smart-bulk-source-preview-help>.ant-space{flex-shrink:0;justify-content:flex-end}.smart-bulk-suggestion-status>.ant-btn{flex-shrink:0}@media(max-width:760px){.smart-bulk-suggestion-status{align-items:flex-start;flex-direction:column}.smart-bulk-source-preview-help>.ant-space{justify-content:flex-start}}
+@media (min-width: 1001px) { .smart-bulk-mode-tabs.has-payroll { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.smart-bulk-mode-tabs.has-payroll > button small { white-space: normal; }
 
 .smart-bulk-drawer .ant-btn-primary,
 .smart-bulk-source-preview-modal .ant-btn-primary {

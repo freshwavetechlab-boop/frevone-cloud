@@ -12,7 +12,7 @@ export default function BulkUploadProgressModal(p: { open: boolean; title: strin
   const labels = { total: 'Total', completed: 'Completed', inserted: 'Inserted', updated: 'Updated', saved: 'Saved', ...p.labels }
   const canClose = done || failed || Boolean(p.background)
   return <Modal open={p.open} title={p.title} footer={<Button disabled={!canClose} onClick={p.onClose}>{p.background && !done && !failed ? 'Run in background' : 'Close'}</Button>} onCancel={canClose ? p.onClose : undefined} closable={canClose} maskClosable={canClose} keyboard={canClose}>
-    <Space data-testid="bulk-upload-progress" data-state={p.state} direction="vertical" size="middle" style={{ width: '100%' }}>
+    <Space data-testid="bulk-upload-progress" data-state={p.state} data-bulk-upload-progress-active={p.open ? '' : undefined} direction="vertical" size="middle" style={{ width: '100%' }}>
       <Progress percent={p.percent} status={failed ? 'exception' : done ? 'success' : 'active'} />
       {p.stage && <Tag color={failed ? 'red' : done ? 'green' : 'processing'}>{p.stage}</Tag>}
       <Space wrap>

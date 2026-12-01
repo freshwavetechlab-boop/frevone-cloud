@@ -10,13 +10,18 @@ public partial class EmployeeRepository
     private static async Task ApplyDirectoryTemplateLabelsAsync(MySqlConnection db, List<Employee> employees, int? clientId)
     {
         if (employees.Count == 0) return;
-        var policies = await ReadTemplatePoliciesAsync(db, clientId, employees.Select(employee => employee.Id).ToArray());
+        var employeeIds = employees.Select(employee => employee.Id).ToArray();
+        var policies = await ReadTemplatePoliciesAsync(db, clientId, employeeIds);
+        var recurring = await ReadRecurringSalaryAsync(db, null, clientId, employeeIds);
         foreach (var employee in employees)
+        {
             if (policies.TryGetValue(employee.Id, out var template))
             {
                 employee.SalaryStructureId = template;
                 employee.SalaryTemplatePolicyId = template;
             }
+            if (recurring.TryGetValue(employee.Id, out var salary)) ApplyRecurringSalaryView(employee, salary, template);
+        }
         // A template assigned for a past window can differ from the one effective today.
         // The audit sequence also picks up assignments made in-place on older Basic Pay rows.
         var latest = (await db.QueryAsync<ClosedSalaryHistoryRow>(@"SELECT h.EmployeeId,h.SalaryStructureId,h.EffectiveFrom,h.EffectiveTo

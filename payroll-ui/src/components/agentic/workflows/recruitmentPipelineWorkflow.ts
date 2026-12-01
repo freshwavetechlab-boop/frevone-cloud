@@ -4,6 +4,7 @@ import { getJsonResult } from '../../../services/apiClient'
 import { createSimilarRecruitmentPipeline, normalizeRecruitmentOrchestrationLookups, saveRecruitmentPipelineConfiguration } from '../../../services/recruitmentOrchestrationService'
 import { validateRecruitmentPipelineConfiguration, recruitmentPipelineStageTypePatch } from '../../../utils/recruitmentPipelineValidation'
 import { pipelineOwnershipLegend } from '../../../utils/recruitmentPipelineOwnership'
+import { blankRecruitmentPipelineVersion, recruitmentPipelineIdentity, standardRecruitmentHiringFlow } from '../../../utils/recruitmentPipelineDefaults'
 import type { AuthRole, AuthUser } from '../../../types/payroll'
 import type { RecruitmentOrchestrationLookups, RecruitmentPipelineDefinition, RecruitmentPipelineDetail, RecruitmentPipelineStage,
   RecruitmentPipelineVersion, RecruitmentPipelineTransition, RecruitmentPipelineTransitionRule, RecruitmentPipelineStageAction,
@@ -11,6 +12,8 @@ import type { RecruitmentOrchestrationLookups, RecruitmentPipelineDefinition, Re
   RecruitmentStageDefaultPanelMember, RecruitmentInterviewStageCompetency } from '../../../types/recruitmentOrchestration'
 
 type Choice = { value: string | number; label: string; description?: string }
+export type PipelineWorkflowDraft = { definition: RecruitmentPipelineDefinition; version: RecruitmentPipelineVersion }
+type PipelineWorkflowOptions = { pipelineOnly?: boolean; clientName?: string; initialDraft?: PipelineWorkflowDraft; onDraft?: (draft: PipelineWorkflowDraft) => void; onSaved?: (draft: PipelineWorkflowDraft) => void }
 const stageTypes = ['Screening', 'ATS', 'ExternalForm', 'Documents', 'Interview', 'HR', 'Approval', 'PreOnboarding', 'Offer', 'Joining', 'Rejected', 'Withdrawn', 'Completed']
 const ruleTypes = ['ATS_SCORE', 'RESUME_REQUIRED', 'MANDATORY_DOCUMENTS_COMPLETE', 'OFFER_ACCEPTED', 'INTERVIEW_RESULT', 'INTERVIEW_SCORE', 'PANEL_FEEDBACK_COMPLETE']
 const documentTypes = ['WORK_ORDER', 'JD_ANNEXURE', 'MOM', 'SIGNED_MOM', 'SCORE_ANNEXURE', 'HR_PROPOSAL', 'JOINING_INTIMATION', 'CANDIDATE_PACK']
@@ -81,13 +84,13 @@ async function collection<T extends { id: number }>(ctx: InlineWorkflowContext, 
   }
 }
 
-export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext): Promise<InlineWorkflowResult> {
+export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext, options: PipelineWorkflowOptions = {}): Promise<InlineWorkflowResult> {
   if (!ctx.permissions.some(value => ['settings.manage', 'recruitment.manage', 'recruitment.configuration.manage'].includes(value))) throw new Error('Pipeline configuration access is required.')
   if (!ctx.clientId || ctx.context.clientId !== ctx.clientId) throw new Error('Select the client before configuring its hiring process.')
   let temporary = -1
   const id = () => temporary--
   const definitions = (await read<RecruitmentPipelineDefinition[]>(ctx, 'Checking saved client processes…', `/api/recruitment-orchestration/pipelines?clientId=${ctx.clientId}`)).filter(row => row.clientId === ctx.clientId)
-  const mode = await choose<string | number>(ctx, 'Would you like to create a custom process or edit a saved process?', [
+  const mode = options.pipelineOnly ? options.initialDraft?.definition.id || ctx.context.pipelineDefinitionId || 'new' : await choose<string | number>(ctx, 'Would you like to create a custom process or edit a saved process?', [
     { value: 'new', label: 'Create a custom process' }, { value: 'copy', label: 'Copy a saved process, then customize it' },
     ...definitions.map(row => ({ value: row.id, label: `Edit ${row.pipelineName}` })),
   ], definitions.some(row => row.id === ctx.context.pipelineDefinitionId) ? ctx.context.pipelineDefinitionId : 'new')
@@ -95,7 +98,12 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
   let version: RecruitmentPipelineVersion = { id: 0, pipelineDefinitionId: 0, versionNumber: 1, status: 'Draft', scopeType: 'Hybrid', slaMode: 'StageEntry', overallSlaMinutes: 0, stages: [], transitions: [], allRejectedRollback: { enabled: false, targetStageCode: '' } }
   let expectedConfigurationHash: string | undefined
   let fresh = mode === 'new'
-  if (typeof mode === 'number') {
+  if (options.pipelineOnly && options.initialDraft) {
+    definition = copy(options.initialDraft.definition); version = copy(options.initialDraft.version)
+    if (definition.clientId !== ctx.clientId) throw new Error('This pipeline draft belongs to another client.')
+    expectedConfigurationHash = version.configurationHash
+    fresh = !definition.id
+  } else if (typeof mode === 'number') {
     const detail = await read<RecruitmentPipelineDetail>(ctx, 'Loading the saved process…', `/api/recruitment-orchestration/pipelines/${mode}`)
     if (detail.definition.clientId !== ctx.clientId) throw new Error('This process does not belong to the selected client.')
     definition = copy(detail.definition)
@@ -133,8 +141,19 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
       if (await choose(ctx, 'Retry the copy with the same reviewed details?', [{ value: 'retry', label: 'Retry explicitly' }, { value: 'cancel', label: 'Keep answers and return' }]) !== 'retry') throw new InlineWorkflowCancelled()
     }
   }
+  if (options.pipelineOnly && fresh && !options.initialDraft) {
+    definition = { ...definition, clientName: options.clientName || '', ...recruitmentPipelineIdentity(ctx.clientId, options.clientName || '', definitions) }
+    version = blankRecruitmentPipelineVersion(0)
+  }
   if (version.pipelineDefinitionId && version.pipelineDefinitionId !== definition.id) throw new Error('The saved version does not belong to this process.')
-  const lookups = normalizeRecruitmentOrchestrationLookups(await read<RecruitmentOrchestrationLookups>(ctx, 'Loading existing forms, documents, workflows and templates…', `/api/recruitment-orchestration/lookups?clientId=${ctx.clientId}`), ctx.clientId)
+  if (options.pipelineOnly) options.onDraft?.(copy({ definition, version }))
+  let lookups: RecruitmentOrchestrationLookups = { lookupSources: [], attachmentConfigurations: [], attachmentFieldConfigurations: [], workflows: [], forms: [], positions: [], atsProfiles: [] }, lookupsLoaded = false
+  const loadMappings = async () => {
+    if (lookupsLoaded) return
+    lookups = normalizeRecruitmentOrchestrationLookups(await read<RecruitmentOrchestrationLookups>(ctx, 'Loading existing forms, documents, workflows and templates…', `/api/recruitment-orchestration/lookups?clientId=${ctx.clientId}`), ctx.clientId)
+    lookupsLoaded = true
+  }
+  if (!options.pipelineOnly) await loadMappings()
   let security: { users: AuthUser[]; roles: AuthRole[] } | null = null
   const securityOptions = async () => {
     if (security) return security
@@ -193,7 +212,7 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
   }
   const editStage = async (source: RecruitmentPipelineStage): Promise<RecruitmentPipelineStage> => {
     const stage = copy(source), prefix = () => stage.stageName
-    const suggestions = standardStageSuggestions[version.scopeType || 'Application']
+    const suggestions = options.pipelineOnly ? standardRecruitmentHiringFlow(0, version.scopeType || 'Hybrid').stages.map(row => ({ name: row.stageName, type: row.stageType, reference: row.stageCode })) : standardStageSuggestions[version.scopeType || 'Application']
     const savedName = stage.id > 0 || !/^Stage \d+$/.test(stage.stageName) ? stage.stageName : ''
     const name = await ctx.ask<string>({ kind: 'choice', title: 'Which name should this hiring stage use?', description: 'Choose a familiar step from the existing standard hiring process, keep its saved name, or enter your own. You can review its purpose next.', choices: [
       ...(savedName && !suggestions.some(row => row.name === savedName) ? [{ value: savedName, label: `Keep current name · ${savedName}` }] : []),
@@ -345,10 +364,11 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
   }
   const editSections = async (initial = false) => {
     const sections = initial ? ['definition', 'sla', 'stages', 'transitions'] : await multi<string>(ctx, 'Which parts of this process would you like to edit?', choices(['definition', 'sla', 'stages', 'transitions', 'rollback']), [])
+    if (options.pipelineOnly && sections.length) await loadMappings()
     if (sections.includes('definition')) {
       definition.pipelineName = await text(ctx, 'What is the hiring process name?', definition.pipelineName, true, 180)
-      definition.pipelineCode = normalizeCode(await text(ctx, 'What code identifies this process?', definition.pipelineCode || normalizeCode(definition.pipelineName), true, 100))
-      definition.description = await text(ctx, 'How would you describe this process?', definition.description, false, 4000)
+      definition.pipelineCode = normalizeCode(await text(ctx, 'What code identifies this process?', definition.pipelineCode || normalizeCode(definition.pipelineName), true, options.pipelineOnly ? 80 : 100))
+      definition.description = await text(ctx, 'How would you describe this process?', definition.description, false, options.pipelineOnly ? 1000 : 4000)
       definition.isActive = await yes(ctx, 'Is this process active for the client?', definition.isActive)
     }
     if (sections.includes('sla')) {
@@ -387,7 +407,13 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
       }
     }
   }
-  await editSections(fresh)
+  if (options.pipelineOnly) {
+    const choice = await choose(ctx, fresh ? 'How would you like to configure this pipeline?' : 'Keep this pipeline or customize it?', [
+      { value: 'default', label: fresh ? 'Use default pipeline' : 'Keep current configuration', description: version.stages.map(row => row.stageName).join(' · ') },
+      { value: 'custom', label: 'Customize pipeline' },
+    ], 'default')
+    if (choice === 'custom') await editSections()
+  } else await editSections(fresh)
   fresh = false
   for (;;) {
     const validation = validateRecruitmentPipelineConfiguration(definition, version)
@@ -397,11 +423,20 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
       version.acknowledgeCloneWarnings = await yes(ctx, 'Have you reviewed the copied forms, workflows, users and client mappings?', false)
       if (!version.acknowledgeCloneWarnings) { await editSections(); continue }
     }
-    const review = await ctx.ask<string>({ kind: 'review', title: 'Review the full hiring process before applying it', description: 'Review the stages, SLA, access, document, interview, offer and transition settings. Your current answers stay in this conversation if saving fails.', rows: [
+    const technicalRows = [
       { label: 'Process', value: { name: definition.pipelineName, code: definition.pipelineCode, clientId: definition.clientId, description: definition.description, active: definition.isActive } },
       { label: 'Scope and SLA', value: { scope: version.scopeType, mode: version.slaMode, overallDays: (version.overallSlaMinutes || 0) / 1440, rollback: version.allRejectedRollback } },
       ...version.stages.map(row => ({ label: `Stage ${row.displayOrder} · ${row.stageName}`, value: row })), ...version.transitions.map(row => ({ label: `Transition · ${row.actionLabel}`, value: row })),
-    ] })
+    ]
+    const review = await ctx.ask<string>({ kind: 'review', title: options.pipelineOnly ? 'Save this pipeline?' : 'Review the full hiring process before applying it',
+      description: options.pipelineOnly ? 'Only this pipeline configuration will be saved. Existing hiring records and the main setup agent are unchanged.' : 'Review the stages, SLA, access, document, interview, offer and transition settings. Your current answers stay in this conversation if saving fails.',
+      choices: options.pipelineOnly ? [{ value: 'confirm', label: 'Save pipeline' }, { value: 'edit', label: 'Customize pipeline' }] : undefined,
+      rows: options.pipelineOnly ? [
+        { label: 'Pipeline name', value: definition.pipelineName }, { label: 'Pipeline code', value: definition.pipelineCode },
+        { label: 'Stages', value: version.stages.filter(row => !['Rejected', 'Withdrawn'].includes(row.stageType)).map(row => row.stageName).join(' → ') },
+        ...version.transitions.filter(row => row.isActive).map(row => ({ label: row.actionLabel, value: `${version.stages.find(stage => stage.id === row.fromStageId)?.stageName} → ${version.stages.find(stage => stage.id === row.toStageId)?.stageName}${row.requiresReason ? ' · Reason required' : ''}` })),
+        { label: 'Completes the candidate journey', value: version.stages.filter(row => row.isTerminal && row.cardScope === 'Application').map(row => row.stageName).join(', ') },
+      ] : technicalRows, technicalRows: options.pipelineOnly ? technicalRows : undefined })
     if (review !== 'confirm') { await editSections(); continue }
     for (;;) {
       if (!ctx.alive()) throw new InlineWorkflowCancelled()
@@ -414,6 +449,7 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
       if (response.ok && response.data) {
         const saved = response.data
         if (saved.definition.clientId !== ctx.clientId || saved.version.pipelineDefinitionId !== saved.definition.id) throw new Error('The returned process scope could not be verified. Check its saved records before retrying.')
+        options.onSaved?.({ definition: saved.definition, version: saved.version })
         return { message: `${saved.definition.pipelineName} saved (${saved.version.status}).`, patch: { pipelineDefinitionId: saved.definition.id, pipelineVersionId: saved.version.id }, pending: saved.version.status !== 'Published' }
       }
       ctx.say(response.error || 'The process could not be saved. Your reviewed answers are retained.', 'error')

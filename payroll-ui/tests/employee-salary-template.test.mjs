@@ -77,7 +77,7 @@ function harness(overrides = {}) {
     employee: sample(), setup: { salaryStructures: [foreign], salaryComponents: [] }, salaryOverrides: {}, chosenStructure: undefined,
     employee0: { ...sample(), id: 0, clientId: 0, employeeCode: '', annualCtc: 0, salaryJson: '{}', salaryComponents: {} },
     editorGeneration: { current: 0 }, currentClientFilter: { current: 55 }, clientFilter: 55,
-    rosterRef: { current: [] }, editorRosterTemplate: { current: '' }, updatedAssignment: undefined,
+    rosterRef: { current: [] }, editorRosterTemplate: { current: '' }, updatedSalary: undefined,
     dataScope: 'test', currentDataScope: { current: 'test' }, saveInFlight: { current: false },
     editedCode: false, editKind: 'none', setSavingEmployee() {}, notifyEmployeeMasterSaved() {},
     setSavedEmployee: value => { context.savedEmployee = value }, setSaveError: value => { context.saveError = value },

@@ -3,6 +3,23 @@
   min-width: 0;
 }
 
+.recruitment-form-builder.candidate-form-list { display:flex; flex:1; flex-direction:column; min-height:0; overflow:hidden; }
+.candidate-form-table { display:flex; flex:1; flex-direction:column; min-height:0; min-width:0; }
+.candidate-form-editor .ant-drawer-body { display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+.candidate-form-editor-content { display:flex; flex:1; flex-direction:column; min-height:0; overflow:hidden; gap:12px; }
+.candidate-form-editor-content > .ant-alert { flex-shrink:0; }
+.candidate-form-editor .candidate-form-editor-content .form-builder-layout { flex:1; height:auto; min-height:0; }
+.recruitment-section-fields-drawer .ant-drawer-body { display:flex; flex-direction:column; gap:16px; min-height:0; overflow:hidden; }
+.section-field-palette { display:flex; flex-wrap:wrap; gap:8px; flex-shrink:0; max-height:35vh; overflow-y:auto; }
+.section-field-edit-list { flex:1; min-height:0; overflow-y:auto; }
+.section-field-edit-row { display:flex; align-items:center; gap:8px; padding:12px 0; border-bottom:1px solid var(--hrms-line,#dbe3ec); }
+.section-field-edit-row > div { flex:1; min-width:0; }
+.section-field-edit-row small { display:block; margin-top:4px; color:var(--hrms-muted,#667085); overflow-wrap:anywhere; }
+
+@media (max-width: 980px) {
+  .candidate-form-editor-content .form-builder-layout { overflow-y:auto; }
+}
+
 .recruitment-viewport .recruitment-form-builder {
   display: flex;
   flex: 1;

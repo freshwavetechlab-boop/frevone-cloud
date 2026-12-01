@@ -1410,6 +1410,8 @@ body.portal-shell-mounted #root>.payroll-app.compact.module-shell.nav-collapsed 
 .bulk-preview-table th.mapped-preview-column{border-top:3px solid var(--preview-map-color);background:color-mix(in srgb,var(--preview-map-color) 8%,#fff)}.bulk-preview-table td.mapped-preview-column:not(.cell-error){background:color-mix(in srgb,var(--preview-map-color) 3.5%,#fff)}.bulk-preview-column-head{display:grid;gap:3px}.bulk-preview-column-head>span{font:inherit}.bulk-preview-column-head>small{max-width:180px;overflow:hidden;border-radius:999px;background:color-mix(in srgb,var(--preview-map-color) 12%,#fff);padding:3px 6px;color:var(--preview-map-color);font-size:.55rem;font-weight:900;text-overflow:ellipsis;text-transform:none;white-space:nowrap}
 .bulk-preview-table tr.has-error td:first-child{background:#fff1f2;color:#be123c;font-weight:900}
 .bulk-preview-table td.cell-error{background:#fee2e2!important;color:#991b1b!important;box-shadow:inset 0 0 0 1px #ef4444}
+.bulk-preview-table tbody tr.has-changes>td:not(.cell-error){background:#fff3b0!important}
+.bulk-preview-salary-period{display:block;max-width:310px;margin-top:5px;color:#8a5a00;font-size:.65rem;white-space:normal}
 .bulk-preview-table td input{width:100%;min-width:90px;border:0;background:transparent;color:inherit;font:inherit;outline:0;padding:0}
 .bulk-preview-table td input:focus{background:#fff;border-radius:5px;box-shadow:0 0 0 2px #8b5cf644;padding:3px 5px;margin:-3px -5px}
 .bulk-preview-row-delete{border:1px solid #fecaca;background:#fff1f2;color:#be123c;border-radius:7px;padding:4px 8px;font-size:.7rem;font-weight:900;cursor:pointer}
@@ -1840,6 +1842,7 @@ body.portal-shell-mounted #root .module-shell .module-content:has(>.dashboard-pa
   height:auto!important;
   min-height:0!important;
 }
+body:has([data-bulk-upload-progress-active]) .app-global-loader{display:none!important}
 .app-global-loader{
   position:fixed!important;
   top:50%!important;

@@ -5,6 +5,7 @@ import EmployeeResignationAction from '../components/EmployeeResignationAction'
 import EmployeeRosterReconciliation from '../components/EmployeeRosterReconciliation'
 import EmployeeLifecycleDialog from '../components/EmployeeLifecycleDialog'
 import EmptySalarySetupCleanup from '../components/EmptySalarySetupCleanup'
+import EmployeeBasicPayHistoryPreview from '../components/EmployeeBasicPayHistoryPreview'
 import TalentAcquisitionEmployeeImport from '../components/TalentAcquisitionEmployeeImport'
 import '../components/EmployeeResignation.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -18,11 +19,10 @@ import { PageHeaderPortal } from '../components/layout/AppPageHeader'
 import { RecruitmentViewContext, useSessionPreference, type RecruitmentView } from '../hooks/useRecruitmentPreferences'
 import { matchesWorkforce, workforceFields, workforceValue } from '../utils/employeeWorkforce'
 import './EmployeeWorkspace.css'
-import { AimOutlined, ApartmentOutlined, DownOutlined, NodeIndexOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons'
+import { AimOutlined, ApartmentOutlined, DownOutlined, NodeIndexOutlined, WalletOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons'
 import { Chk, F, Sel } from '../components/FormPrimitives'
 import BulkUploadPreviewModal, { emptyBulkUploadPreview, type BulkUploadPreviewColumnMeta, type BulkUploadPreviewSheet, type BulkUploadPreviewState } from '../components/BulkUploadPreviewModal'
-import BulkUploadProgressModal, { type BulkUploadState, type BulkUploadSummary } from '../components/BulkUploadProgressModal'
-import EmployeeImportJobProgress, { type TrackedEmployeeJob } from '../components/EmployeeImportJobProgress'
+import EmployeeImportJobProgress, { type EmployeeImportLaunch, type TrackedEmployeeJob } from '../components/EmployeeImportJobProgress'
 import DataTable, { type Column } from '../components/DataTable'
 import SearchSelect, { selectOptions } from '../components/SearchSelect'
 import PayrollScopeSelect, { type PayrollScopeOption } from '../components/PayrollScopeSelect'
@@ -31,7 +31,7 @@ import { useToast } from '../components/ToastProvider'
 import { employee0, setup0 } from '../data/payrollDefaults'
 import { getEmployeeDirectoryClients, getEmployees } from '../services/payrollService'
 import { notifyEmployeeMasterSaved, onEmployeeMasterSaved } from '../services/employeeMasterChanges'
-import { getDropdowns, getEmployeeInfotypes, getEmployeeManagerUsers, getSetup, getWorkLocations, preflightEmployeeImport, processEmployeeAction, saveEmployee as persistEmployee, updateEmployeeCode, startEmployeeImport, type EmployeeImportDecision, type EmployeeImportPreflight } from '../services/settingsService'
+import { getDropdowns, getEmployeeInfotypes, getEmployeeManagerUsers, getSetup, getWorkLocations, getWorkLocationsResult, preflightEmployeeImport, processEmployeeAction, saveEmployee as persistEmployee, updateEmployeeCode, startEmployeeImport, type EmployeeImportDecision, type EmployeeImportPreflight } from '../services/settingsService'
 import type { Client, Component, Drop, Employee, EmployeeActionRequest, EmployeeInfotypeRecord, EmployeePaymentDetails, EmployeePersonalDetails, Setup, Structure, WorkLocation, WorkflowApprover } from '../types/payroll'
 import { calculateSalaryDetails, calculateSalaryJson, calculateSalaryTotals, canOverrideSalaryComponent, hasDailyRateComponents, money } from '../utils/salary'
 import SalaryFieldHelp from '../components/SalaryFieldHelp'
@@ -48,6 +48,7 @@ import EmployeePreviewCodes, { EmployeePreviewCodeCandidates } from '../componen
 import EmployeeImportReviewModal from '../components/EmployeeImportReviewModal'
 import EmployeeBulkSalaryAssignmentModal, { type SalaryAssignmentRequest, type SalaryAssignmentReview } from '../components/EmployeeBulkSalaryAssignmentModal'
 import EmployeeBulkSalaryComponents from '../components/EmployeeBulkSalaryComponents'
+import { reviewedEmployeeSalaryInputs, salaryInputPreviewComparisons } from '../utils/employeeSalaryImportReview'
 import RecruitmentFormBuilder from '../components/RecruitmentFormBuilder'
 import { emptyEmployeeFields, getEmployeeFields, employeeImportDefinition, exportCompleteEmployees, type EmployeeFieldExchange } from '../utils/employeeFields'
 import { buildEmployeeTemplateDownload, prepareEmployeeTemplateUpload, stripEmployeeCalculatedColumns } from '../utils/employeeTemplateDownload'
@@ -63,7 +64,11 @@ import { createEmployeePageLoader } from '../utils/employeePageLoading'
 import { consumeEmployeeEmailEditLink, employeeEmailEditTarget } from '../utils/employeeEmailEditLink'
 import { assignedEmployeeSalaryTemplate, currentSalaryTemplateId, currentSalaryTemplateLabel, employeeSalaryAssignmentKey, employeeSalaryTemplates, reviewedSalaryAssignment, usesEmployeeTemplateInputs } from '../utils/employeeSalaryTemplate'
 import { employeeSalaryImportIssues, employeeSalaryInputFields } from '../utils/employeeSalaryImport'
-import { normalizeEmployeeSalaryAmount, resolveEmployeeCtc } from '../utils/employeeCtc'
+import { employeeSalaryPeriodAmount, employeeSalaryUnitAmount, normalizeEmployeeSalaryAmount, resolveEmployeeCtc } from '../utils/employeeCtc'
+import { buildEmployeePayrollDataWorkbook, prepareEmployeePayrollDataUpload } from '../utils/employeePayrollDataWorkbook'
+import { loadEmployeeSalaryInputsContext } from '../services/employeeSalaryInputsService'
+import { employeeJobTitle } from '../services/employeeImportJobs'
+import { calendarDaysForSimulation } from '../utils/employeePresentSimulation'
 
 const employeeInfotypes = [
   { code: '0000', name: 'Actions' },
@@ -155,9 +160,11 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     }
     catch (error) { notify(error instanceof Error ? error.message : 'Employee export failed.', 'error') }
   }
-  const [upload, setUpload] = useState<{ open: boolean; state: BulkUploadState; percent: number; summary: BulkUploadSummary; assignment?: Pick<SalaryAssignmentReview, 'alreadyAssigned' | 'blocked'> }>({ open: false, state: 'uploading', percent: 0, summary: { totalRows: 0 } })
+  const [upload, setUpload] = useState<EmployeeImportLaunch>({ open: false, state: 'uploading', percent: 0, summary: { totalRows: 0 } })
+  const submittingImport = useRef(false)
   const [trackedJob, setTrackedJob] = useState<TrackedEmployeeJob>()
   const [jobOpen, setJobOpen] = useState(false)
+  const visibleJob = !upload.open && trackedJob?.scope === dataScope && trackedJob.clientId === clientFilter ? trackedJob : undefined
   const linkedImportJob = assistant ? null : searchParams.get('importJobId')
   useEffect(() => {
     const linkedClient = Number(searchParams.get('clientId'))
@@ -172,7 +179,7 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
   const [bulkMapperOpen, setBulkMapperOpen] = useState(false)
   const [bulkOperation, setBulkOperation] = useState<BulkImportOperation>('insert')
   const [reconcileUpload, setReconcileUpload] = useState(false)
-  const [rosterFile, setRosterFile] = useState<{ file: File; clientId: number; scope: string } | null>(null)
+  const [rosterFile, setRosterFile] = useState<{ file: File; clientId: number; scope: string; recurringSalaryImport: boolean } | null>(null)
   useEffect(() => { setRosterFile(null) }, [dataScope, clientFilter])
   const [assignmentClient, setAssignmentClient] = useState<number>()
   const [salaryComponentsClient, setSalaryComponentsClient] = useState<number>()
@@ -200,7 +207,9 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
   const [preview, setPreview] = useState<BulkUploadPreviewState>(emptyBulkUploadPreview)
   const [mappedPreviewColumns, setMappedPreviewColumns] = useState<Record<string, BulkUploadPreviewColumnMeta>>({})
   const [previewImporting, setPreviewImporting] = useState(false)
-  const [employeePreviewSource, setEmployeePreviewSource] = useState<{ sheets: ImportPreviewSheet[]; clientId: number; fileName: string; operation: BulkImportOperation; reconcile?: boolean; deferredEmployeeCodeGeneration?: PreparedBulkImport['deferredEmployeeCodeGeneration']; excludedEmployeeRows?: PreparedBulkImport['excludedEmployeeRows'] } | null>(null)
+  const [previewImportError, setPreviewImportError] = useState('')
+  const previewImportPending = useRef(false)
+  const [employeePreviewSource, setEmployeePreviewSource] = useState<{ sheets: ImportPreviewSheet[]; clientId: number; fileName: string; operation: BulkImportOperation; reconcile?: boolean; salaryInputsOnly?: boolean; deferredEmployeeCodeGeneration?: PreparedBulkImport['deferredEmployeeCodeGeneration']; excludedEmployeeRows?: PreparedBulkImport['excludedEmployeeRows'] } | null>(null)
   const [employeeCodeHints, setEmployeeCodeHints] = useState<EmployeeCodeHintSnapshot | null>(null)
   useEffect(() => { setEmployeeCodeHints(null) }, [dataScope, clientFilter, preview.open, employeePreviewSource?.fileName])
   const [importReview, setImportReview] = useState<{ file: File; clientId: number; operation: BulkImportOperation; mappedSalaryImport: boolean; review: EmployeeImportPreflight } | null>(null)
@@ -210,7 +219,6 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
   const rawEmployeeSalary = salaryRecord(employee)
   const structureLineIds = chosenStructure?.lines.map(line => String(line.componentId)) ?? []
   const dailyRateSalary = hasDailyRateComponents(setup.salaryComponents, chosenStructure)
-  const employeeSalary = chosenStructure ? safeJsonRecord(calculateSalaryJson(employee.annualCtc, setup.salaryComponents, chosenStructure, salaryOverrides)) : rawEmployeeSalary
   const structureComponents = setup.salaryComponents.filter(component => component.active && (chosenStructure ? structureLineIds.includes(String(component.id)) : Object.hasOwn(rawEmployeeSalary, String(component.id)))).sort((a, b) => structureLineIds.indexOf(String(a.id)) - structureLineIds.indexOf(String(b.id)) || Number(a.priority) - Number(b.priority))
   const masterValues = (type: string) => [...new Set(drops.filter(item => item.type === type && item.isActive && (!item.clientId || item.clientId === employee.clientId)).map(item => item.value))]
   const deps = masterValues('Department'), desigs = masterValues('Designation')
@@ -303,7 +311,6 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     setSalaryOverrides(nextOverrides)
     setEmployee(withSalary(employee, calcSalary(employee.annualCtc, chosenStructure, nextOverrides)))
   }
-  const empMonthly = (component: Component) => Number(employeeSalary[String(component.id)] || 0) * (component.calculationType === 'Daily Rate' ? 30 : 1)
   const applyStructure = (id: string) => {
     const selectedId = id.split(':')[0]
     if (!selectedId || selectedId === '0') { setSalaryOverrides({}); setEmployee({ ...employee, salaryStructureId: '' }); return }
@@ -362,8 +369,11 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     void editEmployee(target, '0001')
   }, [view, directoryLoaded, modalOpen, searchParams, clientFilter, employees, session?.user.permissions.join('|'), dataScope, route.key])
   const rosterEmployee = modalOpen && savedEmployee ? employees.find(row => row.id === savedEmployee.id && row.clientId === savedEmployee.clientId) : undefined
-  const updatedAssignment = rosterEmployee && savedEmployee && employeeSalaryAssignmentKey(rosterEmployee) !== editorRosterTemplate.current
-    && employeeSalaryAssignmentKey(rosterEmployee) !== employeeSalaryAssignmentKey(savedEmployee) ? rosterEmployee : undefined
+  const savedPayChanged = rosterEmployee && savedEmployee && (
+    (rosterEmployee.recurringSalaryRevision ?? null) !== (savedEmployee.recurringSalaryRevision ?? null)
+    || (employeeSalaryAssignmentKey(rosterEmployee) !== editorRosterTemplate.current
+      && employeeSalaryAssignmentKey(rosterEmployee) !== employeeSalaryAssignmentKey(savedEmployee)))
+  const updatedSalary = savedPayChanged ? rosterEmployee : undefined
   const salaryEdited = !!savedEmployee && (employee.clientId !== savedEmployee.clientId || employee.salaryStructureId !== savedEmployee.salaryStructureId
     || employee.annualCtc !== savedEmployee.annualCtc || employee.salaryJson !== savedEmployee.salaryJson)
   const refreshEditorSalary = (source: Employee) => {
@@ -371,7 +381,8 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     const overrides = inferSalaryOverrides(source, structure)
     const current = normalizeEmployeeSalary(source, overrides)
     const salary = { salaryStructureId: current.salaryStructureId, salaryTemplateName: current.salaryTemplateName,
-      salaryTemplatePolicyId: current.salaryTemplatePolicyId, usesDatedSalaryInputs: current.usesDatedSalaryInputs, annualCtc: current.annualCtc,
+      salaryTemplatePolicyId: current.salaryTemplatePolicyId, usesDatedSalaryInputs: current.usesDatedSalaryInputs,
+      recurringSalaryRevision: current.recurringSalaryRevision, annualCtc: current.annualCtc,
       salaryJson: current.salaryJson, salaryComponents: current.salaryComponents }
     editorRosterTemplate.current = employeeSalaryAssignmentKey(source)
     setSalaryOverrides(overrides)
@@ -382,13 +393,13 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     void loadEmployeeHistory(source.id)
   }
   useEffect(() => {
-    if (updatedAssignment && !salaryEdited && !savingEmployee) refreshEditorSalary(updatedAssignment)
-  }, [updatedAssignment, salaryEdited, savingEmployee])
+    if (updatedSalary && !salaryEdited && !savingEmployee) refreshEditorSalary(updatedSalary)
+  }, [updatedSalary, salaryEdited, savingEmployee])
   const closeModal = () => { editorGeneration.current++; setDocumentRevision(value => value + 1); setModalOpen(false); setEmployee(employee0); setSalaryOverrides({}); setEmployeeInfotype('0001'); setChangeReason(''); setInfotypes([]) }
   const saveEmployee = async () => {
     if (saveInFlight.current) return
     setSaveError('')
-    if (updatedAssignment) { setSaveError('Review the updated salary template before saving this employee.'); return }
+    if (updatedSalary) { setSaveError('Review the updated Basic Pay before saving this employee.'); return }
     if (editedCode && employeeInfotype !== '0001') {
       setSaveError('Open 0001 - Organizational Assignment to save the employee code change.')
       return
@@ -469,43 +480,76 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
       notify(`${operation === 'update' ? 'Update' : 'Insert'} template downloaded with ${workbook.fieldCount} selected field(s).`, 'info')
     } catch (error) { notify(error instanceof Error ? error.message : 'Employee template could not be downloaded.', 'error') }
   }
+  const payrollDataContext = async (operation: BulkImportOperation, templateId: string) => {
+    if (!clientFilter) throw Error('Select a client before preparing payroll data.')
+    const [salary, locationResult] = await Promise.all([loadEmployeeSalaryInputsContext(clientFilter), getWorkLocationsResult()])
+    if (currentClientFilter.current !== clientFilter || currentDataScope.current !== dataScope) return
+    if (!locationResult.ok) throw Error(locationResult.error || 'Work locations could not be loaded.')
+    return { ...salary, operation, templateId, locations: locationResult.data.filter(location => location.clientId === clientFilter) }
+  }
+  const downloadPayrollTemplate = async (operation: BulkImportOperation, templateId: string) => {
+    const context = await payrollDataContext(operation, templateId)
+    if (!context) return
+    saveBlob(buildXlsxBlob(buildEmployeePayrollDataWorkbook(context)), `employee-payroll-${operation}.xlsx`)
+  }
   const runEmployeeImport = async (file: File, importClientId = clientFilter, operation: BulkImportOperation = 'upsert', reviewToken = '', decisions: EmployeeImportDecision[] = [],
     assignment?: Pick<SalaryAssignmentReview, 'alreadyAssigned' | 'blocked'> & { rosterTemplateId?: string; removeTestPayroll?: boolean }) => {
+    if (submittingImport.current) return
+    submittingImport.current = true
+    const title = employeeJobTitle({ operation, kind: assignment?.removeTestPayroll ? 'salary-template-assignment-cleanup' : assignment ? 'salary-template-assignment' : 'employee-import' })
     setJobOpen(false)
-    setUpload({ open: true, state: 'uploading', percent: 1, summary: { totalRows: 0 }, assignment })
-    const start = await startEmployeeImport(importClientId, file, operation, reviewToken, decisions, false, assignment?.removeTestPayroll)
-    if (start.ok && start.data.jobId) window.dispatchEvent(new Event('hrms:actions-changed'))
-    if (currentDataScope.current !== dataScope || currentClientFilter.current !== importClientId) { setUpload(current => ({ ...current, open: false })); return }
-    if (!start.ok || !start.data.jobId) { setUpload({ open: true, state: 'error', percent: 100, assignment, summary: { ...start.data, errors: start.data.errors?.length ? start.data.errors : [start.error || 'Upload failed.'] } }); return }
-    setUpload(current => ({ ...current, open: false }))
-    setTrackedJob({ id: start.data.jobId, clientId: importClientId, scope: dataScope, initial: start.data, assignment, operation })
-    setJobOpen(true)
+    setUpload({ open: true, title, state: 'uploading', percent: 1, summary: { totalRows: 0 } })
+    try {
+      const start = await startEmployeeImport(importClientId, file, operation, reviewToken, decisions, false, assignment?.removeTestPayroll)
+      if (start.ok && start.data?.jobId) window.dispatchEvent(new Event('hrms:actions-changed'))
+      if (currentDataScope.current !== dataScope || currentClientFilter.current !== importClientId) { setUpload(current => ({ ...current, open: false })); return }
+      if (!start.ok || !start.data?.jobId) {
+        setUpload({ open: true, title, state: 'error', percent: 100, summary: { ...start.data, totalRows: start.data?.totalRows ?? 0, errors: start.data?.errors?.length ? start.data.errors : [start.error || 'The API did not return an import job. Check Notifications before retrying.'] } })
+        return
+      }
+      setTrackedJob({ id: start.data.jobId, clientId: importClientId, scope: dataScope, initial: start.data, assignment, operation })
+      setJobOpen(true)
+      setUpload(current => ({ ...current, open: false }))
+    } finally { submittingImport.current = false }
   }
-  const reviewEmployeeImportIdentity = async (file: File, importClientId: number, operation: BulkImportOperation, headers: string[]) => {
+  const reviewEmployeeImportIdentity = async (file: File, importClientId: number, operation: BulkImportOperation, headers: string[], salaryPreview?: BulkUploadPreviewState) => {
     const result = await preflightEmployeeImport(importClientId, file, operation)
-    if (!result.ok) {
-      setUpload({ open: true, state: 'error', percent: 0, summary: { totalRows: 0, errors: [result.error || 'Employee identity preflight failed. Import was not started.'] } })
-      return
-    }
-    const mappedSalaryImport = headers.includes('Salary Template Id') && headers.includes('Salary Effective From')
-    if (mappedSalaryImport && result.data.supportsDatedSalaryInputs !== true) {
-      const message = 'The API needs the dated salary import update. Deploy the updated API and review the selection again.'
-      setUpload({ open: true, state: 'error', percent: 0, summary: { totalRows: 0, errors: [message] } })
-      return
-    }
+    if (currentDataScope.current !== dataScope || currentClientFilter.current !== importClientId) return
+    if (!result.ok) throw Error(result.error || 'Employee identity preflight failed. Import was not started.')
+    if (!result.data || typeof result.data !== 'object' || !Array.isArray(result.data.rows))
+      throw Error('The API did not return an employee review. Retry before importing.')
+    const recurringSalaryImport = headers.includes('Salary Apply Mode')
+    const datedSalaryImport = headers.includes('Salary Template Id') && headers.includes('Salary Effective From')
+    const mappedSalaryImport = recurringSalaryImport || datedSalaryImport
+    if (recurringSalaryImport && result.data.supportsRecurringSalaryInputs !== true)
+      throw Error('The API needs the recurring Basic Pay update. Deploy the updated API and review the selection again.')
+    if (datedSalaryImport && result.data.supportsDatedSalaryInputs !== true)
+      throw Error('The API needs the dated salary import update. Deploy the updated API and review the selection again.')
     const review = normalizeEmployeeImportPreflight(result.data)
-    if (!review.reviewToken) {
-      setUpload({ open: true, state: 'error', percent: 0, summary: { totalRows: review.totalRows, errors: ['Employee identity preflight did not return a review token. Import was blocked.'] } })
+    if (!review.reviewToken) throw Error('Employee identity preflight did not return a review token. Import was not started.')
+    if (salaryPreview?.salaryComparisons) {
+      const comparisons = salaryInputPreviewComparisons(review, salaryPreview.sheets || [{ name: 'Employees', headers: salaryPreview.headers, rows: salaryPreview.rows }])
+      if (comparisons.some(row => row.effectiveFrom && salaryPreview.salaryComparisons?.some(previous => previous.sheet === row.sheet
+        && previous.employeeId === row.employeeId && previous.employeeCode === row.employeeCode
+        && (previous.effectiveFrom !== row.effectiveFrom || previous.effectiveTo !== row.effectiveTo || previous.changesCurrentPay !== row.changesCurrentPay)))) {
+        setPreview({ ...salaryPreview, salaryComparisons: comparisons })
+        setPreviewImportError('The salary period changed. Review the updated effective dates and click Import again.')
+        return
+      }
+    }
+    const salaryDecisions = operation === 'update' && salaryPreview ? reviewedEmployeeSalaryInputs(review, salaryPreview) : undefined
+    if (salaryDecisions) {
+      setPreview(emptyBulkUploadPreview); setEmployeePreviewSource(null)
+      await runEmployeeImport(file, importClientId, operation, review.reviewToken, salaryDecisions)
       return
     }
     if (employeePreflightNeedsReview(review)) {
+      setPreview(emptyBulkUploadPreview); setEmployeePreviewSource(null)
       setImportReview({ file, clientId: importClientId, operation, mappedSalaryImport, review })
       return
     }
-    if (!review.canImport) {
-      setUpload({ open: true, state: 'error', percent: 0, summary: { totalRows: review.totalRows, errors: review.errors?.length ? review.errors : ['Employee identity preflight blocked this import.'] } })
-      return
-    }
+    if (!review.canImport || review.errors?.length) throw Error(review.errors?.join(' ') || 'Employee identity preflight blocked this import.')
+    setPreview(emptyBulkUploadPreview); setEmployeePreviewSource(null)
     await runEmployeeImport(file, importClientId, operation, review.reviewToken, [])
   }
   const confirmEmployeeImportReview = async (decisions: EmployeeImportDecision[]) => {
@@ -517,15 +561,30 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     try { await runEmployeeImport(context.file, context.clientId, context.operation, context.review.reviewToken, decisions) }
     finally { setImportReviewBusy(false) }
   }
-  const previewEmployeeUpload = async (file: File, columnMeta: Record<string, BulkUploadPreviewColumnMeta> = {}, operation: BulkImportOperation = 'upsert', reconcile = false, prepared?: Pick<PreparedBulkImport, 'deferredEmployeeCodeGeneration' | 'excludedEmployeeRows'>) => {
+  const previewEmployeeUpload = async (file: File, columnMeta: Record<string, BulkUploadPreviewColumnMeta> = {}, operation: BulkImportOperation = 'upsert', reconcile = false, prepared?: Pick<PreparedBulkImport, 'deferredEmployeeCodeGeneration' | 'excludedEmployeeRows'>, unchangedSalaryRows?: number) => {
     try {
+      const salaryInputsOnly = unchangedSalaryRows !== undefined
       const data = await parseEmployeePreviewData(file, operation, reconcile)
+      if (currentDataScope.current !== dataScope || currentClientFilter.current !== clientFilter) return
       const importClientId = clientFilter || data.clientId || 0
+      let salaryComparisons: BulkUploadPreviewState['salaryComparisons']
+      if (salaryInputsOnly) {
+        const result = await preflightEmployeeImport(importClientId, file, operation)
+        if (currentDataScope.current !== dataScope || currentClientFilter.current !== clientFilter) return
+        if (!result.ok || !result.data || !Array.isArray(result.data.rows)) throw Error(result.error || 'Salary changes could not be compared. Retry before importing.')
+        if (result.data.supportsRecurringSalaryInputs !== true) throw Error('The API needs the recurring Basic Pay update. Deploy the updated API and review the selection again.')
+        const review = normalizeEmployeeImportPreflight(result.data)
+        if (!review.reviewToken || review.errors?.length || review.totalRows !== data.rows.length)
+          throw Error(review.errors?.join(' ') || 'The API could not compare every salary row. Retry before importing.')
+        salaryComparisons = salaryInputPreviewComparisons(review, data.sourceSheets)
+        if (salaryComparisons.length !== data.rows.length) throw Error('The salary comparison did not include every uploaded row. Retry before importing.')
+      }
       if (!clientFilter && data.clientId) setClientFilter(data.clientId)
       const clientIssues: ImportPreviewIssue[] = importClientId ? [] : [{ rowNumber: 1, column: 'Client', message: 'Select a client before import or upload a template with Client in References sheet.' }]
+      setPreviewImportError('')
       setMappedPreviewColumns(columnMeta)
-      setPreview({ open: true, title: reconcile ? 'Employee Sanitization · Working preview' : 'Employee bulk upload preview', fileName: file.name, headers: data.headers, rows: data.rows, issues: [...clientIssues, ...data.issues], sheets: data.sheets, columnMeta })
-      setEmployeePreviewSource({ sheets: data.sourceSheets, clientId: importClientId, fileName: file.name, operation, reconcile,
+      setPreview({ open: true, title: reconcile ? 'Employee Sanitization · Working preview' : 'Employee bulk upload preview', fileName: file.name, headers: data.headers, rows: data.rows, issues: [...clientIssues, ...data.issues], sheets: data.sheets, columnMeta, salaryComparisons, unchangedSalaryRows })
+      setEmployeePreviewSource({ sheets: data.sourceSheets, clientId: importClientId, fileName: file.name, operation, reconcile, salaryInputsOnly,
         deferredEmployeeCodeGeneration: prepared?.deferredEmployeeCodeGeneration,
         excludedEmployeeRows: [...(prepared?.excludedEmployeeRows ?? []), ...data.excludedEmployeeRows] })
     } catch (error) {
@@ -533,20 +592,25 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     }
   }
   const confirmEmployeePreview = async (draft: BulkUploadPreviewState) => {
-    if (!employeePreviewSource || currentClientFilter.current !== employeePreviewSource.clientId) return
-    const { sheets, clientId, fileName, operation, reconcile } = employeePreviewSource
+    if (previewImportPending.current || !employeePreviewSource || currentClientFilter.current !== employeePreviewSource.clientId) return
+    const source = employeePreviewSource
+    const { sheets, clientId, fileName, operation, reconcile, salaryInputsOnly } = source
+    previewImportPending.current = true
     setPreviewImporting(true)
-    setPreview(emptyBulkUploadPreview)
-    setEmployeePreviewSource(null)
+    setPreviewImportError('')
     try {
       const file = employeePreviewFile(draft, sheets, fileName)
-      if (reconcile) setRosterFile({ file, clientId, scope: dataScope })
-      else await reviewEmployeeImportIdentity(file, clientId, operation, draft.headers)
-    } finally { setPreviewImporting(false) }
-  }
-  const uploadEmployees = async (file: File | null) => {
-    if (!file) return
-    await previewEmployeeUpload(file)
+      if (reconcile) {
+        setPreview(emptyBulkUploadPreview); setEmployeePreviewSource(null)
+        setRosterFile({ file, clientId, scope: dataScope, recurringSalaryImport: draft.headers.includes('Salary Apply Mode') })
+      } else await reviewEmployeeImportIdentity(file, clientId, operation, draft.headers, salaryInputsOnly ? draft : undefined)
+    } catch (error) {
+      if (currentDataScope.current === dataScope && currentClientFilter.current === clientId) {
+        setPreviewImportError(error instanceof Error ? error.message : 'Employee import could not be started.')
+        setEmployeePreviewSource(source)
+        setPreview({ ...draft, open: true })
+      }
+    } finally { previewImportPending.current = false; setPreviewImporting(false) }
   }
   const openSalaryTools = (action: 'assign' | 'insert' | 'update' | 'reconcile' | 'salary-components', matching?: Employee[]) => {
     if (!clientFilter) { notify('Select a client first.', 'warning'); return }
@@ -616,12 +680,20 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     const columnMeta = Object.fromEntries(result.columns.map(column => [column.targetHeader, { sourceHeader: column.sourceHeader, color: column.color, kind: column.kind } satisfies BulkUploadPreviewColumnMeta] as const))
     await previewEmployeeUpload(result.file, columnMeta, result.operation, reconcileUpload, result)
   }
-  const reviewTemplateEmployeeUpload = async (file: File, operation: BulkImportOperation, salaryContext?: { templateId: string; effectiveFrom: string }) => {
-    const prepared = await prepareEmployeeTemplateUpload(file, salaryContext, operation)
+  const reviewTemplateEmployeeUpload = async (file: File, operation: BulkImportOperation, salaryContext?: { templateId: string }) => {
+    const prepared = await prepareEmployeeTemplateUpload(file, salaryContext, operation, employees.filter(row => row.clientId === clientFilter).map(row => row.employeeCode))
     if (currentClientFilter.current !== clientFilter || currentDataScope.current !== dataScope) return
     setBulkMapperOpen(false)
     setMappedPreviewColumns({})
     await previewEmployeeUpload(prepared, {}, operation, reconcileUpload)
+  }
+  const reviewPayrollEmployeeUpload = async (file: File, operation: BulkImportOperation, salary: { templateId: string }) => {
+    const context = await payrollDataContext(operation, salary.templateId)
+    if (!context) return
+    const prepared = await prepareEmployeePayrollDataUpload(file, context)
+    if (currentClientFilter.current !== clientFilter || currentDataScope.current !== dataScope) return
+    setBulkMapperOpen(false); setMappedPreviewColumns({})
+    await previewEmployeeUpload(prepared, {}, operation)
   }
   const resolveEmployeeDuplicates = async (mode: 'skip' | 'replace' | 'replaceAll', sheetName: string, draft: BulkUploadPreviewState) => {
     if (!employeePreviewSource) return
@@ -655,28 +727,36 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     {resignTarget && <EmployeeResignationAction key={resignTarget.id} clientId={resignTarget.clientId} employees={[{ id: resignTarget.id, employeeCode: resignTarget.employeeCode, name: `${resignTarget.firstName} ${resignTarget.lastName}`.trim() }]} open hideTrigger onOpenChange={open => { if (!open) setResignTarget(null) }} onSaved={async () => { await load(); notify('Resignation saved. Employment and linked ESS access follow the last working date.', 'success') }} />}
     {modalOpen && <div className="employee-modal-backdrop" onClick={() => { if (!saveInFlight.current) closeModal() }}>
       <section className="employee-modal" role="dialog" aria-modal="true" aria-label="Employee details" aria-busy={savingEmployee} inert={savingEmployee} onClick={event => event.stopPropagation()}>
-        {updatedAssignment && salaryEdited && <Alert type="warning" showIcon message="This employee’s salary template changed while you were editing."
-          action={employee.clientId === updatedAssignment.clientId
-            ? <Button size="small" onClick={() => refreshEditorSalary(updatedAssignment)}>Replace salary edits with current assignment</Button>
-            : <Button size="small" onClick={() => void editEmployee(updatedAssignment, employeeInfotype)}>Reload employee and discard edits</Button>} />}
-        <EmployeePanel dirty={editKind !== 'none'} saving={savingEmployee} saveError={saveError} clientScoped={clientScoped} employee={employee} setEmployeeCode={code => setEmployee(current => ({ ...current, employeeCode: code }))} setEmployee={row => setEmployee(normalizeEmployeeSalary(row, salaryOverrides))} employeeInfotype={employeeInfotype} setEmployeeInfotype={value => { setEmployeeInfotype(value as EmployeeInfotypeCode); setChangeReason('') }} changeReason={changeReason} setChangeReason={setChangeReason} clients={clients} locations={locations} managerUsers={managerUsers} templates={setup.salaryStructures} salaryComponents={setup.salaryComponents} deps={deps} desigs={desigs} grades={grades} skillCategories={skillCategories} employmentTypes={employmentTypes} applyClient={applyClient} applyStructure={applyStructure} applyCtc={applyCtc} structureComponents={structureComponents} employeeSalary={employeeSalary} salaryOverrides={salaryOverrides} empLine={empLine} empMonthly={empMonthly} saveEmployee={saveEmployee} closeModal={closeModal} infotypes={infotypes} runEmployeeAction={runEmployeeAction} />
+        {updatedSalary && salaryEdited && <Alert type="warning" showIcon message="This employee’s Basic Pay changed while you were editing."
+          action={employee.clientId === updatedSalary.clientId
+            ? <Button size="small" onClick={() => refreshEditorSalary(updatedSalary)}>Reload saved Basic Pay</Button>
+            : <Button size="small" onClick={() => void editEmployee(updatedSalary, employeeInfotype)}>Reload employee and discard edits</Button>} />}
+        <EmployeePanel dirty={editKind !== 'none'} saving={savingEmployee} saveError={saveError} clientScoped={clientScoped} employee={employee} setEmployeeCode={code => setEmployee(current => ({ ...current, employeeCode: code }))} setEmployee={row => setEmployee(normalizeEmployeeSalary(row, salaryOverrides))} employeeInfotype={employeeInfotype} setEmployeeInfotype={value => { setEmployeeInfotype(value as EmployeeInfotypeCode); setChangeReason('') }} changeReason={changeReason} setChangeReason={setChangeReason} clients={clients} locations={locations} managerUsers={managerUsers} templates={setup.salaryStructures} salaryComponents={setup.salaryComponents} deps={deps} desigs={desigs} grades={grades} skillCategories={skillCategories} employmentTypes={employmentTypes} applyClient={applyClient} applyStructure={applyStructure} applyCtc={applyCtc} structureComponents={structureComponents} savedAmounts={rawEmployeeSalary} salaryOverrides={salaryOverrides} empLine={empLine} saveEmployee={saveEmployee} closeModal={closeModal} infotypes={infotypes} runEmployeeAction={runEmployeeAction} />
       </section>
     </div>}
     {assignmentClient === clientFilter && clientFilter > 0 && <EmployeeBulkSalaryAssignmentModal initialTemplateId={assistant?.templateId ? String(assistant.templateId) : undefined} key={clientFilter} clientId={clientFilter} clientName={clients.find(row => row.id === clientFilter)?.name ?? ''} employees={assignmentEmployees} filtered={filteredAssignment} templates={bulkSalaryTemplates} canRemoveTestPayroll={canRemoveTestPayroll} loading={bulkSalaryLoading || !directoryLoaded} onCancel={() => setAssignmentClient(undefined)} onAssign={reviewSalaryAssignment} />}
     {salaryComponentsClient === clientFilter && clientFilter > 0 && session?.user.isActive && session.user.permissions.includes('employees.manage') && <EmployeeBulkSalaryComponents key={`salary-inputs:${dataScope}:${clientFilter}`}
-      clientId={clientFilter} clientName={clients.find(row => row.id === clientFilter)?.name || ''} onClose={() => setSalaryComponentsClient(undefined)} onPrepared={async file => {
+      clientId={clientFilter} clientName={clients.find(row => row.id === clientFilter)?.name || ''} onClose={() => setSalaryComponentsClient(undefined)} onPrepared={async (file, unchangedRows) => {
         if (currentClientFilter.current !== clientFilter || currentDataScope.current !== dataScope) return
-        setSalaryComponentsClient(undefined)
-        await previewEmployeeUpload(file, {}, 'update')
+        await previewEmployeeUpload(file, {}, 'update', false, undefined, unchangedRows)
+        if (currentClientFilter.current === clientFilter && currentDataScope.current === dataScope) setSalaryComponentsClient(undefined)
       }} />}
     {rosterFile?.clientId === clientFilter && rosterFile.scope === dataScope && session?.user.permissions.includes('employees.manage') && <EmployeeRosterReconciliation key={`employee-roster:${dataScope}:${clientFilter}`} open={!importReview && !preview.open && !previewImporting && !importReviewBusy} clientId={clientFilter} clientName={clients.find(row => row.id === clientFilter)?.name || ''} file={rosterFile.file}
       codePrefix={employeeDraftPrefix(employees.filter(row => row.clientId === clientFilter).map(row => row.employeeCode), clients.find(row => row.id === clientFilter)?.code || '')}
       onClose={() => setRosterFile(null)} onChanged={async () => { await load(); notifyEmployeeMasterSaved(clientFilter) }}
       onExportAll={() => exportEmployees(employees.filter(row => row.clientId === clientFilter))}
       onEditUpload={file => { setImportReview(null); setRosterFile(null); void previewEmployeeUpload(file, {}, 'upsert', true) }}
-      onReviewImport={(file, review) => setImportReview({ file, clientId: clientFilter, operation: 'upsert', mappedSalaryImport: false, review: normalizeEmployeeImportPreflight(review) })}
+      onReviewImport={(file, review) => {
+        if (rosterFile.recurringSalaryImport && review.supportsRecurringSalaryInputs !== true) {
+          notify('The API needs the recurring Basic Pay update. Deploy the updated API and review the selection again.', 'error')
+          return
+        }
+        setImportReview({ file, clientId: clientFilter, operation: 'upsert', mappedSalaryImport: rosterFile.recurringSalaryImport, review: normalizeEmployeeImportPreflight(review) })
+      }}
       onRehire={id => { const row = employees.find(employee => employee.id === id && employee.clientId === clientFilter); if (!row) { notify('Refresh Employee Master to review this returning employee.', 'warning'); return }; setRosterFile(null); void editEmployee(row, '0000') }} />}
-    {bulkMapperOpen && <SmartBulkUploadMapper key={`employee-mapper:${dataScope}:${clientFilter}`} open clientId={clientFilter} initialOperation={bulkOperation} definition={bulkDefinition} resolveEmployeeCodesOnReview={reconcileUpload} initialSalaryTemplateId={assistant?.templateId ? String(assistant.templateId) : preferredSalaryTemplate} salaryTemplates={configuredBulkSalaryTemplates} salaryComponents={setup.salaryComponents} salaryLoading={bulkSalaryLoading} clientCode={clients.find(client => client.id === clientFilter)?.code ?? ''} existingEmployeeCodes={employees.filter(row => row.clientId === clientFilter).map(row => row.employeeCode)} onCancel={() => setBulkMapperOpen(false)} onPrepared={reviewMappedEmployeeUpload} onTemplateFile={reviewTemplateEmployeeUpload} onDownloadTemplate={downloadTemplate} onCreateSalaryTemplate={!assistant && canConfigureSalaryTemplates ? () => window.location.assign(`/settings/salary-templates?clientId=${clientFilter}`) : undefined} />}
+    {bulkMapperOpen && <SmartBulkUploadMapper key={`employee-mapper:${dataScope}:${clientFilter}`} open clientId={clientFilter} initialOperation={bulkOperation} definition={bulkDefinition} resolveEmployeeCodesOnReview={reconcileUpload} initialSalaryTemplateId={assistant?.templateId ? String(assistant.templateId) : preferredSalaryTemplate} salaryTemplates={configuredBulkSalaryTemplates} salaryComponents={setup.salaryComponents} salaryLoading={bulkSalaryLoading} clientCode={clients.find(client => client.id === clientFilter)?.code ?? ''} existingEmployeeCodes={employees.filter(row => row.clientId === clientFilter).map(row => row.employeeCode)} onCancel={() => setBulkMapperOpen(false)} onPrepared={reviewMappedEmployeeUpload} onTemplateFile={reviewTemplateEmployeeUpload} onDownloadTemplate={downloadTemplate}
+      onDownloadPayrollTemplate={!reconcileUpload ? downloadPayrollTemplate : undefined} onPayrollTemplateFile={!reconcileUpload ? reviewPayrollEmployeeUpload : undefined}
+      onCreateSalaryTemplate={!assistant && canConfigureSalaryTemplates ? () => window.location.assign(`/settings/salary-templates?clientId=${clientFilter}`) : undefined} />}
     <Modal title="Salary template required" open={salarySetupGuide > 0 && salarySetupGuide === clientFilter} onCancel={() => setSalarySetupGuide(0)} footer={<Space><Button onClick={() => setSalarySetupGuide(0)}>Close</Button>{canConfigureSalaryTemplates && <Button type="primary" href={`/settings/salary-templates?clientId=${clientFilter}`}>Add salary template</Button>}</Space>}>
       <Alert type="info" showIcon message="Kindly add a salary template first." description={canConfigureSalaryTemplates ? 'Configure this client’s salary components and formulas, then download the employee template with its salary input columns.' : 'Ask an administrator to configure this client’s salary template before uploading new employees.'} />
     </Modal>
@@ -690,20 +770,19 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
       <Select aria-label="Salary template for employee download" style={{ width: '100%' }} showSearch optionFilterProp="label" value={templateDownloadId} placeholder="Select salary template" options={(templateDownloadChoice?.templates ?? []).map(template => ({ value: String(template.id), label: template.name }))} onChange={setTemplateDownloadId} />
     </Modal>
     <Drawer rootClassName="employee-field-configuration-drawer" title="Configure employee fields" open={fieldClient > 0} width="min(1200px, 98vw)" onClose={() => { setFieldClient(0); setDocumentRevision(value => value + 1) }} destroyOnClose><RecruitmentFormBuilder employeeMode initialClientId={fieldClient} clientScopeManaged onSaved={() => setDocumentRevision(value => value + 1)} /></Drawer>
-    {trackedJob && trackedJob.scope === dataScope && trackedJob.clientId === clientFilter && <EmployeeImportJobProgress key={trackedJob.id}
-      tracked={trackedJob} open={jobOpen} onClose={() => setJobOpen(false)} onFinished={(job, cleanup) => {
+    <EmployeeImportJobProgress tracked={visibleJob} launch={upload} open={jobOpen} onClose={() => {
+      if (upload.open) setUpload(current => ({ ...current, open: false }))
+      else setJobOpen(false)
+    }} onShow={() => setJobOpen(true)} onFinished={(job, cleanup) => {
+        if (!visibleJob || job.jobId !== visibleJob.id) return
         if (job.inserted || job.updated || job.state === 'Failed') {
-          notifyEmployeeMasterSaved(trackedJob.clientId, cleanup && job.updated > 0 && job.state === 'Completed')
-          const templateId = job.state === 'Completed' && trackedJob.assignment?.rosterTemplateId
-          setLastAssignedTemplate(templateId ? { scope: dataScope, client: trackedJob.clientId, id: templateId } : undefined)
+          notifyEmployeeMasterSaved(visibleJob.clientId, cleanup && job.updated > 0 && job.state === 'Completed')
+          const templateId = job.state === 'Completed' && visibleJob.assignment?.rosterTemplateId
+          setLastAssignedTemplate(templateId ? { scope: dataScope, client: visibleJob.clientId, id: templateId } : undefined)
         }
         window.dispatchEvent(new Event('hrms:actions-changed'))
-      }} />}
-    <BulkUploadProgressModal open={upload.open} title={upload.assignment ? 'Salary template assignment' : 'Employee bulk upload'} state={upload.state} percent={upload.percent} summary={upload.summary}
-      successMessage={upload.assignment ? 'Salary template assignment completed' : undefined} successDescription={upload.assignment
-        ? `${upload.summary.updated ?? 0} assigned · ${upload.assignment.alreadyAssigned} already assigned · ${upload.assignment.blocked.length} blocked`
-        : undefined} onClose={() => setUpload(current => ({ ...current, open: false }))} />
-    <BulkUploadPreviewModal preview={preview} importing={previewImporting} syncEmployeeCtc reviewEmployeeDuplicates confirmText={employeePreviewSource?.reconcile ? 'Compare client list' : undefined} readyMessage={employeePreviewSource?.reconcile ? 'Continue to compare this file with the complete client roster. Blank employee codes are resolved there; no employees are saved by comparison.' : undefined} validateSheet={data => validateEmployeePreviewSheet(data, employeePreviewSource?.operation ?? 'update', employeePreviewSource?.reconcile)} onCancel={() => { setPreview(emptyBulkUploadPreview); setMappedPreviewColumns({}); setEmployeePreviewSource(null) }} onConfirm={draft => void confirmEmployeePreview(draft)} onResolveDuplicates={(mode, sheetName, draft) => void resolveEmployeeDuplicates(mode, sheetName, draft)}
+      }} />
+    <BulkUploadPreviewModal preview={preview} importing={previewImporting} importError={previewImportError} syncEmployeeCtc reviewEmployeeDuplicates confirmText={employeePreviewSource?.reconcile ? 'Compare client list' : undefined} readyMessage={employeePreviewSource?.reconcile ? 'Continue to compare this file with the complete client roster. Blank employee codes are resolved there; no employees are saved by comparison.' : employeePreviewSource?.salaryInputsOnly ? 'Review the salary amounts, then click Import. Exact employee ID/code matches will update in the background; any identity conflict will open for review.' : undefined} validateSheet={data => validateEmployeePreviewSheet(data, employeePreviewSource?.operation ?? 'update', employeePreviewSource?.reconcile)} onCancel={() => { setPreview(emptyBulkUploadPreview); setPreviewImportError(''); setMappedPreviewColumns({}); setEmployeePreviewSource(null) }} onConfirm={draft => void confirmEmployeePreview(draft)} onResolveDuplicates={(mode, sheetName, draft) => void resolveEmployeeDuplicates(mode, sheetName, draft)}
       renderCellExtra={(sheet, rowIndex, colIndex, change, sheets) => {
         if (employeePreviewSource?.clientId !== clientFilter || colIndex !== employeeCodeColumn(sheet.headers)) return null
         const candidates = employeeCodeHintsForRow(employeeCodeHints, clientFilter, sheet, rowIndex)
@@ -967,7 +1046,8 @@ async function parseEmployeePreviewData(file: File, operation: BulkImportOperati
       })
       if (hasCtc) {
         const annualIndex = headers.indexOf('Annual CTC'), monthlyIndex = headers.indexOf('Monthly CTC')
-        const ctc = resolveEmployeeCtc(values[annualIndex], values[monthlyIndex], !headers.includes('Salary Effective From'))
+        const recurring = values[headers.indexOf('Salary Apply Mode')] === 'Recurring'
+        const ctc = resolveEmployeeCtc(values[annualIndex], values[monthlyIndex], !recurring && !headers.includes('Salary Effective From'))
         values[annualIndex] = ctc.annual
         values[monthlyIndex] = ctc.monthly
       }
@@ -1188,7 +1268,31 @@ function AnnualCtcInput(p: { value: number; onChange: (value: number) => void })
   }} />
 }
 
-function EmployeePanel(p: { dirty: boolean; saving: boolean; saveError: string; clientScoped: boolean; employee: Employee; setEmployeeCode: (code: string) => void; setEmployee: (employee: Employee) => void; employeeInfotype: EmployeeInfotypeCode; setEmployeeInfotype: (code: string) => void; changeReason: string; setChangeReason: (value: string) => void; clients: Client[]; locations: WorkLocation[]; managerUsers: WorkflowApprover[]; templates: Structure[]; salaryComponents: Component[]; deps: string[]; desigs: string[]; grades: string[]; skillCategories: string[]; employmentTypes: string[]; applyClient: (value: string) => void; applyStructure: (value: string) => void; applyCtc: (value: number) => void; structureComponents: Component[]; employeeSalary: Record<string, string>; salaryOverrides: Record<string, string>; empLine: (id: string, value: string) => void; empMonthly: (component: Component) => number; saveEmployee: () => void; closeModal: () => void; infotypes: EmployeeInfotypeRecord[]; runEmployeeAction: (request: EmployeeActionRequest) => Promise<void> }) {
+function BasicPayAmountInput({ label, value, units = 1, onChange }: { label: string; value: string; units?: number; onChange?: (value: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return <input inputMode="decimal" aria-label={label} readOnly={!onChange} placeholder="—" value={draft ?? (units === 1 ? value : employeeSalaryPeriodAmount(value, units))}
+    onBlur={() => setDraft(null)} onChange={event => {
+      if (!onChange) return
+      const text = event.currentTarget.value
+      if (text === '.') { setDraft(text); return }
+      const amount = employeeSalaryUnitAmount(text, units)
+      if (amount === null) return
+      setDraft(text)
+      if (amount !== value) onChange(amount)
+    }} />
+}
+
+function EmployeePanel(p: { dirty: boolean; saving: boolean; saveError: string; clientScoped: boolean; employee: Employee; setEmployeeCode: (code: string) => void; setEmployee: (employee: Employee) => void; employeeInfotype: EmployeeInfotypeCode; setEmployeeInfotype: (code: string) => void; changeReason: string; setChangeReason: (value: string) => void; clients: Client[]; locations: WorkLocation[]; managerUsers: WorkflowApprover[]; templates: Structure[]; salaryComponents: Component[]; deps: string[]; desigs: string[]; grades: string[]; skillCategories: string[]; employmentTypes: string[]; applyClient: (value: string) => void; applyStructure: (value: string) => void; applyCtc: (value: number) => void; structureComponents: Component[]; savedAmounts: Record<string, string>; salaryOverrides: Record<string, string>; empLine: (id: string, value: string) => void; saveEmployee: () => void; closeModal: () => void; infotypes: EmployeeInfotypeRecord[]; runEmployeeAction: (request: EmployeeActionRequest) => Promise<void> }) {
+  const [historicalPayId, setHistoricalPayId] = useState<number>()
+  const [payableDaysInput, setPayableDaysInput] = useState<string>()
+  const currentPayPanel = useRef<HTMLDivElement>(null)
+  const historicalPay = p.employeeInfotype === '0008' && historicalPayId !== undefined
+    ? p.infotypes.find(row => row.id === historicalPayId && row.infotypeCode === '0008' && row.employeeId === p.employee.id && row.clientId === p.employee.clientId)
+    : undefined
+  const returnToCurrentPay = () => {
+    setHistoricalPayId(undefined)
+    window.requestAnimationFrame(() => currentPayPanel.current?.focus({ preventScroll: true }))
+  }
   const salaryTemplates = templatesForClient(p.templates, p.employee.clientId)
   const salaryAssignment = refId(p.employee.salaryStructureId).trim()
   const assignedTemplate = assignedEmployeeSalaryTemplate(p.templates, p.employee.clientId, salaryAssignment)
@@ -1198,8 +1302,22 @@ function EmployeePanel(p: { dirty: boolean; saving: boolean; saveError: string; 
   const unavailableAssignment = !!salaryAssignment && salaryAssignment !== '0' && !assignedTemplate
   const hasDailyRates = p.structureComponents.some(component => component.calculationType === 'Daily Rate')
   const personal = p.employee.personalDetails, payment = p.employee.paymentDetails
-  const salaryRows = p.structureComponents.map(component => ({ component, monthly: p.empMonthly(component), annual: p.empMonthly(component) * 12 }))
-  const totals = calculateSalaryTotals(salaryRows.map(row => ({ line: { componentId: String(row.component.id), value: '' }, ...row })))
+  const payrollDays = calendarDaysForSimulation(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }).slice(0, 7)) ?? 30
+  const payableDaysText = payableDaysInput ?? String(payrollDays)
+  const payableDays = Number(payableDaysText)
+  const validDays = /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(payableDaysText) && payableDays <= payrollDays
+  const calculatePay = (days: number) => calculateSalaryDetails(p.employee.annualCtc, p.salaryComponents, assignedTemplate, p.salaryOverrides, { payrollDays, payableDays: days })
+  const fullMonthRows = p.employeeInfotype === '0008' && !historicalPay && assignedTemplate ? calculatePay(payrollDays) : []
+  const previewRows = !fullMonthRows.length || !validDays ? [] : payableDays === payrollDays ? fullMonthRows : calculatePay(payableDays)
+  const fullMonthById = new Map(fullMonthRows.map(row => [String(row.component.id), row]))
+  const calculatedById = new Map(previewRows.map(row => [String(row.component.id), row.earned]))
+  const totals = calculateSalaryTotals(fullMonthRows.length ? fullMonthRows : p.structureComponents.map(component => {
+    const componentId = String(component.id)
+    const monthly = Number(p.savedAmounts[componentId] || 0) * (component.calculationType === 'Daily Rate' ? payrollDays : 1)
+    return { line: { componentId, value: '' }, component, monthly, annual: monthly * 12 }
+  }))
+  const previewError = previewRows.find(row => row.error)?.error
+  const previewNet = previewRows.length && !previewError ? calculateSalaryTotals(previewRows, 'earned').net : null
   const badgeClass = (category: string) => category.toLowerCase().replace(/\s+/g, '-')
   const setPersonal = <K extends keyof EmployeePersonalDetails>(key: K, value: EmployeePersonalDetails[K]) => p.setEmployee({ ...p.employee, personalDetails: { ...personal, [key]: value } })
   const copyCorrespondence = (checked: boolean) => p.setEmployee({ ...p.employee, personalDetails: { ...personal, permanentAddress: checked ? personal.correspondenceAddress : personal.permanentAddress } })
@@ -1208,42 +1326,60 @@ function EmployeePanel(p: { dirty: boolean; saving: boolean; saveError: string; 
   const managerOptions = [{ value: '', label: 'No reporting manager' }, ...p.managerUsers.filter(user => !p.employee.clientId || !user.clientId || user.clientId === p.employee.clientId).map(user => ({ value: user.id, label: `${user.displayName || user.email} / ${user.email}${user.clientName ? ` / ${user.clientName}` : ''}` }))]
   return <section className="employee-card"><header><div><span className="eyebrow purple">{p.employee.id ? 'Edit employee' : 'New employee'}</span><h3>{p.employee.id ? `${p.employee.firstName} ${p.employee.lastName}`.trim() || p.employee.employeeCode : 'Employee details'}</h3><p>{p.employee.employeeCode || 'New code'} / {clientNameFor(p.clients, p.employee.clientId)} / {p.employee.isActive ? 'Active' : 'Inactive'}</p></div><button type="button" className="employee-modal-close" onClick={p.closeModal}>x</button></header>
     <div className="employee-editor-body">
-    <section className="employee-basic-strip"><article><span>Code</span><b>{p.employee.employeeCode || '-'}</b></article><article><span>DOJ</span><b>{dateText(p.employee.dateOfJoining) || '-'}</b></article><article><span>Grade</span><b>{p.employee.grade || '-'}</b></article><article><span>Location</span><b>{workLocationName(p.locations, p.employee.workLocationId)}</b></article><article><span>Annual CTC</span><b>{money(p.employee.annualCtc || 0)}</b></article></section>
-    <Tabs className="employee-infotype-tabs" activeKey={p.employeeInfotype} onChange={p.setEmployeeInfotype} items={employeeInfotypes.map(item => ({ key: item.code, label: `${item.code} - ${item.name}` }))} />
+    <section className="employee-basic-strip"><article><span>Code</span><b>{p.employee.employeeCode || '-'}</b></article><article><span>DOJ</span><b>{dateText(p.employee.dateOfJoining) || '-'}</b></article><article><span>Grade</span><b>{p.employee.grade || '-'}</b></article><article><span>Location</span><b>{workLocationName(p.locations, p.employee.workLocationId)}</b></article><article><span>{historicalPay ? 'Current Annual CTC' : 'Annual CTC'}</span><b>{money(p.employee.annualCtc || 0)}</b></article></section>
+    <Tabs className="employee-infotype-tabs" activeKey={p.employeeInfotype} onChange={code => { setHistoricalPayId(undefined); p.setEmployeeInfotype(code) }} items={employeeInfotypes.map(item => ({ key: item.code, label: `${item.code} - ${item.name}` }))} />
     <section className="employee-infotype-editor"><h4>{selectedInfotype.code} - {selectedInfotype.name}</h4>
     {p.employeeInfotype === '0000' && <EmployeeActionEditor employee={p.employee} locations={p.locations} deps={p.deps} desigs={p.desigs} grades={p.grades} runEmployeeAction={p.runEmployeeAction} />}
     {p.employeeInfotype === '0001' && <div className="grid">{!p.clientScoped && <F l="Client"><Sel v={String(p.employee.clientId || '')} set={p.applyClient} a={p.clients.map(clientChoice)} /></F>}<F l="Employee code"><input value={p.employee.employeeCode} onChange={event => p.setEmployeeCode(event.target.value)} /></F><F l="Work email"><input value={p.employee.workEmail} onChange={event => p.setEmployee({ ...p.employee, workEmail: event.target.value })} /></F><F l="Department"><Sel v={p.employee.department} set={value => p.setEmployee({ ...p.employee, department: value })} a={p.deps} /></F><F l="Designation"><Sel v={p.employee.designation} set={value => p.setEmployee({ ...p.employee, designation: value })} a={p.desigs} /></F><F l="Employee Grade"><Sel v={p.employee.grade} set={value => p.setEmployee({ ...p.employee, grade: value })} a={p.grades} /></F><F l="Employee type"><Sel v={personal.employmentType || ''} set={value => setPersonal('employmentType', value)} a={p.employmentTypes} /></F><F l="Employee category"><Sel v={personal.skillCategory || ''} set={value => setPersonal('skillCategory', value)} a={p.skillCategories} /></F><F l="Work location"><Sel v={String(p.employee.workLocationId || '')} set={value => p.setEmployee({ ...p.employee, workLocationId: Number(value.split(':')[0] || 0) })} a={p.locations.filter(item => item.isActive && item.clientId === p.employee.clientId).map(item => `${item.id}:${item.name}`)} /></F><F l="Reporting manager"><SearchSelect value={p.employee.reportingManagerUserId ?? ''} onChange={value => p.setEmployee({ ...p.employee, reportingManagerUserId: value ? Number(value) : null })} options={managerOptions} /></F><Chk l="Portal access" v={p.employee.portalAccess} set={value => p.setEmployee({ ...p.employee, portalAccess: value })} /><Chk l="Active" v={p.employee.isActive} set={value => p.setEmployee({ ...p.employee, isActive: value })} /></div>}
     {p.employeeInfotype === '0002' && <div className="grid"><F l="First name"><input value={p.employee.firstName} onChange={event => p.setEmployee({ ...p.employee, firstName: event.target.value })} /></F><F l="Last name"><input value={p.employee.lastName} onChange={event => p.setEmployee({ ...p.employee, lastName: event.target.value })} /></F><F l="Gender"><Sel v={p.employee.gender} set={value => p.setEmployee({ ...p.employee, gender: value })} a={['Male', 'Female', 'Other']} /></F><F l="Date of joining"><input type="date" value={p.employee.dateOfJoining} onChange={event => p.setEmployee({ ...p.employee, dateOfJoining: event.target.value })} /></F><F l="Date of birth"><input type="date" value={personal.dateOfBirth || ''} onChange={event => setPersonal('dateOfBirth', event.target.value)} /></F><F l="PAN"><input value={personal.panNumber || ''} onChange={event => setPersonal('panNumber', event.target.value)} /></F><F l="Aadhaar"><input value={personal.aadhaarNumber || ''} onChange={event => setPersonal('aadhaarNumber', event.target.value)} /></F><F l="UAN Number"><input value={personal.uanNumber || ''} onChange={event => setPersonal('uanNumber', event.target.value)} /></F><F l="Mobile"><input value={personal.mobile || ''} onChange={event => setPersonal('mobile', event.target.value)} /></F></div>}
     {p.employeeInfotype === '0006' && <div className="grid"><F l="Address" w><input value={personal.address || ''} onChange={event => setPersonal('address', event.target.value)} /></F><F l="Correspondence Address" w><input value={personal.correspondenceAddress || ''} onChange={event => setPersonal('correspondenceAddress', event.target.value)} /></F><label className="employee-same-address"><input type="checkbox" checked={!!personal.correspondenceAddress && personal.permanentAddress === personal.correspondenceAddress} onChange={event => copyCorrespondence(event.target.checked)} />Same as correspondence address</label><F l="Permanent Address" w><input value={personal.permanentAddress || ''} onChange={event => setPersonal('permanentAddress', event.target.value)} /></F></div>}
-    {p.employeeInfotype === '0008' && <div className="employee-salary-panel">
+    {p.employeeInfotype === '0008' && (historicalPay
+      ? <EmployeeBasicPayHistoryPreview key={historicalPay.id} record={historicalPay} templates={p.templates} components={p.salaryComponents} onBack={returnToCurrentPay} />
+      : <div className="employee-salary-panel" tabIndex={-1} ref={currentPayPanel}>
       {!assignedTemplate && <Alert showIcon type="warning" message={unavailableAssignment ? `Assigned salary template #${salaryAssignment} is unavailable for this client` : 'Salary template not assigned'} description={unavailableAssignment ? 'Existing salary data is retained. Choose a template available for this client, or select No template assigned to clear the link.' : salaryTemplates.length ? 'Existing Basic Pay and Annual CTC are retained. Select a salary template when you are ready to bind it.' : 'Existing Basic Pay and Annual CTC are retained. Create a salary template for this client, then select it here.'} />}
-      <div className="employee-salary-controls"><F l="Salary template"><Select className="app-search-select" aria-label="Salary template" aria-invalid={unavailableAssignment} showSearch optionFilterProp="label" value={salaryAssignment && salaryAssignment !== '0' ? salaryAssignment : ''} onChange={p.applyStructure} options={[{ value: '', label: 'No template assigned' }, ...(unavailableAssignment ? [{ value: salaryAssignment, label: `Unavailable assigned template (#${salaryAssignment})`, disabled: true }] : []), ...salaryTemplates.map(item => ({ value: String(item.id), label: item.name }))]} /></F><F l="Annual CTC"><AnnualCtcInput value={p.employee.annualCtc} onChange={p.applyCtc} /></F></div>
-      <div className="employee-salary-summary"><article><span>{hasDailyRates ? '30-day gross equivalent' : 'Monthly gross'}</span><b>{money(totals.gross)}</b></article><article><span>{hasDailyRates ? '30-day deduction equivalent' : 'Deductions'}</span><b>{money(totals.deductions)}</b></article><article><span>{hasDailyRates ? '30-day net equivalent' : 'Monthly net'}</span><b>{money(totals.net)}</b></article><article><span>Annual CTC</span><b>{money(p.employee.annualCtc)}</b></article></div>
-      <div className="employee-salary-table">
-        <div className="employee-salary-row employee-salary-head"><span>Component</span><span>Name</span><span>{hasDailyRates ? '30-day equivalent' : 'Monthly'}</span><span>{hasDailyRates ? 'Annual equivalent' : 'Annual'}</span><span>Employee amount / rate<SalaryFieldHelp label="Employee amount / rate" text="Monthly components store a monthly amount. Daily Rate components store the amount per day, not a monthly salary. Equivalents shown assume 30 days; actual pay uses attendance payable days. Annual CTC is optional for daily rates." example="For daily wages enter 700. Payroll with 22 payable days pays Rs 15,400; do not enter 21,000 as the daily rate." /></span></div>
-        {salaryRows.length ? salaryRows.map(({ component, monthly, annual }) => <div className="employee-salary-row" key={component.id}>
-          <div className="employee-salary-code"><span className={`salary-badge ${badgeClass(component.category)}`}>{component.category}</span><b title={component.code}>{component.code}</b></div>
-          <strong title={component.name}>{component.name}</strong>
-          <output>{money(monthly)}</output>
-          <output>{money(annual)}</output>
-          <div><input inputMode="decimal" value={p.salaryOverrides[String(component.id)] ?? p.employeeSalary[String(component.id)] ?? ''} readOnly={!editableAmount(component)} title={component.calculationType === 'Daily Rate' ? 'Rate per payable day' : editableAmount(component) ? 'Employee-specific monthly override' : 'Calculated from salary component master and template'} onChange={event => p.empLine(String(component.id), event.target.value.replace(/[^\d.-]/g, ''))} aria-label={`${component.name} override`} />{component.calculationType === 'Daily Rate' && <small>Rs / payable day</small>}</div>
-        </div>) : <p className="employee-salary-empty">Select a client and salary template, then enter Annual CTC to calculate the salary breakup.</p>}
+      <div className="employee-salary-controls"><F l="Salary template"><Select className="app-search-select" aria-label="Salary template" aria-invalid={unavailableAssignment} showSearch optionFilterProp="label" value={salaryAssignment && salaryAssignment !== '0' ? salaryAssignment : ''} onChange={p.applyStructure} options={[{ value: '', label: 'No template assigned' }, ...(unavailableAssignment ? [{ value: salaryAssignment, label: `Unavailable assigned template (#${salaryAssignment})`, disabled: true }] : []), ...salaryTemplates.map(item => ({ value: String(item.id), label: item.name }))]} /></F><F l="Annual CTC"><AnnualCtcInput value={p.employee.annualCtc} onChange={p.applyCtc} /></F>
+        <F l="Payable days"><input type="number" inputMode="decimal" min={0} max={payrollDays} step={0.01} value={payableDaysText} aria-invalid={!validDays} onChange={event => setPayableDaysInput(event.target.value)} /></F>
       </div>
-    </div>}
+      <div className="employee-salary-summary"><article><span>{hasDailyRates ? `${payrollDays}-day gross equivalent` : 'Monthly gross'}</span><b>{money(totals.gross)}</b></article><article><span>{hasDailyRates ? `${payrollDays}-day deduction equivalent` : 'Monthly deductions'}</span><b>{money(totals.deductions)}</b></article>
+        <article className="employee-net-preview"><span><WalletOutlined /> Net salary preview</span><output aria-label="Net salary preview" aria-live="polite">{previewNet !== null && Number.isFinite(previewNet) ? `Rs ${previewNet.toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : '—'}</output><small>{!validDays ? `Enter 0 to ${payrollDays} days.` : `${payableDays} of ${payrollDays} days · Template estimate`}</small></article><article><span>Annual CTC</span><b>{money(p.employee.annualCtc)}</b></article></div>
+      {previewError && <Alert type="warning" showIcon message={`Net salary preview unavailable. ${previewError}`} />}
+      <div className="employee-salary-table">
+        <div className="employee-salary-row employee-salary-head"><span>Component</span><span>Name</span><span>{hasDailyRates ? 'Monthly / daily rate' : 'Monthly'}</span><span>Annual</span><span>Calculated data<SalaryFieldHelp label="Calculated data" text="Amount for the selected payable days. The template decides which components are pro-rated. Daily rates are multiplied by payable days." example="Rs 31,000 with pro-rata and 21 of 31 payable days gives Rs 21,000." /></span></div>
+        {p.structureComponents.length ? p.structureComponents.map(component => {
+          const id = String(component.id), fullAmount = fullMonthById.get(id), calculated = calculatedById.get(id)
+          const dailyRate = component.calculationType === 'Daily Rate'
+          const value = p.salaryOverrides[id] ?? (fullAmount ? fullAmount.error ? '' : String(fullAmount.dailyRate ?? fullAmount.monthly) : p.savedAmounts[id] ?? '')
+          const update = editableAmount(component) && !p.saving ? (amount: string) => p.empLine(id, amount) : undefined
+          return <div className="employee-salary-row" key={`${salaryAssignment}:${id}`}>
+            <div className="employee-salary-code"><span className={`salary-badge ${badgeClass(component.category)}`}>{component.category}</span><b title={component.code}>{component.code}</b></div>
+            <strong title={component.name}>{component.name}</strong>
+            <div><BasicPayAmountInput label={`${component.name} ${dailyRate ? 'daily rate' : 'monthly'}`} value={value} onChange={update} />
+              {dailyRate && <small>Rs / day · {employeeSalaryPeriodAmount(value, payrollDays) || '—'} this month</small>}</div>
+            <div><BasicPayAmountInput label={`${component.name} annual`} value={value} units={dailyRate ? payrollDays * 12 : 12} onChange={update} />
+              {dailyRate && <small>12 × {payrollDays}-day equivalent</small>}</div>
+            <output aria-label={`${component.name} calculated amount`}>{calculated !== undefined && Number.isFinite(calculated) ? `Rs ${calculated.toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : '—'}</output>
+          </div>
+        }) : <p className="employee-salary-empty">Select a client and salary template, then enter Annual CTC to calculate the salary breakup.</p>}
+      </div>
+    </div>)}
     {p.employeeInfotype === '0009' && <div className="grid"><F l="Bank"><input value={payment.bankName || ''} onChange={event => setPayment('bankName', event.target.value)} /></F><F l="Account no"><input value={payment.bankAccountNo || ''} onChange={event => setPayment('bankAccountNo', event.target.value)} /></F><F l="IFSC"><input value={payment.ifscCode || ''} onChange={event => setPayment('ifscCode', event.target.value)} /></F><F l="Payment mode"><Sel v={payment.paymentMode || ''} set={value => setPayment('paymentMode', value)} a={['Bank Transfer', 'Cheque', 'Cash']} /></F></div>}
     {p.employeeInfotype === 'DOCS' && <EmployeeAttachmentPanel employeeId={p.employee.id} clientId={p.employee.clientId} />}
     {p.employeeInfotype === '360' && <EmployeeActivity360 employeeId={p.employee.id} clientId={p.employee.clientId} />}
-    {p.employeeInfotype !== '0000' && p.employeeInfotype !== 'DOCS' && p.employeeInfotype !== '360' && <div className="grid"><F l="Change reason" w><input value={p.changeReason} onChange={event => p.setChangeReason(event.target.value)} placeholder="Reason for this infotype change" /></F></div>}
+    {!historicalPay && p.employeeInfotype !== '0000' && p.employeeInfotype !== 'DOCS' && p.employeeInfotype !== '360' && <div className="grid"><F l="Change reason" w><input value={p.changeReason} onChange={event => p.setChangeReason(event.target.value)} placeholder="Reason for this infotype change" /></F></div>}
     </section>
-    {p.employee.id > 0 && p.employee.clientId > 0 && !['0000', 'DOCS', '360'].includes(p.employeeInfotype) && <EmployeeDynamicFields employeeId={p.employee.id} clientId={p.employee.clientId} infotypeCode={p.employeeInfotype} changeReason={p.changeReason} />}
-    {p.employeeInfotype === '0008' && p.employee.id > 0 && <EmptySalarySetupCleanup employeeId={p.employee.id} clientId={p.employee.clientId} employeeCode={p.employee.employeeCode} onApplied={p.closeModal} />}
-    <InfotypeHistory employee={p.employee} infotypeCode={p.employeeInfotype} infotypes={p.infotypes} clients={p.clients} locations={p.locations} managerUsers={p.managerUsers} templates={p.templates} />
-    {p.saveError && <Alert type="error" showIcon role="alert" message={p.saveError} />}
+    {p.employee.id > 0 && p.employee.clientId > 0 && !['0000', 'DOCS', '360'].includes(p.employeeInfotype) && <div hidden={!!historicalPay}>
+      <EmployeeDynamicFields employeeId={p.employee.id} clientId={p.employee.clientId} infotypeCode={p.employeeInfotype} changeReason={p.changeReason} />
+    </div>}
+    {p.employeeInfotype === '0008' && p.employee.id > 0 && <div hidden={!!historicalPay}>
+      <EmptySalarySetupCleanup employeeId={p.employee.id} clientId={p.employee.clientId} employeeCode={p.employee.employeeCode} onApplied={p.closeModal} />
+    </div>}
+    <InfotypeHistory employee={p.employee} infotypeCode={p.employeeInfotype} infotypes={p.infotypes} clients={p.clients} locations={p.locations} managerUsers={p.managerUsers} templates={p.templates} appliedSalaryId={historicalPay?.id} onApplySalary={p.employeeInfotype === '0008' && !p.saving ? row => setHistoricalPayId(row.id) : undefined} />
+    {!historicalPay && p.saveError && <Alert type="error" showIcon role="alert" message={p.saveError} />}
     </div>
     <div className="actions">
       <button type="button" className="secondary" onClick={p.closeModal}>{p.employeeInfotype === 'DOCS' || p.employeeInfotype === '360' ? 'Close' : 'Cancel'}</button>
       {p.employeeInfotype === 'DOCS' && !p.employee.id && <button type="button" onClick={() => p.setEmployeeInfotype('0001')}>Enter employee details</button>}
-      {p.employeeInfotype !== 'DOCS' && p.employeeInfotype !== '360' && <button id="employee-infotype-save" type="button" className={p.dirty ? 'employee-update' : undefined} disabled={p.saving || p.employeeInfotype === '0000'} onClick={p.saveEmployee}>{p.saving ? (p.employee.id ? 'Updating…' : 'Saving…') : p.dirty ? 'Update' : 'Save infotype'}</button>}
+      {!historicalPay && p.employeeInfotype !== 'DOCS' && p.employeeInfotype !== '360' && <button id="employee-infotype-save" type="button" className={p.dirty ? 'employee-update' : undefined} disabled={p.saving || p.employeeInfotype === '0000'} onClick={p.saveEmployee}>{p.saving ? (p.employee.id ? 'Updating…' : 'Saving…') : p.dirty ? 'Update' : 'Save infotype'}</button>}
     </div></section>
 }
 
@@ -1273,11 +1409,16 @@ function EmployeeActionEditor(p: { employee: Employee; locations: WorkLocation[]
   return <section className="employee-action-box"><div className="grid"><F l="Action"><Sel v={action.actionType} set={value => set('actionType', value)} a={['Promotion', 'Demotion', 'Transfer', 'Retire', 'Terminate', 'Resign', 'Rehire']} /></F><F l="Effective date"><input type="date" value={action.effectiveDate} onChange={event => set('effectiveDate', event.target.value)} /></F><F l="Reason"><input value={action.reason} onChange={event => set('reason', event.target.value)} /></F><F l="Department"><Sel v={action.department} set={value => set('department', value)} a={p.deps} /></F><F l="Designation"><Sel v={action.designation} set={value => set('designation', value)} a={p.desigs} /></F><F l="Grade"><Sel v={action.grade} set={value => set('grade', value)} a={p.grades} /></F><F l="Work location"><Sel v={String(action.workLocationId || '')} set={value => set('workLocationId', Number(value.split(':')[0] || 0))} a={p.locations.filter(item => item.isActive && item.clientId === p.employee.clientId).map(item => `${item.id}:${item.name}`)} /></F></div><button type="button" onClick={submit}>Save action</button></section>
 }
 
-function InfotypeHistory(p: { employee: Employee; infotypeCode: EmployeeInfotypeCode; infotypes: EmployeeInfotypeRecord[]; clients: Client[]; locations: WorkLocation[]; managerUsers: WorkflowApprover[]; templates: Structure[] }) {
+function InfotypeHistory(p: { employee: Employee; infotypeCode: EmployeeInfotypeCode; infotypes: EmployeeInfotypeRecord[]; clients: Client[]; locations: WorkLocation[]; managerUsers: WorkflowApprover[]; templates: Structure[]; appliedSalaryId?: number; onApplySalary?: (row: EmployeeInfotypeRecord) => void }) {
   if (!p.employee.id || p.infotypeCode === 'DOCS' || p.infotypeCode === '360') return null
   const rows = p.infotypes.filter(row => row.infotypeCode === p.infotypeCode).sort((a, b) => statusRank(a.status) - statusRank(b.status) || String(b.effectiveFrom).localeCompare(String(a.effectiveFrom)))
   const infotypeName = employeeInfotypes.find(item => item.code === p.infotypeCode)?.name ?? 'Infotype'
-  return <section className="employee-history-grid single"><div><h4>{p.infotypeCode} - {infotypeName} historical records</h4><DataTable rows={rows} getRowId={row => row.id} emptyText="No records for this infotype yet." exportFileName={`employee-infotypes-${p.employee.employeeCode}-${p.infotypeCode}`} columns={infotypeHistoryColumns(p.infotypeCode, p)} /></div></section>
+  const actions = p.onApplySalary ? (row: EmployeeInfotypeRecord) => {
+    if (row.employeeId !== p.employee.id || row.clientId !== p.employee.clientId) return null
+    const applied = p.appliedSalaryId === row.id
+    return <Button size="small" disabled={applied} aria-label={`Apply Basic Pay history from ${dateText(row.effectiveFrom)} for preview`} onClick={() => p.onApplySalary?.(row)}>{applied ? 'Applied' : 'Apply'}</Button>
+  } : undefined
+  return <section className="employee-history-grid single"><div><h4>{p.infotypeCode} - {infotypeName} historical records</h4><DataTable rows={rows} getRowId={row => row.id} emptyText="No records for this infotype yet." exportFileName={`employee-infotypes-${p.employee.employeeCode}-${p.infotypeCode}`} columns={infotypeHistoryColumns(p.infotypeCode, p)} actions={actions} actionsWidth={94} /></div></section>
 }
 
 function infotypeHistoryColumns(code: EmployeeInfotypeCode, refs: { clients: Client[]; locations: WorkLocation[]; managerUsers: WorkflowApprover[]; templates: Structure[] }): Column<EmployeeInfotypeRecord>[] {

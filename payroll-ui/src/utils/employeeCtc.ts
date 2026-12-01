@@ -1,4 +1,5 @@
 const maximumAnnualPaise = 999999999999999999n
+const maximumEmployeeSalaryUnits = 10000000000000n
 
 export function parseSalaryUnits(text: string, scale: number, maximum: bigint, allowGrouping = false, roundExcess = false): bigint | null {
   let value = text.trim()
@@ -18,12 +19,30 @@ export function parseSalaryUnits(text: string, scale: number, maximum: bigint, a
 }
 
 export function normalizeEmployeeSalaryAmount(text: string): string {
-  const maximum = 10000000000000n
-  if (!text.trim() || parseSalaryUnits(text, 4, maximum) !== null) return text
-  const units = parseSalaryUnits(text, 4, maximum, false, true)
-  if (units === null) return text
+  if (!text.trim() || parseSalaryUnits(text, 4, maximumEmployeeSalaryUnits) !== null) return text
+  const units = parseEmployeeSalaryInputUnits(text)
+  return units === null ? text : displayEmployeeSalaryUnits(units)
+}
+
+function displayEmployeeSalaryUnits(units: bigint) {
   const fraction = (units % 10000n).toString().padStart(4, '0').replace(/0+$/, '')
   return (units / 10000n).toString() + (fraction ? '.' + fraction : '')
+}
+
+export function parseEmployeeSalaryInputUnits(text: string) {
+  return parseSalaryUnits(text, 4, maximumEmployeeSalaryUnits, false, true)
+}
+
+export function employeeSalaryPeriodAmount(unitAmount: string, unitsPerPeriod: number) {
+  const units = parseSalaryUnits(unitAmount, 4, maximumEmployeeSalaryUnits)
+  return units === null ? '' : displayEmployeeSalaryUnits(units * BigInt(unitsPerPeriod))
+}
+
+export function employeeSalaryUnitAmount(periodAmount: string, unitsPerPeriod: number) {
+  if (!periodAmount.trim()) return ''
+  const multiple = BigInt(unitsPerPeriod)
+  const units = parseSalaryUnits(periodAmount, 4, maximumEmployeeSalaryUnits * multiple, true)
+  return units === null ? null : displayEmployeeSalaryUnits((units + multiple / 2n) / multiple)
 }
 
 function displayPaise(paise: bigint) {

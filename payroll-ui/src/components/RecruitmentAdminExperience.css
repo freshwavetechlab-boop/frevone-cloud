@@ -8,6 +8,10 @@
 
 /* Recruitment Administration owns a compact, Ant Design-native visual system.
    Everything is scoped so legacy Settings overrides cannot stretch its controls. */
+.recruitment-admin.recruitment-hiring-template-manager { display:flex!important;flex:1;flex-direction:column;height:100%;min-height:0;overflow:hidden; }
+.recruitment-admin.recruitment-hiring-template-manager > .recruitment-admin-content { display:flex!important;flex:1;flex-direction:column;min-height:0;overflow:hidden!important; }
+.recruitment-hiring-template-manager .hrms-list-surface { display:flex;flex:1;flex-direction:column;min-height:0;min-width:0; }
+.recruitment-hiring-template-manager .recruitment-admin-content > .ant-alert { flex:none; }
 .recruitment-admin {
   --ra-primary: #6546e8;
   --ra-primary-soft: #f4f1ff;

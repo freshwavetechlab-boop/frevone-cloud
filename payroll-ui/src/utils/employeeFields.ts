@@ -69,10 +69,10 @@ export function exportCompleteEmployees(rows: Employee[], exchange: EmployeeFiel
     if (!prior) salaryFields.set(field.code, field)
   }
   const editableSalary = components.length > 0 && assignments.some(Boolean)
-  // A dated component update cannot also import a calculated Salary Json or a
+  // A recurring component update cannot also import a calculated Salary Json or a
   // template name. Keep that original data in the ignored References sheet.
   const fields = editableSalary ? definition.fields.filter(field => !['SalaryJson', 'SalaryTemplate'].includes(field.code)) : definition.fields
-  const headers = [...fields.map(field => field.header), ...[...salaryFields.values()].map(field => field.header), ...(editableSalary ? ['Salary Effective From'] : [])]
+  const headers = [...fields.map(field => field.header), ...[...salaryFields.values()].map(field => field.header)]
   const values = rows.map((row, index) => {
     const template = assignments[index]
     const inputCodes = new Set(template ? templateFields.get(String(template.id))?.map(field => field.code) : [])
@@ -87,15 +87,15 @@ export function exportCompleteEmployees(rows: Employee[], exchange: EmployeeFiel
         if (new Set(aliases.map(key => String(salary[key] ?? ''))).size > 1)
           throw new Error(`${row.employeeCode}: ${component?.name} has conflicting saved input aliases. Review the employee salary inputs before exporting.`)
         return aliases.length ? String(salary[aliases[0]] ?? '') : ''
-      }), ...(editableSalary ? [''] : [])]
+      })]
   })
   downloadXlsx('employee-master.xlsx', [{ name: 'Employees', rows: [
     headers, ...values,
   ] }, { name: 'Instructions', rows: [['Edit the Employees sheet; choose Update existing for corrections or Add new + update existing for new employees too.'], ['For new employees leave Employee ID blank and supply a new Employee Code.'], ['Blank cells keep existing values. Explicit 0 means zero. Keep CUSTOM and SALARY_INPUT markers in column headers.'],
     ...(editableSalary ? [
       ['Salary columns contain only saved monthly amounts or daily rates for each employee’s assigned template. Calculated formulas remain in the salary template.'],
-      ['Use HRMS template: fill Salary Effective From (YYYY-MM-DD) for salary changes and retain each row’s Salary Template Id. Review every change before importing.'],
-      ['Map any spreadsheet: select the intended saved template and salary effective date. Template ID and the original backup are not individual salary-input mappings.'],
+      ['Use HRMS template: retain each row’s Salary Template Id. Review any edits to recurring Basic Pay before importing.'],
+      ['Map any spreadsheet: select the saved template for the salary input columns.'],
       ['For CTC, edit Annual CTC or Monthly CTC and clear the other cell; preview derives the other amount. If both are supplied they must agree.'],
       ['References is a backup only and is never imported. Do not copy Salary Json or Salary Template names into component updates.'],
     ] : []), ['Documents are uploaded separately from the employee Documents tab.']] },

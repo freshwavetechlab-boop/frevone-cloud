@@ -1,14 +1,14 @@
 import type { AttachmentAccessTicket, AttachmentAttribute, AttachmentFieldConfiguration, AttachmentStorageHealthResult, AttachmentStorageServer, AttachmentTargetOption, EntityAttachment, GoogleDriveConnectStart, GoogleDriveSetup } from '../types/payroll'
-import { apiRequest, apiUrl, deleteJson, getJson, getJsonResult, postEmpty, postForm, postFormWithProgress, postJson } from './apiClient'
+import { apiRequest, apiUrl, deleteJson, getJson, getJsonResult, postEmpty, postForm, postFormWithProgress, postJson, type ApiOptions } from './apiClient'
 
 export const getAttachmentTargets = () => getJson<AttachmentTargetOption[]>('/api/attachment-targets', [])
 export const getAttachmentAttributes = (clientId?: number) => getJson<AttachmentAttribute[]>(`/api/attachment-attributes${clientId == null ? '' : `?clientId=${clientId}`}`, [])
-export const saveAttachmentAttribute = (row: AttachmentAttribute) => postJson('/api/attachment-attributes', row, row, { successMessage: 'Attachment attribute saved.' })
+export const saveAttachmentAttribute = (row: AttachmentAttribute, options: ApiOptions = {}) => postJson('/api/attachment-attributes', row, row, { successMessage: 'Attachment attribute saved.', ...options })
 export const getAttachmentConfigurations = (clientId?: number) => getJson<AttachmentFieldConfiguration[]>(`/api/attachment-configurations${clientId == null ? '' : `?clientId=${clientId}`}`, [])
 export const getEffectiveAttachmentConfigurations = (clientId: number, moduleCode: string, formCode: string) => getJson<AttachmentFieldConfiguration[]>(`/api/attachment-configurations/effective?${new URLSearchParams({ clientId: String(clientId), moduleCode, formCode })}`, [])
 export const getJoiningDocumentConfigurations = (clientId: number) => getJson<AttachmentFieldConfiguration[]>(`/api/attachments/joining-document-configurations?${new URLSearchParams({ clientId: String(clientId) })}`, [], { loader: false, toast: false })
 export const getEffectiveAttachmentConfigurationsResult = (clientId: number, moduleCode: string, formCode: string) => getJsonResult<AttachmentFieldConfiguration[]>(`/api/attachment-configurations/effective?${new URLSearchParams({ clientId: String(clientId), moduleCode, formCode })}`, [], { loader: false, toast: false })
-export const saveAttachmentConfiguration = (row: AttachmentFieldConfiguration) => postJson('/api/attachment-configurations', row, row, { successMessage: 'Attachment field configuration saved.' })
+export const saveAttachmentConfiguration = (row: AttachmentFieldConfiguration, options: ApiOptions = {}) => postJson('/api/attachment-configurations', row, row, { successMessage: 'Attachment field configuration saved.', ...options })
 export const getAttachmentStorageServers = () => getJson<AttachmentStorageServer[]>('/api/attachment-storage-servers', [])
 export const getAttachmentStorageServerFiles = (storageServerId: number) => getJson<EntityAttachment[]>(`/api/attachment-storage-servers/${storageServerId}/files`, [])
 export const fetchAttachmentStorageServerFile = (storageServerId: number, publicId: string, download = false) => apiRequest(`/api/attachment-storage-servers/${storageServerId}/files/${publicId}/content?download=${download}`)

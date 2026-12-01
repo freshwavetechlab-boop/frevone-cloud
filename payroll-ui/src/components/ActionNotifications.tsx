@@ -62,6 +62,32 @@ export default function ActionNotifications() {
   const incomingScope = incomingMailNoticeScope(session?.user)
   const currentIncomingScope = useRef(incomingScope)
   currentIncomingScope.current = incomingScope
+  const employeeGeneration = useRef(0)
+  const refreshEmployeeJobs = useCallback(async () => {
+    const attempt = ++employeeGeneration.current
+    const result = canSeeEmployeeJobs ? await listEmployeeImportJobs() : null
+    if (attempt !== employeeGeneration.current || currentEmployeeScope.current !== employeeScope) return result
+    const received = result?.data?.items
+    if (result?.ok && Array.isArray(received)) {
+      const previous = lastEmployeeFeed.current
+      lastEmployeeFeed.current = { scope: employeeScope, items: received }
+      setEmployeeFeed(lastEmployeeFeed.current)
+      if (previous.scope === employeeScope) {
+        const previousStates = new Map(previous.items.map(job => [job.jobId, job.state]))
+        const changedClients = new Map<number, boolean>()
+        for (const job of received) {
+          if (employeeJobIsRunning(job) || previousStates.get(job.jobId) === job.state || !(job.updated || job.inserted || job.state === 'Failed')) continue
+          const cleanup = job.kind === 'salary-template-assignment-cleanup' && job.state === 'Completed' && job.updated > 0
+          changedClients.set(job.clientId, cleanup || changedClients.get(job.clientId) === true)
+        }
+        changedClients.forEach((cleanup, clientId) => notifyEmployeeMasterSaved(clientId, cleanup))
+      }
+    } else if (!canSeeEmployeeJobs || result?.status === 403 || result?.status === 401) {
+      lastEmployeeFeed.current = { scope: '', items: [] }
+      setEmployeeFeed(lastEmployeeFeed.current)
+    }
+    return result
+  }, [canSeeEmployeeJobs, employeeScope])
   const refresh = useCallback(async () => {
     const attempt = ++generation.current
     emailPageRequest.current = false
@@ -80,7 +106,7 @@ export default function ActionNotifications() {
       canSeeMailJobs ? getExcelPayslipMailJobs() : Promise.resolve(null),
       getRecruitmentMomPings(),
       canSeeOfferJobs ? getOfferMailJobs() : Promise.resolve(null),
-      canSeeEmployeeJobs ? listEmployeeImportJobs() : Promise.resolve(null),
+      refreshEmployeeJobs(),
       canSeeEmployeeJobs ? Promise.all(Array.from({ length: emailPages }, (_, page) => getEmployeeEmailReminders(page * 100))) : Promise.resolve(null),
       canSeeIncoming ? Promise.all(Array.from({ length: incomingPages }, (_, page) => getIncomingMailNotices(page * 20))) : Promise.resolve(null),
     ])
@@ -108,24 +134,6 @@ export default function ActionNotifications() {
     else if (!canSeeOfferJobs || offerJobs?.status === 403) setOfferFeed({ scope: offerScope, items: [] })
     const receivedEmployees = employeeJobs?.data?.items
     const employeeJobsValid = employeeJobs?.ok && Array.isArray(receivedEmployees)
-    if (employeeJobsValid) {
-      const previous = lastEmployeeFeed.current
-      if (previous.scope === employeeScope) {
-        const previousStates = new Map(previous.items.map(job => [job.jobId, job.state]))
-        const changedClients = new Map<number, boolean>()
-        for (const job of receivedEmployees) {
-          if (employeeJobIsRunning(job) || previousStates.get(job.jobId) === job.state || !(job.updated || job.inserted || job.state === 'Failed')) continue
-          const cleanup = job.kind === 'salary-template-assignment-cleanup' && job.state === 'Completed' && job.updated > 0
-          changedClients.set(job.clientId, cleanup || changedClients.get(job.clientId) === true)
-        }
-        changedClients.forEach((cleanup, clientId) => notifyEmployeeMasterSaved(clientId, cleanup))
-      }
-      lastEmployeeFeed.current = { scope: employeeScope, items: receivedEmployees }
-      setEmployeeFeed(lastEmployeeFeed.current)
-    } else if (!canSeeEmployeeJobs || employeeJobs?.status === 403 || employeeJobs?.status === 401) {
-      lastEmployeeFeed.current = { scope: '', items: [] }
-      setEmployeeFeed(lastEmployeeFeed.current)
-    }
     const firstReminderPage = reminderPages?.[0]
     const mergedReminders = reminderPages?.flatMap(page => page.data.items) ?? []
     const remindersValid = Boolean(firstReminderPage?.ok && reminderPages?.every(page => page.ok && page.data.total === firstReminderPage.data.total)
@@ -146,21 +154,28 @@ export default function ActionNotifications() {
     setIncomingFeed(lastIncomingFeed.current)
     setError(!tasks.ok || !momPings.ok || (interviews && !interviews.ok) || (configuration && !configuration.ok) || (mailJobs && !jobsValid) || (offerJobs && !offersValid) || (employeeJobs && !employeeJobsValid) || (reminderPages && !remindersValid) || (incomingResults && !incomingValid) ? 'Some notifications could not be refreshed. Retry to see the latest progress.' : '')
     setLoading(false)
-  }, [session?.user.id, session?.user.clientId, session?.user.permissions.join('|'), offerScope, employeeScope, incomingScope, canSeeIncoming])
+  }, [session?.user.id, session?.user.clientId, session?.user.permissions.join('|'), offerScope, employeeScope, incomingScope, canSeeIncoming, refreshEmployeeJobs])
 
   const visibleEmailReminders = canSeeEmployeeJobs && emailReminders.scope === employeeScope ? emailReminders : emptyEmailReminders(employeeScope)
   const visibleIncoming = canSeeIncoming && incomingFeed.scope === incomingScope ? incomingFeed : emptyIncomingMailNotices()
-  const notifications: ActionItem[] = [...visibleIncoming.items.map(notice => ({
+  const employeeNotifications: ActionItem[] = [...(canSeeEmployeeJobs && employeeFeed.scope === employeeScope ? employeeFeed.items : [])]
+    .sort((a, b) => Number(employeeJobIsRunning(b)) - Number(employeeJobIsRunning(a)) || (Date.parse(b.createdAtUtc || '') || 0) - (Date.parse(a.createdAtUtc || '') || 0))
+    .map(job => ({ key: `employee-import:${job.jobId}`, title: employeeJobTitle(job),
+      detail: `${job.clientName} · ${job.state} · ${job.completedRows}/${job.totalRows} processed · ${job.updated} updated · ${job.inserted} added`,
+      route: `/employees/master?clientId=${job.clientId}&importJobId=${encodeURIComponent(job.jobId)}`, employeeJob: job }))
+  const activeEmployeeJob = employeeNotifications.some(item => item.employeeJob && employeeJobIsRunning(item.employeeJob))
+  useEffect(() => {
+    if (!activeEmployeeJob) return
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshEmployeeJobs() }, 3000)
+    return () => window.clearInterval(timer)
+  }, [activeEmployeeJob, refreshEmployeeJobs])
+  const notifications: ActionItem[] = [...employeeNotifications, ...visibleIncoming.items.map(notice => ({
     key: `incoming-mail:${notice.id}`, title: 'Incoming email', detail: `${notice.fromName || notice.fromAddress} · ${notice.subject || '(No subject)'}`,
     route: '', incomingMail: notice,
   })), ...visibleEmailReminders.items.map(reminder => ({
     key: `employee-email:${employeeEmailReminderKey(reminder)}`, title: reminder.emailIssue === 'Missing' ? 'Email missing — please update email' : 'Email invalid — please update email',
     detail: `${reminder.employeeName || 'Employee'} · ${reminder.employeeCode || `#${reminder.employeeId}`} · ${reminder.clientName || `Client #${reminder.clientId}`}`,
     route: `/employees/master?clientId=${reminder.clientId}&employeeId=${reminder.employeeId}&edit=0001`,
-  })), ...(canSeeEmployeeJobs && employeeFeed.scope === employeeScope ? employeeFeed.items : []).map(job => ({
-    key: `employee-import:${job.jobId}`, title: employeeJobTitle(job),
-    detail: `${job.clientName} · ${job.state} · ${job.completedRows}/${job.totalRows} processed · ${job.inserted + job.updated} saved`,
-    route: `/employees/master?clientId=${job.clientId}&importJobId=${encodeURIComponent(job.jobId)}`, employeeJob: job
   })), ...items, ...(canSeeMailJobs && jobFeed.scope === jobScope ? jobFeed.items : [])
     .filter(job => !job.dismissedAtUtc && (!session?.user.clientId || job.clientId === session.user.clientId))
     .map(job => ({ key: `excel-mail:${job.id}`, title: job.status === 'Completed' ? 'Excel payslip email complete' : job.status === 'Needs attention' ? 'Excel payslip email needs attention' : 'Excel payslip email in progress', detail: `${job.clientName} · ${job.month}`, route: `/reports/payroll-reports?report=excel-payslips&clientId=${job.clientId}&batchId=${encodeURIComponent(job.batchId)}&mailJobId=${encodeURIComponent(job.id)}`, mailJob: job })),

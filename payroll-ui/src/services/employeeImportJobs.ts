@@ -2,6 +2,7 @@ import { getJsonResult, postJson } from './apiClient'
 import type { BulkImportStatus } from './settingsService'
 
 export type EmployeeImportJob = BulkImportStatus & {
+  createdAtUtc?: string
   clientId: number
   clientName: string
   kind: 'employee-import' | 'salary-template-assignment' | 'salary-template-assignment-cleanup'

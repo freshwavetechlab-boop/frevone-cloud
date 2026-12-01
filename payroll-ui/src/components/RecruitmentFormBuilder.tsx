@@ -4,7 +4,7 @@ import dayjs from 'dayjs'
 import {
   AppstoreAddOutlined, ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, EditOutlined, FileAddOutlined, HolderOutlined, PlusOutlined,
 } from '@ant-design/icons'
-import { Alert, Button, Card, DatePicker, Drawer, Dropdown, Empty, Form, Input, InputNumber, List, Modal, Popconfirm, Select, Space, Switch, Tag, Tooltip, message as antMessage } from 'antd'
+import { Alert, Button, Card, DatePicker, Drawer, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, Tooltip, message as antMessage } from 'antd'
 import { useAuthSession } from './AuthGate'
 import { useToast } from './ToastProvider'
 import { getClients } from '../services/payrollService'
@@ -14,7 +14,7 @@ import {
   deleteRecruitmentFormDefinition, getRecruitmentForm, getRecruitmentForms, getRecruitmentOrchestrationLookups, publishRecruitmentFormVersion,
   saveRecruitmentFormDefinition, saveRecruitmentFormVersion, createSimilarRecruitmentForm,
 } from '../services/recruitmentOrchestrationService'
-import type { Client } from '../types/payroll'
+import type { AttachmentFieldConfiguration, Client } from '../types/payroll'
 import type {
   DynamicFormDefinition, DynamicFormField, DynamicFormFieldOption, DynamicFormFieldTypeCode, DynamicFormSection,
   DynamicFormValidationRule, DynamicFormValidationRuleType, DynamicFormVersion, RecruitmentOrchestrationLookups,
@@ -22,6 +22,8 @@ import type {
 import { employeeCoreFields } from '../utils/employeeFields'
 import { attachmentConfigurationLabel } from '../utils/attachmentConfigurationLabel'
 import DataTable from './DataTable'
+import RecruitmentEditorDrawer from './RecruitmentEditorDrawer'
+import AttachmentConfigurationQuickAdd from './AttachmentConfigurationQuickAdd'
 import { useSessionPreference } from '../hooks/useRecruitmentPreferences'
 import { isSelectedClientUser } from '../utils/clientAccess'
 import './RecruitmentOrchestration.css'
@@ -50,10 +52,16 @@ const employeeInfoTypes = [
   { value: '0001', label: 'Organization' }, { value: '0002', label: 'Personal data' },
   { value: '0006', label: 'Addresses' }, { value: '0008', label: 'Basic pay' }, { value: '0009', label: 'Bank details' },
 ]
-const semanticOptions = ['FIRST_NAME', 'LAST_NAME', 'FATHERS_NAME', 'EMAIL', 'PHONE', 'RESUME', 'CONSENT', 'CURRENT_LOCATION', 'CURRENT_COMPANY', 'CURRENT_DESIGNATION', 'TOTAL_EXPERIENCE_MONTHS', 'HIGHEST_QUALIFICATION', 'CERTIFICATIONS', 'CURRENT_CTC', 'EXPECTED_CTC', 'NOTICE_PERIOD_DAYS']
+const semanticOptions = ['FIRST_NAME', 'LAST_NAME', 'FATHERS_NAME', 'EMAIL', 'PHONE', 'RESUME', 'CONSENT', 'CURRENT_LOCATION', 'CURRENT_COMPANY', 'CURRENT_DESIGNATION', 'TOTAL_EXPERIENCE_MONTHS', 'TOTAL_EXPERIENCE_YEARS', 'HIGHEST_QUALIFICATION', 'CERTIFICATIONS', 'CURRENT_CTC', 'EXPECTED_CTC', 'NOTICE_PERIOD_DAYS']
 const emptyLookups: RecruitmentOrchestrationLookups = { lookupSources: [], attachmentConfigurations: [], attachmentFieldConfigurations: [], workflows: [], forms: [], positions: [], atsProfiles: [] }
 const localId = () => -Math.floor(Date.now() + Math.random() * 100000)
 const code = (value: string) => value.toUpperCase().trim().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+const fieldCodeForName = (label: string, fields: DynamicFormField[], id: number) => {
+  const base = code(label).slice(0, 110) || `FIELD_${Math.abs(id)}`
+  let next = base
+  for (let suffix = 2; fields.some(field => field.id !== id && code(field.stableFieldCode) === next); suffix++) next = `${base}_${suffix}`
+  return next
+}
 const isRecruitmentCandidateForm = (form: DynamicFormDefinition) => form.moduleCode.toUpperCase() === 'RECRUITMENT'
   && form.entityType.toUpperCase() === 'CANDIDATE' && !form.purposeCode.toUpperCase().startsWith('EMPLOYEE')
 const isChoice = (type: DynamicFormFieldTypeCode) => ['SEARCH_SELECT', 'MULTI_SELECT', 'RADIO'].includes(type)
@@ -96,7 +104,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
   const [modal, modalHolder] = Modal.useModal()
   const [message, messageHolder] = antMessage.useMessage()
   const [saveError, setSaveError] = useState('')
-  const failSave = (error: string) => { setSaveError(error); if (employeeMode) toast(error, 'error'); return false }
+  const failSave = (error: string) => { setSaveError(error); toast(error, 'error'); return false }
   const apiBase = employeeMode ? '/api/employees/field-configuration' : '/api/recruitment-orchestration'
   const canDelete = !employeeMode && Boolean(session?.user.permissions.includes('settings.manage'))
   const scopeUser = session?.originalUser || session?.user
@@ -105,6 +113,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
   const [clientId, setClientId] = useState(employeeMode ? initialClientId : boundClientId || initialClientId)
   const [employeeType, setEmployeeType] = useSessionPreference<string>(`employees.fields:${session?.user.id}:${clientId}:infotype`, '0002')
   const [forms, setForms] = useState<DynamicFormDefinition[]>([])
+  const [editorOpen, setEditorOpen] = useState(false)
   const [lookups, setLookups] = useState(emptyLookups)
   const [definition, setDefinition] = useState<DynamicFormDefinition | null>(null)
   const [version, setVersion] = useState<DynamicFormVersion | null>(null)
@@ -112,9 +121,9 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null)
   const [selectedFieldId, setSelectedFieldId] = useState<number | null>(null)
   const [fieldDrawer, setFieldDrawer] = useState(false)
+  const [paletteSectionId, setPaletteSectionId] = useState<number | null>(null)
   const [sectionEditor, setSectionEditor] = useState<DynamicFormSection | null>(null)
   const [saving, setSaving] = useState(false)
-  const [publishOpen, setPublishOpen] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [dragging, setDragging] = useState<BuilderDragPayload | null>(null)
   const [dropSectionId, setDropSectionId] = useState<number | null>(null)
@@ -162,6 +171,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     setSelectingFormId(null)
     if (clientId) void load(clientId)
     setDefinition(null); setVersion(null); setSelectedSectionId(null); setSelectedFieldId(null); setFieldDrawer(false); setSectionEditor(null)
+    setEditorOpen(false); setPaletteSectionId(null); setSaveError('')
     setCopyWarnings([])
     const pending = pendingCopyRef.current
     if (!employeeMode && pending?.definition.clientId === clientId) {
@@ -220,6 +230,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     cancelCopyReads(); setSimilar(null); setSimilarSources([]); setCopyLoading(false); setCopyError('')
   }
   const installCopy = (copy: SimilarFormResult) => {
+    setEditorOpen(true); setSaveError('')
     setDefinition(copy.definition); setVersion(copy.version)
     setSelectedSectionId(copy.version.sections[0]?.id ?? null); setSelectedFieldId(null)
     setFieldDrawer(false); setSectionEditor(null); setCopyWarnings(copy.warnings || [])
@@ -240,12 +251,14 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
   }
 
   const selectedSection = version?.sections.find(row => row.id === selectedSectionId) ?? null
+  const paletteSection = version?.sections.find(row => row.id === paletteSectionId) ?? null
   const selectedField = selectedSection?.fields.find(row => row.id === selectedFieldId)
     ?? version?.sections.flatMap(row => row.fields).find(row => row.id === selectedFieldId)
     ?? null
   const readOnly = version?.status === 'Published' || version?.status === 'Retired'
 
   const chooseForm = async (id: number) => {
+    if (!employeeMode) setEditorOpen(true)
     setSaveError('')
     const requestId = ++selectionRequestRef.current
     setSelectingFormId(id)
@@ -281,12 +294,18 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     setSelectingFormId(null)
     setCopyWarnings([])
     const next = blankDefinition(clientId, clients.find(row => row.id === clientId)?.name ?? '')
+    next.formName = `${(next.clientName.trim() || 'Candidate').slice(0, 175)} Form`
+    const baseCode = code(next.formName).slice(0, 110) || 'CANDIDATE_FORM'
+    next.formCode = baseCode
+    for (let suffix = 2; forms.some(row => code(row.formCode) === next.formCode); suffix++) next.formCode = `${baseCode}_${suffix}`
     const resumeConfiguration = lookups.attachmentConfigurations
       .filter(row => row.isActive && code(row.attributeCode) === 'RESUME' && (row.clientId === 0 || row.clientId === clientId))
       .sort((left, right) => Number(right.clientId === clientId) - Number(left.clientId === clientId))[0]
     const draft = standardCandidateVersion(0, resumeConfiguration?.id ?? null)
     if (employeeMode) { next.moduleCode = 'EMPLOYEE'; next.entityType = 'EMPLOYEE'; next.purposeCode = 'EMPLOYEE_INFOTYPE_0002'; next.requiresEmailVerification = false; draft.sections[0].fields = [] }
     setDefinition(next); setVersion(draft); setSelectedSectionId(draft.sections[0].id); setSelectedFieldId(null)
+    setFieldDrawer(false); setPaletteSectionId(null); setSectionEditor(null); setEditorOpen(true)
+    if (!employeeMode) toast(`${next.formName} opened. Edit the name and fields, then publish.`, 'info')
   }
 
   const beginRevision = () => {
@@ -322,20 +341,28 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     : { moduleCode: 'RECRUITMENT', purposeCode: 'CANDIDATE_APPLICATION', entityType: 'CANDIDATE' })
   const employeeInfotype = definition?.purposeCode.match(/EMPLOYEE_INFOTYPE_(.+)$/)?.[1] || '0002'
   const patchVersion = (patch: Partial<DynamicFormVersion>) => setVersion(current => current ? { ...current, ...patch } : current)
+  const registerAttachment = (row: AttachmentFieldConfiguration) => setLookups(current => ({ ...current,
+    attachmentConfigurations: [...current.attachmentConfigurations.filter(item => item.id !== row.id), row],
+    attachmentFieldConfigurations: [...current.attachmentFieldConfigurations.filter(item => item.id !== row.id), row],
+  }))
   const patchSection = (sectionId: number, patch: Partial<DynamicFormSection>) => patchVersion({
     sections: version!.sections.map(row => row.id === sectionId ? { ...row, ...patch } : row),
   })
-  const patchField = (fieldId: number, patch: Partial<DynamicFormField>) => patchVersion({
-    sections: version!.sections.map(section => ({
+  const patchField = (fieldId: number, patch: Partial<DynamicFormField>) => setVersion(current => current ? { ...current,
+    sections: current.sections.map(section => ({
       ...section, fields: section.fields.map(field => field.id === fieldId ? { ...field, ...patch } : field),
     })),
-  })
+  } : current)
+  const renameField = (fieldId: number, label: string) => setVersion(current => current ? { ...current,
+    sections: current.sections.map(section => ({ ...section, fields: section.fields.map(field => field.id === fieldId
+      ? { ...field, label, stableFieldCode: fieldCodeForName(label, current.sections.flatMap(row => row.fields), fieldId) } : field) })),
+  } : current)
 
   const addSection = () => {
     if (!version || readOnly) return
     const id = localId()
     const next: DynamicFormSection = {
-      id, formVersionId: version.id, sectionCode: `SECTION_${version.sections.length + 1}`,
+      id, formVersionId: version.id, sectionCode: `SECTION_${Math.abs(id)}`,
       sectionLabel: `Section ${version.sections.length + 1}`, description: '', displayOrder: version.sections.length + 1, fields: [],
     }
     patchVersion({ sections: [...version.sections, next] }); setSelectedSectionId(id); setSectionEditor(next)
@@ -362,21 +389,27 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     patchVersion({ sections: rows.map((row, rowIndex) => ({ ...row, displayOrder: rowIndex + 1 })) })
   }
 
-  const addField = (fieldTypeCode: DynamicFormFieldTypeCode, targetSectionId = selectedSection?.id, targetIndex?: number, openProperties = true) => {
+  const addField = (fieldTypeCode: DynamicFormFieldTypeCode, targetSectionId = selectedSection?.id, targetIndex?: number, openProperties = employeeMode) => {
     if (!targetSectionId || readOnly) return message.info('Select an editable section first.')
     const targetSection = version?.sections.find(row => row.id === targetSectionId)
     if (!targetSection) return message.info('Select an editable section first.')
     const id = localId(); const label = fieldTypes.find(row => row.value === fieldTypeCode)?.label ?? fieldTypeCode
     const field: DynamicFormField = {
       id, formVersionId: version!.id, sectionId: targetSection.id, fieldTypeCode,
-      stableFieldCode: `FIELD_${targetSection.fields.length + 1}`, label, placeholder: '', helpText: '', isRequired: false,
+      stableFieldCode: `FIELD_${Math.abs(id)}`, label, placeholder: '', helpText: '', isRequired: false,
       displayOrder: targetSection.fields.length + 1, widthColumns: 6, minimumLength: null, maximumLength: null,
       minimumNumber: null, maximumNumber: null, minimumDate: null, maximumDate: null,
       attachmentFieldConfigurationId: null, lookupSourceCode: '', isActive: true, options: [], semanticCodes: [], validationRules: [],
     }
-    const fields = [...targetSection.fields]
-    fields.splice(targetIndex == null ? fields.length : Math.max(0, Math.min(targetIndex, fields.length)), 0, field)
-    patchSection(targetSection.id, { fields: fields.map((row, index) => ({ ...row, sectionId: targetSection.id, displayOrder: index + 1 })) })
+    setVersion(current => {
+      const target = current?.sections.find(section => section.id === targetSectionId)
+      if (!current || !target) return current
+      const fields = [...target.fields]
+      const next = { ...field, formVersionId: current.id, stableFieldCode: fieldCodeForName(label, current.sections.flatMap(section => section.fields), id) }
+      fields.splice(targetIndex == null ? fields.length : Math.max(0, Math.min(targetIndex, fields.length)), 0, next)
+      return { ...current, sections: current.sections.map(section => section.id === targetSectionId
+        ? { ...section, fields: fields.map((row, index) => ({ ...row, sectionId: targetSectionId, displayOrder: index + 1 })) } : section) }
+    })
     setSelectedSectionId(targetSection.id); setSelectedFieldId(id); setFieldDrawer(openProperties)
   }
 
@@ -441,6 +474,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
   }
 
   const confirmRemoveField = (field: DynamicFormField) => modal.confirm({
+    zIndex: 1400,
     title: `Remove ${field.label}?`,
     content: 'This removes the field from the current draft form.',
     okText: 'Remove field',
@@ -535,10 +569,10 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     finishDrag()
   }
 
-  const save = async (nextVersion = version) => {
+  const save = async (nextVersion = version, showSuccess = true) => {
     if (!definition || !nextVersion || readOnly || saving) return false
     setSaveError('')
-    const preparedVersion = withStableValidationReferences(nextVersion)
+    const preparedVersion = withStableValidationReferences(!employeeMode && code(definition.purposeCode) === 'CANDIDATE_APPLICATION' ? withCandidateMappings(nextVersion) : nextVersion)
     const error = validate(definition, preparedVersion); if (error) return failSave(error)
     if (employeeMode) {
       const names = preparedVersion.sections.flatMap(section => section.fields).filter(field => field.isActive).map(field => field.label.trim().toLowerCase())
@@ -550,37 +584,49 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
         id: definition.id, clientId: definition.clientId, moduleCode: code(definition.moduleCode), formCode: code(definition.formCode || definition.formName),
         formName: definition.formName.trim(), purposeCode: code(definition.purposeCode), entityType: code(definition.entityType), status: definition.status,
         requiresEmailVerification: definition.requiresEmailVerification,
-      }, apiBase)
+      }, apiBase, { toast: false })
       if (!definitionResponse.ok || !definitionResponse.data) return failSave(definitionResponse.error || 'The form could not be saved. Review its name and code.')
       setDefinition(definitionResponse.data)
-      const versionResponse = await saveRecruitmentFormVersion(definitionResponse.data.id, { ...preparedVersion, formDefinitionId: definitionResponse.data.id }, apiBase, employeeMode ? undefined : definition.clientId)
+      const versionResponse = await saveRecruitmentFormVersion(definitionResponse.data.id, { ...preparedVersion, formDefinitionId: definitionResponse.data.id }, apiBase, employeeMode ? undefined : definition.clientId, { toast: false })
       if (!versionResponse.ok || !versionResponse.data) return failSave(versionResponse.error || 'The form draft could not be saved. Your fields are retained; correct the reported details and retry.')
       setVersion(versionResponse.data)
+      setSelectedSectionId(versionResponse.data.sections[0]?.id ?? null); setSelectedFieldId(null); setFieldDrawer(false); setPaletteSectionId(null); setSectionEditor(null)
       if (employeeMode) {
-        const published = await publishRecruitmentFormVersion(versionResponse.data.id, apiBase, definitionResponse.data.id)
+        const published = await publishRecruitmentFormVersion(versionResponse.data.id, apiBase, definitionResponse.data.id, undefined, { toast: false })
         if (!published.ok) return failSave(published.error || 'Employee fields could not be published.')
         setFieldDrawer(false); employeeBeforeEdit.current = null
         toast('Employee fields saved.', 'success')
       }
-      onSaved?.(definitionResponse.data); await load(definition.clientId, definitionResponse.data.id)
-      if (!employeeMode) await chooseForm(definitionResponse.data.id)
+      if (employeeMode) { onSaved?.(definitionResponse.data); await load(definition.clientId, definitionResponse.data.id) }
+      else {
+        const saved = { ...definitionResponse.data, versions: [versionResponse.data, ...(definitionResponse.data.versions || []).filter(row => row.id !== versionResponse.data!.id)] }
+        setDefinition(saved); setForms(current => [saved, ...current.filter(row => row.id !== saved.id)].filter(isRecruitmentCandidateForm))
+        onSaved?.(saved)
+        if (showSuccess) toast(`${saved.formName} draft saved.`, 'success')
+        return { definition: saved, version: versionResponse.data }
+      }
       return true
     } catch (error) { return failSave(error instanceof Error ? error.message : 'Unable to save. Please try again.') }
     finally { setSaving(false) }
   }
 
   const publish = async () => {
-    if (await save()) setPublishOpen(true)
+    const saved = await save(version, false)
+    if (saved && saved !== true) await publishSaved(saved.definition, saved.version)
   }
 
-  const confirmPublish = async () => {
-    if (!definition || !version?.id || publishing) return
+  const publishSaved = async (form: DynamicFormDefinition, draft: DynamicFormVersion) => {
+    if (publishing) return
     setPublishing(true); setSaveError('')
     try {
-      const response = await publishRecruitmentFormVersion(version.id, apiBase, definition.id, employeeMode ? undefined : definition.clientId)
-      if (!response.ok) { failSave(response.error || 'The form could not be published.'); return }
-      setPublishOpen(false); onSaved?.(definition)
-      await load(definition.clientId); await chooseForm(definition.id)
+      const response = await publishRecruitmentFormVersion(draft.id, apiBase, form.id, form.clientId, { toast: false })
+      if (!response.ok || !response.data) { failSave(response.error || 'The form could not be published.'); return }
+      const published = { ...form, currentPublishedVersionId: response.data.id,
+        versions: [response.data, ...form.versions.filter(row => row.id !== response.data!.id).map(row => row.status === 'Published' ? { ...row, status: 'Retired' as const } : row)] }
+      setDefinition(published); setVersion(response.data)
+      setForms(current => [published, ...current.filter(row => row.id !== published.id)].filter(isRecruitmentCandidateForm))
+      setFieldDrawer(false); setPaletteSectionId(null); setSectionEditor(null); setEditorOpen(false)
+      toast(`${published.formName} published successfully.`, 'success'); onSaved?.(published)
     } catch (error) { failSave(error instanceof Error ? error.message : 'The form could not be published.') }
     finally { setPublishing(false) }
   }
@@ -593,12 +639,14 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     const response = await deleteRecruitmentFormDefinition(row.id, row.clientId)
     if (!response.ok) return
     if (definition?.id === row.id) {
+      setEditorOpen(false)
       setDefinition(null); setVersion(null); setSelectedSectionId(null); setSelectedFieldId(null)
     }
     await load(row.clientId)
   }
 
   const clientOptions = clients.map(clientChoice)
+  const closeEditor = () => { if (!saving && !publishing) { setEditorOpen(false); setFieldDrawer(false); setPaletteSectionId(null); setSectionEditor(null) } }
   const isUnsavedRevision = Boolean(definition?.id && definition.currentPublishedVersionId && version?.id === 0)
   if (employeeMode) {
     const fields = version?.sections.flatMap(section => section.fields).filter(field => field.isActive) ?? []
@@ -619,22 +667,37 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
           <Popconfirm title={`Delete ${field.label}?`} description="Removes this field from forms and templates; saved employee history is retained." okText="Delete" onConfirm={async () => { await save({ ...version!, sections: version!.sections.map(section => ({ ...section, fields: section.fields.map(row => row.id === field.id ? { ...row, isActive: false } : row) })) }) }}><Button size="small" danger disabled={saving}>Delete</Button></Popconfirm></Space>} />
       <Drawer rootClassName="recruitment-form-field-drawer" width="min(720px, 96vw)" title={employeeBeforeEdit.current?.sections.some(section => section.fields.some(field => field.id === selectedFieldId)) ? 'Edit field' : 'Add field'} open={fieldDrawer && !!selectedField} onClose={() => !saving && cancelEdit()} closable={!saving}
         footer={<Space><Button disabled={saving} onClick={cancelEdit}>Cancel</Button><Button type="primary" loading={saving} onClick={() => void save()}>Save</Button></Space>}>
-        {selectedField && <FieldProperties simple stableCodeLocked={locked} field={selectedField} allFields={version?.sections.flatMap(section => section.fields) ?? []} lookups={lookups} clientId={clientId} readOnly={saving} patch={value => patchField(selectedField.id, value)} />}
+        {selectedField && <FieldProperties simple stableCodeLocked={locked} field={selectedField} allFields={version?.sections.flatMap(section => section.fields) ?? []} lookups={lookups} clientId={clientId} moduleCode={definition?.moduleCode} formCode={definition?.purposeCode} onAttachmentCreated={registerAttachment} readOnly={saving} patch={value => patchField(selectedField.id, value)} />}
       </Drawer>
     </section>
   }
-  return <section className={`orchestration-shell recruitment-form-builder${employeeMode ? ' employee-field-builder' : ''}`}>
+  return <section className="orchestration-shell recruitment-form-builder candidate-form-list">
     {modalHolder}{messageHolder}
-    {saveError && <Alert type="error" showIcon message={saveError} closable onClose={() => setSaveError('')} />}
     <div className="orchestration-toolbar form-builder-page-toolbar">
-      <Space wrap className="form-builder-top-actions"><span className="recruitment-command-label">Client</span><RecruitmentOfferClientSelect includeSetup aria-label="Candidate form client" data-testid="form-builder-client" disabled={clientScopeManaged || !!boundClientId} value={clientId || undefined} placeholder="Select client" options={clientOptions} onChange={value => setClientId(value || 0)} /><Button data-testid="form-builder-new" icon={<PlusOutlined />} type="primary" onClick={startNew}>New form</Button><Button data-testid="form-builder-create-similar" icon={<CopyOutlined />} onClick={() => openSimilar()}>Create similar</Button></Space>
+      <Space wrap className="form-builder-top-actions">{!clientScopeManaged && <><span className="recruitment-command-label">Client</span><RecruitmentOfferClientSelect includeSetup aria-label="Candidate form client" data-testid="form-builder-client" disabled={!!boundClientId} value={clientId || undefined} placeholder="Select client" options={clientOptions} onChange={value => setClientId(value || 0)} /></>}<Button data-testid="form-builder-new" icon={<PlusOutlined />} type="primary" onClick={startNew}>New form</Button><Button data-testid="form-builder-create-similar" icon={<CopyOutlined />} onClick={() => openSimilar()}>Create similar</Button></Space>
     </div>
+    <div className="candidate-form-table"><DataTable<DynamicFormDefinition> fillHeight rows={forms} getRowId={row => row.id} title="Candidate forms" exportFileName="candidate-forms" emptyText="No candidate forms yet. Click New form to create one." columns={[
+      { key: 'formName', label: 'Form name', wrap: true }, { key: 'formCode', label: 'Code' }, { key: 'purposeCode', label: 'Purpose' },
+      { key: 'publication', label: 'Status', value: row => row.currentPublishedVersionId ? 'Published' : 'Draft', render: row => <Tag color={row.currentPublishedVersionId ? 'green' : 'orange'}>{row.currentPublishedVersionId ? 'Published' : 'Draft'}</Tag> },
+      { key: 'status', label: 'Active', value: row => row.status === 'Active' ? 'Yes' : 'No' },
+    ]} actionsWidth={270} actions={row => <Space size={6}>
+      <Button size="small" icon={<EditOutlined />} loading={selectingFormId === row.id} onClick={() => void chooseForm(row.id)}>{row.currentPublishedVersionId ? 'Open' : 'Edit'}</Button>
+      <Button size="small" icon={<CopyOutlined />} onClick={() => openSimilar(row)}>Create similar</Button>
+      {canDelete && <Popconfirm title="Delete this form?" description="Only forms without postings, pipeline stages or submissions can be deleted." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => void removeDefinition(row)}><Button aria-label={`Delete ${row.formName}`} size="small" danger icon={<DeleteOutlined />} /></Popconfirm>}
+    </Space>} /></div>
+    <RecruitmentEditorDrawer open={editorOpen} className="candidate-form-editor" width="min(1480px, 98vw)" title={definition?.id ? 'Candidate form' : 'New candidate form'} eyebrow="Form canvas" description={definition?.formName} onClose={closeEditor}
+      footer={<Space wrap style={{ width: '100%', justifyContent: 'flex-end' }}>
+        <Button disabled={saving || publishing} onClick={closeEditor}>Close</Button>
+        {definition && version && (readOnly ? <Button type="primary" icon={<EditOutlined />} onClick={beginRevision}>Create next version</Button> : <>
+          {isUnsavedRevision && <Button danger disabled={saving || publishing} onClick={cancelRevision}>Cancel revision</Button>}
+          <Button data-testid="form-builder-save" loading={saving} disabled={publishing} onClick={() => void save()}>Save draft</Button>
+          <Button data-testid="form-builder-publish" type="primary" loading={publishing} disabled={saving} onClick={() => void publish()}>Publish</Button>
+        </>)}
+      </Space>}>
+    <div className="recruitment-form-builder candidate-form-editor-content">
+    {saveError && <Alert type="error" showIcon message={saveError} closable onClose={() => setSaveError('')} />}
     <div className="form-builder-layout">
       <aside className="form-builder-side-rail" aria-label="Form designer tools">
-        <Card size="small" className="form-builder-library" title={`Forms (${forms.length})`}><List dataSource={forms} locale={{ emptyText: 'No forms for this client.' }} renderItem={row => <List.Item className={selectingFormId === row.id || definition?.id === row.id ? 'active' : ''} aria-busy={selectingFormId === row.id} onClick={() => void chooseForm(row.id)} actions={[
-          ...(row.moduleCode === 'RECRUITMENT' ? [<Tooltip key="similar" title="Create a similar form"><Button aria-label={`Create similar ${row.formName}`} size="small" type="text" icon={<CopyOutlined />} onClick={event => { event.stopPropagation(); openSimilar(row) }} /></Tooltip>] : []),
-          ...(canDelete ? [<Popconfirm key="delete" title="Delete this form?" description="Published or draft versions are removed only when no posting, pipeline stage or submission uses them." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => void removeDefinition(row)}><Button aria-label={`Delete ${row.formName}`} size="small" danger type="text" icon={<DeleteOutlined />} onClick={event => event.stopPropagation()} /></Popconfirm>] : []),
-        ]}><List.Item.Meta title={<span title={row.formName}>{row.formName}</span>} description={<div className="form-builder-list-meta"><span title={row.formCode}>{row.formCode}</span><Tag color={row.currentPublishedVersionId ? 'green' : 'orange'}>{row.currentPublishedVersionId ? 'Published' : 'Draft only'}</Tag></div>} /></List.Item>} /></Card>
         {definition && version && <Card size="small" className="form-builder-palette-card" title={<Space size={7}><AppstoreAddOutlined /><span>Field palette</span></Space>} extra={<Tooltip title="Add a new section"><Button aria-label="Add section" size="small" icon={<PlusOutlined />} disabled={readOnly} onClick={addSection}>Section</Button></Tooltip>}>
           {!readOnly && <p className="form-builder-palette-help">Choose a section, then click a field. You can also drag it to an exact position.</p>}
           <Select
@@ -650,14 +713,14 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
           <div ref={paletteScrollRef} className="field-palette">{fieldTypes.map(item => <Button data-testid={`form-builder-add-${item.value.toLowerCase()}`} disabled={readOnly || !selectedSection} draggable={!readOnly && Boolean(version.sections.length)} key={item.value} onClick={() => addField(item.value)} onDragStart={event => startDrag(event, { kind: 'palette', fieldTypeCode: item.value })} onDragEnd={finishDrag} icon={item.value === 'UPLOAD' ? <FileAddOutlined /> : <HolderOutlined />}>{item.label}</Button>)}</div>
         </Card>}
       </aside>
-      {selectingFormId !== null ? <Card data-testid="form-builder-selection-loading" className="form-builder-start-card" loading aria-busy="true" aria-label="Loading selected form" /> : !definition || !version ? <Card className="form-builder-start-card"><Empty description="Select a form from the left or create a new one." /></Card> : <div ref={canvasScrollRef} className="form-builder-canvas" onDragOver={autoScrollCanvas}>
+      {selectingFormId !== null ? <Card data-testid="form-builder-selection-loading" className="form-builder-start-card" loading aria-busy="true" aria-label="Loading selected form" /> : !definition || !version ? <Card className="form-builder-start-card"><Empty description="Close this drawer and open a form from the table." /></Card> : <div ref={canvasScrollRef} className="form-builder-canvas" onDragOver={autoScrollCanvas}>
         {copyWarnings.length > 0 && <Alert type="warning" showIcon message="Review copied form settings" description={<ul>{copyWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>} />}
         <Card size="small" className="form-builder-settings-card"><div className="orchestration-toolbar form-builder-version-toolbar"><Space wrap><Tag color={version.status === 'Published' ? 'green' : version.status === 'Retired' ? 'default' : 'gold'}>v{version.versionNumber} · {version.status}</Tag><Switch disabled={readOnly} checked={definition.status === 'Active'} onChange={active => patchDefinition({ status: active ? 'Active' : 'Inactive' })} checkedChildren="Active" unCheckedChildren="Inactive" /></Space></div>
           <div className="form-builder-meta"><Form.Item label="Form name" required><Input data-testid="form-builder-name" disabled={readOnly} value={definition.formName} onChange={event => patchDefinition({ formName: event.target.value })} /></Form.Item><Form.Item label="Form code" required><Input data-testid="form-builder-code" disabled={readOnly || (employeeMode && !!definition.currentPublishedVersionId)} value={definition.formCode} onChange={event => patchDefinition({ formCode: code(event.target.value) })} /></Form.Item><Form.Item label="Use this form for" extra="Employee forms appear automatically in the matching Employee infotype after publishing."><Select data-testid="form-builder-module" disabled={readOnly || employeeMode} value={definition.moduleCode || 'RECRUITMENT'} onChange={chooseModule} options={employeeMode ? [{ value: 'EMPLOYEE', label: 'Employee additional fields' }] : [{ value: 'RECRUITMENT', label: 'Recruitment / Candidate' }, { value: 'EMPLOYEE', label: 'Employee additional fields' }]} /></Form.Item>{definition.moduleCode === 'EMPLOYEE' && <Form.Item label="Employee infotype"><Select data-testid="form-builder-employee-infotype" disabled={readOnly || (employeeMode && !!definition.currentPublishedVersionId)} value={employeeInfotype} onChange={value => patchDefinition({ purposeCode: `EMPLOYEE_INFOTYPE_${value}`, entityType: 'EMPLOYEE' })} options={[{ value: '0001', label: '0001 - Organizational Assignment' }, { value: '0002', label: '0002 - Personal Data' }, { value: '0006', label: '0006 - Addresses' }, { value: '0008', label: '0008 - Basic Pay' }, { value: '0009', label: '0009 - Bank Details' }]} /></Form.Item>}<Form.Item label="Purpose code"><Input data-testid="form-builder-purpose" disabled={readOnly || employeeMode} value={definition.purposeCode} onChange={event => patchDefinition({ purposeCode: code(event.target.value) })} /></Form.Item><Form.Item label="Entity type"><Input data-testid="form-builder-entity" disabled={readOnly || employeeMode} value={definition.entityType} onChange={event => patchDefinition({ entityType: code(event.target.value) })} /></Form.Item></div>
         </Card>
         <div className="form-builder-design-surface">
           {employeeMode && <Alert type="info" showIcon message="Existing core fields stay unchanged" description={<><p>{employeeCoreFields[employeeInfotype]?.join(", ")}</p><span>Added fields appear in the same Info Type. Use the same stable field code in the candidate form to transfer its value during joining. Required fields also appear in missing information.</span></>} />}
-          <div className="form-builder-surface-head"><div><span>Form canvas</span><small>{version.sections.length} section{version.sections.length === 1 ? '' : 's'} · {version.sections.reduce((total, section) => total + section.fields.length, 0)} fields</small></div><div className="form-builder-canvas-actions">{readOnly ? <Button type="primary" icon={<EditOutlined />} onClick={beginRevision}>Create next version</Button> : <>{isUnsavedRevision && <Button danger onClick={cancelRevision}>Cancel revision</Button>}<Button data-testid="form-builder-save" loading={saving} onClick={() => void save()}>Save draft</Button><Button data-testid="form-builder-publish" type="primary" onClick={publish}>Publish</Button></>}<Button icon={<PlusOutlined />} disabled={readOnly} onClick={addSection}>Add section</Button></div></div>
+          <div className="form-builder-surface-head"><div><span>Form canvas</span><small>{version.sections.length} section{version.sections.length === 1 ? '' : 's'} · {version.sections.reduce((total, section) => total + section.fields.length, 0)} fields</small></div><Button icon={<PlusOutlined />} disabled={readOnly} onClick={addSection}>Add section</Button></div>
           {readOnly && <Alert showIcon type="info" message="Published versions are read-only" description={employeeMode ? "Create the next version to add, rename or disable fields. Existing employee values are kept by their stable codes." : "Create the next version to change sections or fields without affecting existing applications."} />}
         {!version.sections.length && <div className="form-builder-empty form-builder-empty-canvas"><Empty description="Add a section, then drag fields from the palette." /></div>}
         {version.sections.map((section, sectionIndex) => <Card
@@ -672,16 +735,8 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
           <div className="form-builder-section-head">
             <div className="form-builder-section-title"><Tooltip title="Drag to reorder section"><span className={`form-builder-drag-handle ${readOnly ? 'disabled' : ''}`} draggable={!readOnly} onDragStart={event => startDrag(event, { kind: 'section', sectionId: section.id })} onDragEnd={finishDrag}><HolderOutlined /></span></Tooltip><div><h4>{section.sectionLabel}</h4><p>{section.description || section.sectionCode}</p></div></div>
             <Space size={4} onClick={event => event.stopPropagation()}>
-              <Dropdown
-                disabled={readOnly}
-                trigger={['click']}
-                menu={{
-                  items: fieldTypes.map(item => ({ key: item.value, label: item.label, icon: item.value === 'UPLOAD' ? <FileAddOutlined /> : <PlusOutlined /> })),
-                  onClick: ({ key, domEvent }) => { domEvent.stopPropagation(); addField(key as DynamicFormFieldTypeCode, section.id) },
-                }}
-              >
-                <Tooltip title="Add field to this section"><Button aria-label={`Add field to ${section.sectionLabel}`} size="small" type="primary" icon={<PlusOutlined />} /></Tooltip>
-              </Dropdown>
+              <Tooltip title="Add fields to this section"><Button aria-label={`Add fields to ${section.sectionLabel}`} size="small" type="primary" disabled={readOnly} icon={<PlusOutlined />}
+                onClick={() => { setSelectedSectionId(section.id); setSelectedFieldId(null); setFieldDrawer(false); setPaletteSectionId(section.id) }} /></Tooltip>
               <Tooltip title="Move section up"><Button aria-label="Move section up" size="small" icon={<ArrowUpOutlined />} disabled={readOnly || !sectionIndex} onClick={() => moveSection(section.id, -1)} /></Tooltip>
               <Tooltip title="Move section down"><Button aria-label="Move section down" size="small" icon={<ArrowDownOutlined />} disabled={readOnly || sectionIndex === version.sections.length - 1} onClick={() => moveSection(section.id, 1)} /></Tooltip>
               <Tooltip title="Edit section"><Button aria-label="Edit section" size="small" icon={<EditOutlined />} disabled={readOnly} onClick={() => setSectionEditor({ ...section })} /></Tooltip>
@@ -713,6 +768,8 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
         </div>
       </div>}
     </div>
+    </div>
+    </RecruitmentEditorDrawer>
     <Modal className="recruitment-form-copy-modal" title="Create a similar candidate form" open={!!similar} width={680} okText="Create copy" confirmLoading={copying} maskClosable={!copying} closable={!copying} cancelButtonProps={{ disabled: copying }} onCancel={closeSimilar} onOk={() => void createSimilar()} okButtonProps={{ disabled: !similar?.source || !similar.sourceVersionId || !similar.targetClientId || !similar.formName.trim() || !code(similar.formCode) || copyLoading }}>
       {similar && <Form layout="vertical" className="form-copy-form">
         <Alert type="info" showIcon message="Start from an existing candidate form" description="Copies fields, options and validations into a separate draft. Review the copy before publishing it for applications." />
@@ -726,23 +783,24 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
         {copyError && <Alert type="error" showIcon message={copyError} action={<Button size="small" disabled={copying || copyLoading} onClick={() => void (similar.source ? selectSimilarSource(similar.source) : loadSimilarSources(similar.sourceClientId))}>Retry</Button>} />}
       </Form>}
     </Modal>
-    <Modal title="Publish this form version?" open={publishOpen} okText="Publish version" confirmLoading={publishing} onCancel={() => setPublishOpen(false)} onOk={() => void confirmPublish()}>
-      {saveError && <Alert type="error" showIcon message={saveError} />}
-      Published versions are immutable. Existing application links keep their assigned version.
-    </Modal>
     <Modal title="Section properties" open={!!sectionEditor} onCancel={() => setSectionEditor(null)} onOk={saveSectionEditor}>{sectionEditor && <Form layout="vertical"><Form.Item label="Section label" required><Input value={sectionEditor.sectionLabel} onChange={event => setSectionEditor({ ...sectionEditor, sectionLabel: event.target.value })} /></Form.Item><Form.Item label="Section code"><Input value={sectionEditor.sectionCode} onChange={event => setSectionEditor({ ...sectionEditor, sectionCode: code(event.target.value) })} /></Form.Item><Form.Item label="Description"><Input.TextArea value={sectionEditor.description} onChange={event => setSectionEditor({ ...sectionEditor, description: event.target.value })} /></Form.Item></Form>}</Modal>
-    <Drawer rootClassName="recruitment-form-field-drawer" width={720} title="Field properties" open={fieldDrawer && !!selectedField} onClose={() => setFieldDrawer(false)} extra={selectedField && <Space><Tooltip title="Move field up"><Button aria-label="Move field up" icon={<ArrowUpOutlined />} disabled={readOnly} onClick={() => moveField(selectedField.id, -1)} /></Tooltip><Tooltip title="Move field down"><Button aria-label="Move field down" icon={<ArrowDownOutlined />} disabled={readOnly} onClick={() => moveField(selectedField.id, 1)} /></Tooltip><Button danger icon={<DeleteOutlined />} disabled={readOnly} onClick={() => confirmRemoveField(selectedField)}>Delete</Button></Space>}>{selectedField && <FieldProperties stableCodeLocked={employeeMode && !!definition?.versions.find(version => version.id === definition.currentPublishedVersionId)?.sections.some(section => section.fields.some(field => field.stableFieldCode === selectedField.stableFieldCode))} field={selectedField} allFields={version?.sections.flatMap(section => section.fields) ?? []} lookups={lookups} clientId={definition?.clientId ?? 0} readOnly={readOnly} patch={value => patchField(selectedField.id, value)} />}</Drawer>
+    <Drawer rootClassName="recruitment-section-fields-drawer" width="min(900px, 96vw)" zIndex={1100} title={`Fields · ${paletteSection?.sectionLabel || ''}`} open={!!paletteSection} onClose={() => setPaletteSectionId(null)} footer={<Button onClick={() => setPaletteSectionId(null)}>Done</Button>}>
+      <div className="section-field-palette">{fieldTypes.map(item => <Button key={item.value} disabled={readOnly} icon={<PlusOutlined />} onClick={() => addField(item.value, paletteSection!.id, undefined, false)}>{item.label}</Button>)}</div>
+      <div className="section-field-edit-list">{paletteSection?.fields.map(field => <div className="section-field-edit-row" key={field.id}>
+        <div><Input aria-label={`Field name ${field.displayOrder}`} maxLength={180} disabled={readOnly} value={field.label} onChange={event => renameField(field.id, event.target.value)} /><small>{fieldTypes.find(item => item.value === field.fieldTypeCode)?.label} · {field.stableFieldCode}</small></div>
+        <Button disabled={readOnly} onClick={() => { setSelectedFieldId(field.id); setFieldDrawer(true) }}>Details</Button>
+        <Button danger disabled={readOnly} aria-label={`Remove ${field.label}`} icon={<DeleteOutlined />} onClick={() => confirmRemoveField(field)} />
+      </div>)}</div>
+    </Drawer>
+    <Drawer rootClassName="recruitment-form-field-drawer" width="min(720px, 96vw)" zIndex={1200} title="Field properties" open={fieldDrawer && !!selectedField} onClose={() => setFieldDrawer(false)} extra={selectedField && <Space><Tooltip title="Move field up"><Button aria-label="Move field up" icon={<ArrowUpOutlined />} disabled={readOnly} onClick={() => moveField(selectedField.id, -1)} /></Tooltip><Tooltip title="Move field down"><Button aria-label="Move field down" icon={<ArrowDownOutlined />} disabled={readOnly} onClick={() => moveField(selectedField.id, 1)} /></Tooltip><Button danger icon={<DeleteOutlined />} disabled={readOnly} onClick={() => confirmRemoveField(selectedField)}>Delete</Button></Space>}>{selectedField && <FieldProperties stableCodeLocked={employeeMode && !!definition?.versions.find(version => version.id === definition.currentPublishedVersionId)?.sections.some(section => section.fields.some(field => field.stableFieldCode === selectedField.stableFieldCode))} field={selectedField} allFields={version?.sections.flatMap(section => section.fields) ?? []} lookups={lookups} clientId={definition?.clientId ?? 0} moduleCode={definition?.moduleCode} formCode={definition?.purposeCode} onAttachmentCreated={registerAttachment} readOnly={readOnly} patch={value => patchField(selectedField.id, value)} />}</Drawer>
   </section>
 }
 
-function FieldProperties({ field, allFields, lookups, clientId, readOnly, patch, stableCodeLocked = false, simple = false }: { field: DynamicFormField; allFields: DynamicFormField[]; lookups: RecruitmentOrchestrationLookups; clientId: number; readOnly: boolean; stableCodeLocked?: boolean; simple?: boolean; patch: (value: Partial<DynamicFormField>) => void }) {
+function FieldProperties({ field, allFields, lookups, clientId, moduleCode = 'RECRUITMENT', formCode = 'CANDIDATE_APPLICATION', onAttachmentCreated, readOnly, patch, stableCodeLocked = false, simple = false }: { field: DynamicFormField; allFields: DynamicFormField[]; lookups: RecruitmentOrchestrationLookups; clientId: number; moduleCode?: string; formCode?: string; onAttachmentCreated: (row: AttachmentFieldConfiguration) => void; readOnly: boolean; stableCodeLocked?: boolean; simple?: boolean; patch: (value: Partial<DynamicFormField>) => void }) {
   const [showValidation, setShowValidation] = useState(false)
   const changeLabel = (label: string) => {
-    if (!simple || stableCodeLocked) return patch({ label })
-    const base = code(label) || 'FIELD'
-    let stableFieldCode = base
-    for (let suffix = 2; allFields.some(row => row.id !== field.id && row.stableFieldCode === stableFieldCode); suffix++) stableFieldCode = `${base}_${suffix}`
-    patch({ label, stableFieldCode })
+    if (stableCodeLocked) return patch({ label })
+    patch({ label, stableFieldCode: fieldCodeForName(label, allFields, field.id) })
   }
   const addOption = () => patch({ options: [...field.options, { id: localId(), fieldId: field.id, optionCode: '', optionLabel: '', displayOrder: field.options.length + 1, isActive: true }] })
   const patchOption = (id: number, value: Partial<DynamicFormFieldOption>) => patch({ options: field.options.map(row => row.id === id ? { ...row, ...value } : row) })
@@ -762,7 +820,11 @@ function FieldProperties({ field, allFields, lookups, clientId, readOnly, patch,
     {['TEXT', 'TEXTAREA', 'EMAIL', 'PHONE'].includes(field.fieldTypeCode) && <><Form.Item label="Minimum characters"><InputNumber disabled={readOnly} min={0} value={field.minimumLength} onChange={value => patch({ minimumLength: value == null ? null : Number(value) })} /></Form.Item><Form.Item label="Maximum characters"><InputNumber disabled={readOnly} min={1} value={field.maximumLength} onChange={value => patch({ maximumLength: value == null ? null : Number(value) })} /></Form.Item></>}
     {field.fieldTypeCode === 'NUMBER' && <><Form.Item label="Minimum value"><InputNumber disabled={readOnly} value={field.minimumNumber} onChange={value => patch({ minimumNumber: value == null ? null : Number(value) })} /></Form.Item><Form.Item label="Maximum value"><InputNumber disabled={readOnly} value={field.maximumNumber} onChange={value => patch({ maximumNumber: value == null ? null : Number(value) })} /></Form.Item></>}
     {isChoice(field.fieldTypeCode) && <Form.Item className="wide" label="Registered lookup source" extra="Leave blank to maintain normalized static options below."><Select disabled={readOnly} allowClear value={field.lookupSourceCode || undefined} placeholder="Static options" onChange={value => patch({ lookupSourceCode: value || '' })} options={lookups.lookupSources.filter(row => row.isActive).map(row => ({ value: row.sourceCode, label: row.sourceName }))} /></Form.Item>}
-    {field.fieldTypeCode === 'UPLOAD' && <Form.Item className="wide" label="Global attachment field configuration" required extra={selectedAttachment ? `${selectedAttachment.allowMultiple ? `Up to ${selectedAttachment.maximumFileCount} files` : 'Single file'} · ${formatBytes(selectedAttachment.maximumFileSizeBytes)} each · ${extensions(selectedAttachment.allowedExtensionsJson)}` : 'File type, size, permissions and versioning are enforced by the global attachment system.'}><Select data-testid="form-field-attachment-configuration" disabled={readOnly} showSearch optionFilterProp="label" value={field.attachmentFieldConfigurationId || undefined} onChange={attachmentFieldConfigurationId => patch({ attachmentFieldConfigurationId })} options={lookups.attachmentConfigurations.filter(row => row.isActive && (row.clientId === 0 || row.clientId === clientId)).map(row => ({ value: row.id, label: attachmentConfigurationLabel(row) }))} /></Form.Item>}
+    {field.fieldTypeCode === 'UPLOAD' && <Form.Item className="wide" label="Global attachment field configuration" required extra={selectedAttachment ? `${selectedAttachment.allowMultiple ? `Up to ${selectedAttachment.maximumFileCount} files` : 'Single file'} · ${formatBytes(selectedAttachment.maximumFileSizeBytes)} each · ${extensions(selectedAttachment.allowedExtensionsJson)}` : 'File type, size, permissions and versioning are enforced by the global attachment system.'}>
+      <Select data-testid="form-field-attachment-configuration" disabled={readOnly} showSearch optionFilterProp="label" value={field.attachmentFieldConfigurationId || undefined} onChange={attachmentFieldConfigurationId => patch({ attachmentFieldConfigurationId })} options={lookups.attachmentConfigurations.filter(row => row.isActive && (row.clientId === 0 || row.clientId === clientId)).map(row => ({ value: row.id, label: attachmentConfigurationLabel(row) }))} />
+      <AttachmentConfigurationQuickAdd key={`${clientId}:${moduleCode}:${formCode}:${field.id}`} clientId={clientId} moduleCode={moduleCode} formCode={formCode} name={field.label} disabled={readOnly}
+        onCreated={row => { onAttachmentCreated(row); patch({ attachmentFieldConfigurationId: row.id }) }} />
+    </Form.Item>}
     {!simple && <Form.Item className="wide" label="Semantic mappings" extra="Use stable meanings such as EMAIL or RESUME so submission conversion does not depend on labels."><Select data-testid="form-field-semantics" disabled={readOnly} mode="tags" value={field.semanticCodes} onChange={values => patch({ semanticCodes: values.map(code) })} options={semanticOptions.map(value => ({ value, label: value.replaceAll('_', ' ') }))} /></Form.Item>}
   </div>
     {isChoice(field.fieldTypeCode) && !field.lookupSourceCode && <Card size="small" title="Static options" extra={<Button disabled={readOnly} size="small" icon={<PlusOutlined />} onClick={addOption}>Add option</Button>}>{!field.options.length && <Alert type="info" showIcon message="Add at least one option, or select a registered lookup source." />}{field.options.map((option, index) => <div className="field-option-row" key={option.id}><Input disabled={readOnly} value={option.optionLabel} placeholder="Label" onChange={event => patchOption(option.id, { optionLabel: event.target.value })} /><Input disabled={readOnly} value={option.optionCode} placeholder="Stored code" onChange={event => patchOption(option.id, { optionCode: code(event.target.value) })} /><Button disabled={readOnly || !index} className="order-action" icon={<ArrowUpOutlined />} onClick={() => moveOption(option.id, -1)} /><Button disabled={readOnly || index === field.options.length - 1} className="order-action" icon={<ArrowDownOutlined />} onClick={() => moveOption(option.id, 1)} /><Button disabled={readOnly} danger icon={<DeleteOutlined />} onClick={() => removeOption(option.id)} /></div>)}</Card>}
@@ -935,7 +997,25 @@ function normalizeVersionValidationRules(version: DynamicFormVersion): DynamicFo
 }
 
 function withStableValidationReferences(version: DynamicFormVersion) {
-  return normalizeVersionValidationRules(version)
+  const fields = version.sections.flatMap(section => section.fields)
+  const reserved = new Set(fields.map(field => code(field.stableFieldCode)))
+  const seen = new Set<string>(), fieldCodes = new Map<number, string>()
+  for (const field of [...fields].sort((a, b) => Number(b.id > 0) - Number(a.id > 0))) {
+    const base = code(field.stableFieldCode || field.label).slice(0, 120) || `FIELD_${Math.abs(field.id)}`
+    let next = base
+    if (seen.has(next)) for (let suffix = 2; ; suffix++) {
+      next = `${base.slice(0, 119 - String(suffix).length)}_${suffix}`
+      if (!reserved.has(next) && !seen.has(next)) break
+    }
+    seen.add(next); reserved.add(next); fieldCodes.set(field.id, next)
+  }
+  return normalizeVersionValidationRules({ ...version, sections: version.sections.map(section => ({ ...section,
+    fields: section.fields.map(field => ({ ...field, stableFieldCode: fieldCodes.get(field.id)!,
+      validationRules: (field.validationRules || []).map(rule => ({ ...rule,
+        compareFieldCode: rule.compareFieldId != null ? fieldCodes.get(rule.compareFieldId) ?? rule.compareFieldCode : rule.compareFieldCode,
+      })),
+    })),
+  })) })
 }
 
 function blankDefinition(clientId: number, clientName: string): DynamicFormDefinition {
@@ -945,20 +1025,39 @@ function blankVersion(formDefinitionId: number): DynamicFormVersion {
   const sectionId = localId()
   return { id: 0, formDefinitionId, versionNumber: 1, status: 'Draft', sections: [{ id: sectionId, formVersionId: 0, sectionCode: 'PERSONAL_DETAILS', sectionLabel: 'Personal details', description: '', displayOrder: 1, fields: [] }] }
 }
+function withCandidateMappings(version: DynamicFormVersion): DynamicFormVersion {
+  const aliases: Record<string, string> = { CONTACT: 'PHONE', CONTACT_NUMBER: 'PHONE', MOBILE: 'PHONE', MOBILE_NUMBER: 'PHONE',
+    EMAIL_ADDRESS: 'EMAIL', YEAR_OF_EXPERIENCE: 'TOTAL_EXPERIENCE_YEARS', YEARS_OF_EXPERIENCE: 'TOTAL_EXPERIENCE_YEARS', NOTICE_PERIOD: 'NOTICE_PERIOD_DAYS' }
+  const sections = version.sections.map(section => ({ ...section, fields: section.fields.map(field => {
+    const inferred = [code(field.stableFieldCode), code(field.label)].map(value => aliases[value] || value).find(value => semanticOptions.includes(value))
+    const semanticCodes = field.semanticCodes?.length ? field.semanticCodes.map(code) : inferred ? [inferred] : []
+    return { ...field, semanticCodes, isRequired: semanticCodes.includes('FIRST_NAME') ? true : field.isRequired }
+  }) }))
+  if (sections.length && !sections.some(section => section.fields.some(field => field.isActive && field.semanticCodes.includes('FIRST_NAME')))) {
+    const firstName = standardCandidateVersion(version.formDefinitionId, null).sections[0].fields.find(field => field.semanticCodes.includes('FIRST_NAME'))!
+    sections[0].fields = [{ ...firstName, sectionId: sections[0].id, displayOrder: 0 }, ...sections[0].fields]
+  }
+  return { ...version, sections }
+}
 function standardCandidateVersion(formDefinitionId: number, resumeConfigurationId: number | null): DynamicFormVersion {
   const version = blankVersion(formDefinitionId)
   const section = version.sections[0]
   const field = (fieldTypeCode: DynamicFormFieldTypeCode, stableFieldCode: string, label: string, displayOrder: number, widthColumns: number, isRequired: boolean): DynamicFormField => ({
     id: localId(), formVersionId: version.id, sectionId: section.id, fieldTypeCode, stableFieldCode, label, placeholder: '', helpText: '', isRequired,
-    displayOrder, widthColumns, minimumLength: null, maximumLength: null, minimumNumber: null, maximumNumber: null,
+    displayOrder, widthColumns, minimumLength: null, maximumLength: null, minimumNumber: fieldTypeCode === 'NUMBER' ? 0 : null, maximumNumber: null,
     minimumDate: null, maximumDate: null, attachmentFieldConfigurationId: null, lookupSourceCode: '', isActive: true,
     options: [], semanticCodes: [stableFieldCode], validationRules: [],
   })
   section.fields = [
     field('TEXT', 'FIRST_NAME', 'First name', 1, 6, true),
-    field('TEXT', 'LAST_NAME', 'Last name', 2, 6, false),
+    field('TEXT', 'LAST_NAME', 'Last name', 2, 6, true),
     field('EMAIL', 'EMAIL', 'Email', 3, 6, true),
     field('PHONE', 'PHONE', 'Contact number', 4, 6, true),
+    { ...field('TEXT', 'CURRENT_COMPANY', 'Current company', 5, 6, true), placeholder: 'Company name or Fresher' },
+    { ...field('NUMBER', 'TOTAL_EXPERIENCE_YEARS', 'Years of experience', 6, 6, true), helpText: 'Enter 0 if you are a fresher.' },
+    { ...field('NUMBER', 'EXPECTED_CTC', 'Expected CTC', 7, 6, true), helpText: 'Enter annual CTC in INR; 0 is accepted.' },
+    { ...field('NUMBER', 'CURRENT_CTC', 'Current CTC', 8, 6, true), helpText: 'Enter annual CTC in INR; 0 is accepted.' },
+    { ...field('NUMBER', 'NOTICE_PERIOD_DAYS', 'Notice period', 9, 6, true), helpText: 'Enter days; use 0 if you can join immediately.' },
   ]
   if (resumeConfigurationId) section.fields.unshift({
     ...field('UPLOAD', 'RESUME', 'Resume / CV', 1, 12, true),

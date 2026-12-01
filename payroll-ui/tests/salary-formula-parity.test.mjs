@@ -12,7 +12,21 @@ function load(name) {
 }
 const { evaluatePayrollFormula: evaluate, inspectPayrollFormula, payrollFormulaErrorKind } = load('payrollFormula')
 const { validateSalaryTemplateFormula: validate, suggestSalaryTemplateFormula: suggest } = load('salaryTemplateFormulaValidation')
-const { calculateSalaryDetails } = load('salary')
+const { calculateSalaryDetails, calculateSalaryTotals } = load('salary')
+
+test('Basic Pay estimate uses payable-day earnings, payroll formulas and fixed non-prorated amounts', () => {
+  const component = (id, code, category, calculationType, value, proRata = false) => ({ id, code, category, calculationType, value, proRata, active: true })
+  const components = [component('1', 'BASIC', 'Earning', 'Fixed Amount', '30000', true),
+    component('2', 'WAGES', 'Earning', 'Daily Rate', '100'),
+    component('3', 'PHONE', 'Earning', 'Fixed Amount', '1000'),
+    component('4', 'PF', 'Deduction', 'Formula', 'BASIC_EARNED*12%')]
+  const template = { lines: components.map(({ id }) => ({ componentId: id })) }
+  const rows = days => calculateSalaryDetails(0, components, template, { '1': '36000' }, { payrollDays: 30, payableDays: days })
+  assert.equal(calculateSalaryTotals(rows(22.5), 'earned').net, 27010)
+  assert.equal(calculateSalaryTotals(rows(22.5)).net, 36760)
+  assert.equal(calculateSalaryTotals(rows(0), 'earned').net, 1000)
+  assert.equal(calculateSalaryTotals(rows(30), 'earned').net, 35680)
+})
 test('employee daily rate zero takes precedence while a blank override uses the template rate', () => {
   const component = { id: '1', code: 'WAGES', calculationType: 'Daily Rate', category: 'Earning', value: '450', active: true }
   const calculate = overrides => calculateSalaryDetails(0, [component], { lines: [{ componentId: '1' }] }, overrides)[0]

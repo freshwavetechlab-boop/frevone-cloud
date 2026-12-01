@@ -41,7 +41,7 @@ test('mapped calculated-only scaffold rows are discarded before allocating emplo
   const source = sheet(['Employee Code', 'Basic [SALARY_INPUT:11]', 'HRA [SALARY_CALC:12]', 'Payroll days [SALARY_PREVIEW:PAYROLL_DAYS]'])
   source.rows = [['SYN001', '0', '0', '31'], ['', '', '500', '31']]
   const before = structuredClone(source)
-  mapper.prepareMappedBulkImport(new File([''], 'salary.xlsx'), source, definition, { EmployeeCode: 0, 'SALARY_INPUT:11': 1 }, { operation: 'update', employeeSalaryContext: { templateId: '81', effectiveFrom: '2026-10-01' } })
+  mapper.prepareMappedBulkImport(new File([''], 'salary.xlsx'), source, definition, { EmployeeCode: 0, 'SALARY_INPUT:11': 1 }, { operation: 'update', employeeSalaryContext: { templateId: '81' } })
   assert.equal(output[0].rows.length, 2)
   assert.equal(output[0].rows[1][output[0].rows[0].findIndex(header => header.includes('[SALARY_INPUT:11]'))], '0')
   assert.deepEqual(source, before)

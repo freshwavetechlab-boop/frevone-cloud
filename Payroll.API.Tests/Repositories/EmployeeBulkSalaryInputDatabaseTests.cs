@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using MySqlConnector;
 using Payroll.API.Models;
 using Payroll.API.Repositories;
+using Payroll.API.Services;
 
 namespace Payroll.API.Tests.Repositories;
 
@@ -23,6 +24,100 @@ public sealed class EmployeeBulkSalaryInputDatabaseTests
 
     [SyntheticMySqlFact]
     public Task Reviewed_workbook_updates_only_selected_inputs_and_effective_pay_period() => WithDatabaseAsync(CheckReviewedWorkbookAsync);
+
+    [SyntheticMySqlFact]
+    public Task Recurring_bulk_upload_and_update_are_visible_in_basic_pay_and_payroll() => WithDatabaseAsync(async connection =>
+    {
+        await using var db = new MySqlConnection(connection);
+        await db.OpenAsync();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Default"] = connection }).Build();
+        var repository = await InitializeRepositoryAsync(db, config);
+        var today = EmployeeEmploymentRules.Today;
+        var month = new DateTime(today.Year, today.Month, 1);
+        await db.ExecuteAsync("""
+            ALTER TABLE modulesettings ADD IsEnabled BOOLEAN NOT NULL DEFAULT TRUE;
+            ALTER TABLE employee_it0002_personal_data ADD CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
+            ALTER TABLE employee_it0006_addresses ADD CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
+            ALTER TABLE employee_it0009_bank_details ADD CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
+            CREATE TABLE attendance_groups(id INT PRIMARY KEY, client_id INT NOT NULL, is_active BOOLEAN);
+            CREATE TABLE attendance_group_employees(attendance_group_id INT NOT NULL, employee_id INT NOT NULL);
+            UPDATE employees SET DateOfJoining=@oldStart WHERE Id=202;
+            UPDATE employee_it0008_basic_pay SET EffectiveFrom=@oldStart, EffectiveTo=@end WHERE EmployeeId=202;
+            INSERT INTO employee_it0008_basic_pay(EmployeeId,ClientId,ActionType,EffectiveFrom,Status,SalaryStructureId,AnnualCtc,SalaryJson)
+            VALUES(202,42,'Salary Change',@next,'Active','101',360000,'{"10":22000,"11":99,"13":444}');
+            """, new { oldStart = month.AddMonths(-2).ToString("yyyy-MM-dd"), end = month.AddMonths(1).AddDays(-1), next = month.AddMonths(1) });
+        async Task<string> OriginalHistory() => JsonSerializer.Serialize(await db.QueryAsync(
+            "SELECT * FROM employee_it0008_basic_pay WHERE EmployeeId=202 ORDER BY Id"));
+        var historyBefore = await OriginalHistory();
+        string[] headers = ["Employee Code", "First Name", "Date Of Joining", "Salary Template Id", "Salary Apply Mode",
+            "Basic [SALARY_INPUT:10]", "Telephone [SALARY_INPUT:11]", "Other [SALARY_INPUT:13]"];
+        async Task<EmployeeImportResult> Import(IFormFile file, string mode)
+        {
+            var review = await repository.PreflightImportCsvAsync(42, file, mode);
+            Assert.True(review.CanImport, JsonSerializer.Serialize(review.Rows));
+            Assert.All(review.Rows, row => Assert.Empty(row.BlockingReasons));
+            var decisions = JsonSerializer.Serialize(review.Rows.Select(row => new
+            {
+                row.RowNumber, row.Sheet, action = row.MatchedEmployeeId.HasValue ? "update" : "insert", employeeId = row.MatchedEmployeeId,
+                fieldChoices = row.Changes.ToDictionary(change => change.Field, _ => "useImported")
+            }));
+            var result = await repository.ImportCsvAsync(42, file, mode, review.ReviewToken, decisions);
+            Assert.Empty(result.Errors);
+            return result;
+        }
+        var update = Workbook(headers, ["TEST-2", "", "", "101", "Recurring", "", "850", ""]);
+        Assert.Equal(1, (await Import(update, "update")).Updated);
+        var insert = Workbook(headers, ["RECURRING-NEW", "Recurring hire", month.ToString("yyyy-MM-dd"), "101", "Recurring", "15000", "0", ""]);
+        Assert.Equal(1, (await Import(insert, "insert")).Inserted);
+        var directory = (await repository.GetAsync(42)).ToDictionary(employee => employee.EmployeeCode);
+        Assert.Equal(850m, directory["TEST-2"].SalaryComponents["11"]);
+        Assert.Equal(444m, directory["TEST-2"].SalaryComponents["13"]);
+        var newEmployee = directory["RECURRING-NEW"];
+        Assert.Equal(15000m, newEmployee.SalaryComponents["10"]);
+        Assert.Equal(0m, newEmployee.SalaryComponents["11"]);
+        Assert.Equal(historyBefore, await OriginalHistory());
+        var payHistory = (await repository.GetInfotypesAsync(202)).Where(row => row.InfotypeCode == "0008").ToList();
+        var entry = Assert.Single(payHistory, row => row.Status == "Active");
+        Assert.Equal("Recurring Salary Input", entry.ActionType);
+        Assert.Equal(3, payHistory.Count);
+        Assert.All(payHistory.Where(row => row.Id != entry.Id), row => Assert.Equal("Historical", row.Status));
+        var directoryPay = Assert.Single(await repository.GetActiveInfotypesAsync(42), row => row.EmployeeId == 202 && row.InfotypeCode == "0008");
+        Assert.Equal(entry.Id, directoryPay.Id);
+        using var snapshot = JsonDocument.Parse(entry.DataJson);
+        Assert.Equal(850m, snapshot.RootElement.GetProperty("SalaryComponents").GetProperty("11").GetDecimal());
+        Assert.Equal(444m, snapshot.RootElement.GetProperty("SalaryComponents").GetProperty("13").GetDecimal());
+
+        var ctcUpdate = Workbook(["Employee Code", "Salary Apply Mode", "Annual CTC"], ["TEST-2", "Recurring", "300000"]);
+        Assert.Equal(1, (await Import(ctcUpdate, "update")).Updated);
+        var latest = (await repository.GetAsync(42)).Single(employee => employee.Id == 202);
+        Assert.Equal(300000m, latest.AnnualCtc);
+        Assert.Equal(850m, latest.SalaryComponents["11"]);
+        Assert.Equal(historyBefore, await OriginalHistory());
+
+        var payroll = new PayRunRepository(config, null!);
+        var sourceType = typeof(PayRunRepository).GetNestedType("PayRunSourceEmployee", BindingFlags.NonPublic)!;
+        async Task<Employee> LoadPayrollInputs(int employeeId, DateTime period, bool useCurrentPolicy = true)
+        {
+            var employee = (Employee)Activator.CreateInstance(sourceType)!;
+            employee.Id = employeeId;
+            employee.ClientId = 42;
+            var roster = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(sourceType))!;
+            roster.Add(employee);
+            await using var tx = await db.BeginTransactionAsync();
+            await (Task)typeof(PayRunRepository).GetMethod("LoadEmployeeTablesAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(payroll, [db, tx, roster, period.ToString("yyyy-MM"), false, useCurrentPolicy])!;
+            await tx.RollbackAsync();
+            return employee;
+        }
+        Assert.Equal(160m, (await LoadPayrollInputs(202, month.AddMonths(-1), false)).SalaryComponents["11"]);
+        Assert.Equal(850m, (await LoadPayrollInputs(202, month.AddMonths(-1))).SalaryComponents["11"]);
+        Assert.Equal(850m, (await LoadPayrollInputs(202, month)).SalaryComponents["11"]);
+        var future = await LoadPayrollInputs(202, month.AddMonths(1));
+        Assert.Equal(850m, future.SalaryComponents["11"]);
+        Assert.Equal(22000m, future.SalaryComponents["10"]);
+        Assert.Equal(300000m, future.AnnualCtc);
+        Assert.Equal(0m, (await LoadPayrollInputs(newEmployee.Id, month.AddMonths(1))).SalaryComponents["11"]);
+    });
 
     [SyntheticMySqlFact]
     public Task Rounded_salary_component_is_the_value_reviewed_saved_and_reimported() => WithDatabaseAsync(async connection =>

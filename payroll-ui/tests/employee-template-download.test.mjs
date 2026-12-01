@@ -33,6 +33,47 @@ const employee = (id=11,clientId=42,assignment='81') => ({ id,clientId,employeeC
   salaryComponents:{'1':0,BASIC:9999,PHONE:0,RATE:123.4567},salaryJson:'{"1":0,"BASIC":9999,"PHONE":0,"RATE":123.4567}',personalDetails:{},paymentDetails:{},portalAccess:false,isActive:true })
 const options = overrides => ({ exchange,clientId:42,operation:'insert',template,employees:[],locations:[],managers:[],templates:[template],components,...overrides })
 const { buildEmployeeTemplateDownload: build } = helper()
+const smartImport = load('utils/smartBulkImport', { './xlsx': xlsx, './employeeCtc': ctc })
+function salaryComponentsWorkbook(parse, write = xlsx.buildXlsxBlob) {
+  return load('utils/employeeSalaryComponentsWorkbook', { './employeeSalaryImport': salaryImport, './employeeSalaryTemplate': salaryTemplates,
+    './salaryTemplateInput': input, './employeeCtc': ctc, './smartBulkImport': smartImport,
+    './importPreview': { parseImportPreviewSheets: parse }, './xlsx': { buildXlsxBlob: write } })
+}
+
+test('bulk salary component roundtrip sends only edited amounts and leaves untouched employees out of the job', async () => {
+  const first = employee(11), second = employee(12)
+  first.salaryComponents = { '1': 123.45, '4': 67.89 }
+  second.salaryComponents = { '4': 40 }
+  const context = { clientId: 42, employees: [first, second], setup: { salaryStructures: [template], salaryComponents: components },
+    locationRules: { clientId: 42, bindings: [], rules: [] } }
+  let sheets, output
+  const workbook = salaryComponentsWorkbook(async () => sheets, value => { output = value; return new Blob(['xlsx']) })
+  const downloaded = workbook.buildEmployeeSalaryComponentsWorkbook(context)
+  sheets = downloaded.map(({ name, rows: [headers, ...rows] }) => ({ name, headers, rows: rows.map(row => row.map(String)) }))
+  const file = new File(['fixture'], 'employee-salary-components.xlsx')
+  const prepare = () => workbook.prepareEmployeeSalaryComponentsUpload(file, context)
+  const basicIndex = sheets[0].headers.indexOf('BASIC'), rateIndex = sheets[0].headers.indexOf('RATE')
+  assert.equal(sheets[0].rows[1][basicIndex], '')
+  assert.deepEqual(await prepare(), { file: null, unchangedRows: 2 })
+
+  first.salaryComponents['4'] = 80 // An unrelated update made after download.
+  sheets[0].rows[0][basicIndex] = '123.4500'
+  sheets[0].rows[1][basicIndex] = '0'
+  sheets[0].rows[1][rateIndex] = ''
+  const edited = await prepare()
+  assert.equal(edited.unchangedRows, 1)
+  assert.ok(edited.file)
+  assert.deepEqual(output[0].rows[0].slice(0, 4), ['Employee ID', 'Employee Code', 'Salary Template Id', 'Salary Apply Mode'])
+  assert.deepEqual(output[0].rows.slice(1), [['12', 'SYN-12', '81', 'Recurring', '0', '']])
+
+  sheets[1].headers = sheets[1].headers.slice(0, 3)
+  sheets[1].rows = sheets[1].rows.map(row => row.slice(0, 3))
+  sheets[1].rows.find(row => row[0] === 'Client')[2] = '1'
+  sheets[0].rows[0][rateIndex] = '80'
+  sheets[0].rows[1][rateIndex] = '40'
+  assert.deepEqual(await prepare(), { file: null, unchangedRows: 2 }, 'legacy untouched values and their default zeros are skipped too')
+})
+
 const salaryColumn = (headers,id) => headers.findIndex(header => header.endsWith(`[SALARY_INPUT:${id}]`))
 const calculatedColumn = (headers,id) => headers.findIndex(header => header.endsWith(`[SALARY_CALC:${id}]`))
 const editableHeaders = headers => headers.filter(header=>!header.includes('[SALARY_CALC:'))
@@ -46,7 +87,7 @@ test('zero-employee clients download all core/custom and configured editable inp
     assert.ok(header.includes(custom.header)); assert.ok(header.includes('Employee Code')); assert.ok(header.includes('Annual CTC')); assert.ok(header.includes('Monthly CTC'))
     assert.match(header[salaryColumn(header,1)],/Monthly amount/); assert.match(header[salaryColumn(header,4)],/Daily rate/)
     assert.equal(salaryColumn(header,2),-1); assert.equal(salaryColumn(header,5),-1); assert.equal(salaryColumn(header,6),-1)
-    assert.ok(!header.includes('Salary Json')); assert.ok(!header.includes('Salary Template')); assert.ok(header.includes('Salary Template Id')); assert.ok(header.includes('Salary Effective From'))
+    assert.ok(!header.includes('Salary Json')); assert.ok(!header.includes('Salary Template')); assert.ok(header.includes('Salary Template Id')); assert.ok(!header.includes('Salary Effective From'))
     assert.deepEqual(sheets[1].rows[0],['Mode',operation]); assert.ok(sheets[1].rows.some(row=>row[0]==='Client Id'&&row[1]==='42'))
     const reference=sheets.find(sheet=>sheet.name==='References')
     assert.ok(reference.rows.some(row=>row[1]==='PF'&&row[3]==='BASIC*12%'&&row[4]==='Calculated / reference only'))
@@ -59,7 +100,7 @@ test('updates retain exact client-owned saved values, ID precedence, explicit ze
   const original=JSON.stringify([own,missing,foreign]),{sheets}=build(options({operation:'update',employees:[own,missing,foreign]})),[header,...rows]=sheets[0].rows
   assert.equal(rows.length,2); assert.equal(rows[0][salaryColumn(header,1)],'0'); assert.equal(rows[0][salaryColumn(header,3)],'0'); assert.equal(rows[0][salaryColumn(header,4)],'123.4567')
   assert.equal(rows[1][salaryColumn(header,1)],''); assert.equal(rows[1][salaryColumn(header,3)],'','do not use the template default100')
-  assert.equal(rows[0][header.indexOf('Salary Template Id')],'81'); assert.equal(rows[0][header.indexOf('Salary Effective From')],'')
+  assert.equal(rows[0][header.indexOf('Salary Template Id')],'81'); assert.ok(!header.includes('Salary Effective From'))
   assert.equal(JSON.stringify([own,missing,foreign]),original)
 })
 
@@ -69,16 +110,16 @@ test('an update does not switch another assigned template or label incompatible 
   assert.equal(row[headers.indexOf('Salary Template Id')],'82'); assert.equal(row[salaryColumn(headers,1)],'0'); assert.equal(row[salaryColumn(headers,4)],'')
 })
 
-test('explicit field selection preserves required identity and conditionally includes dated salary controls', () => {
+test('explicit field selection preserves required identity and includes a template reference only for salary inputs or onboarding', () => {
   const profile=build(options({operation:'update',selectedFieldCodes:['FirstName']})).sheets[0].rows[0]
   assert.deepEqual(profile.filter(header=>!header.includes('[SALARY_CALC:')),['Employee Code','First Name'])
   const basic=build(options({operation:'update',selectedFieldCodes:['SALARY_INPUT:1']})).sheets[0].rows[0]
-  assert.equal(basic.filter(header=>!header.includes('[SALARY_CALC:')).length,4); assert.ok(basic.includes('Employee Code')); assert.ok(basic.includes('Salary Template Id')); assert.ok(basic.includes('Salary Effective From'))
+  assert.equal(basic.filter(header=>!header.includes('[SALARY_CALC:')).length,3); assert.ok(basic.includes('Employee Code')); assert.ok(basic.includes('Salary Template Id')); assert.ok(!basic.includes('Salary Effective From'))
   assert.equal(salaryColumn(basic,3),-1); assert.ok(!basic.includes('Annual CTC'))
   const onboarding=build(options({selectedFieldCodes:['FirstName']})).sheets[0].rows[0]
-  assert.deepEqual(onboarding.filter(header=>!header.includes('[SALARY_CALC:')),['Employee Code','First Name','Salary Template Id','Salary Effective From'])
+  assert.deepEqual(onboarding.filter(header=>!header.includes('[SALARY_CALC:')),['Employee Code','First Name','Salary Template Id'])
   const ctcOnly=build(options({operation:'update',selectedFieldCodes:['MonthlyCtc']})).sheets[0].rows[0]
-  assert.ok(ctcOnly.includes('Monthly CTC')); assert.ok(ctcOnly.includes('Salary Effective From')); assert.equal(salaryColumn(ctcOnly,1),-1)
+  assert.ok(ctcOnly.includes('Monthly CTC')); assert.ok(!ctcOnly.includes('Salary Effective From')); assert.equal(salaryColumn(ctcOnly,1),-1)
 })
 
 test('the no-template branch preserves static profile update headers and values', () => {
@@ -158,61 +199,84 @@ test('calculated/previews are stripped with source row numbers, including cached
   const ordinary={name:'Employees',headers:['Employee Code'],rows:[['']]};assert.equal(strip(ordinary),ordinary)
 })
 
-test('template upload strips cached calculated amounts even with no selected salary context',async()=>{
-  let output;const api=helper(async()=>[{name:'Employees',headers:['Employee Code','Basic [SALARY_INPUT:1]','HRA [SALARY_CALC:2]'],rows:[['','','999'],['SYN-1','0','999']]},
+test('template upload strips cached calculated amounts and uses an explicit row template without a picker choice',async()=>{
+  let output;const api=helper(async()=>[{name:'Employees',headers:['Employee Code','Basic [SALARY_INPUT:1]','Salary Template Id','HRA [SALARY_CALC:2]'],rows:[['','','','999'],['SYN-1','0','81','999']]},
     {name:'References',headers:['HRA [SALARY_CALC:2]'],rows:[['do not strip this reference sheet']]}],value=>{output=value;return new Blob(['xlsx'])})
   await api.prepareEmployeeTemplateUpload(new File(['fixture'],'template.xlsx'))
-  assert.deepEqual(output[0].rows,[['Employee Code','Basic [SALARY_INPUT:1]'],['SYN-1','0']]);assert.deepEqual(output[1].rows,[['HRA [SALARY_CALC:2]'],['do not strip this reference sheet']])
+  assert.deepEqual(output[0].rows,[['Employee Code','Basic [SALARY_INPUT:1]','Salary Template Id','Salary Apply Mode'],['SYN-1','0','81','Recurring']]);assert.deepEqual(output[1].rows,[['HRA [SALARY_CALC:2]'],['do not strip this reference sheet']])
 })
 
-test('canonical upload stamps blank context controls only, retaining zero/decimal strings/explicit dates and other sheets',async()=>{
+test('canonical upload replaces old dates with recurring mode and retains zero, precision and other sheets',async()=>{
   const sheets=[{name:'Employees',headers:['Employee Code','First Name','Basic [SALARY_INPUT:1]','Salary Template Id','Salary Effective From'],
     rows:[['00017','Example','0','',''],['00018','Other','123.456789','81','2026-07-01'],['','','','','']]},
     {name:'References',headers:['Original'],rows:[['Private backup text remains untouched']]}, {name:'Instructions',headers:['Mode','insert'],rows:[['Rule','Review every row']]}]
   let output;const original=structuredClone(sheets),api=helper(async()=>sheets,value=>{output=value;return new Blob(['xlsx'])}),file=new File(['fixture'],'template.xlsx')
-  const result=await api.prepareEmployeeTemplateUpload(file,{templateId:'81',effectiveFrom:'2026-11-01'},'update')
+  const result=await api.prepareEmployeeTemplateUpload(file,{templateId:'81'},'update')
   assert.notEqual(result,file);assert.equal(result.name,'template.xlsx')
-  assert.deepEqual(output[0].rows[1],['00017','Example','0','81','2026-11-01'])
-  assert.deepEqual(output[0].rows[2],['00018','Other','123.456789','81','2026-07-01'])
-  assert.deepEqual(output[0].rows[3],['','','','','']);assert.deepEqual(output[1].rows,[sheets[1].headers,...sheets[1].rows]);assert.deepEqual(output[2].rows,[sheets[2].headers,...sheets[2].rows])
+  assert.deepEqual(output[0].rows[0],['Employee Code','First Name','Basic [SALARY_INPUT:1]','Salary Template Id','Salary Apply Mode'])
+  assert.deepEqual(output[0].rows[1],['00017','Example','0','81','Recurring'])
+  assert.deepEqual(output[0].rows[2],['00018','Other','123.456789','81','Recurring'])
+  assert.deepEqual(output[0].rows[3],['','','','']);assert.deepEqual(output[1].rows,[sheets[1].headers,...sheets[1].rows]);assert.deepEqual(output[2].rows,[sheets[2].headers,...sheets[2].rows])
   assert.deepEqual(sheets,original)
 })
 
 test('onboarding profile-only rows receive explicit assignment context; sparse update rows do not',async()=>{
   let output;const sheets=[{name:'Employees',headers:['Employee Code','First Name'],rows:[['NEW-1','Example'],['','']]}]
-  const api=helper(async()=>structuredClone(sheets),value=>{output=value;return new Blob(['xlsx'])}),file=new File(['fixture'],'template.xlsx'),context={templateId:'81',effectiveFrom:'2026-11-01'}
+  const api=helper(async()=>structuredClone(sheets),value=>{output=value;return new Blob(['xlsx'])}),file=new File(['fixture'],'template.xlsx'),context={templateId:'81'}
   assert.equal(await api.prepareEmployeeTemplateUpload(file,context,'update'),file)
   await api.prepareEmployeeTemplateUpload(file,context,'insert')
-  assert.deepEqual(output[0].rows[0],['Employee Code','First Name','Salary Template Id','Salary Effective From']);assert.deepEqual(output[0].rows[1],['NEW-1','Example','81','2026-11-01']);assert.deepEqual(output[0].rows[2],['',''])
+  assert.deepEqual(output[0].rows[0],['Employee Code','First Name','Salary Template Id','Salary Apply Mode']);assert.deepEqual(output[0].rows[1],['NEW-1','Example','81','Recurring']);assert.deepEqual(output[0].rows[2],['',''])
+  assert.equal(await api.prepareEmployeeTemplateUpload(file,context,'upsert',['NEW-1']),file)
   let parsed=false;const noContext=helper(async()=>{parsed=true;return[]})
   assert.equal(await noContext.prepareEmployeeTemplateUpload(file),file);assert.equal(parsed,true)
 })
 
-test('profile-only updates ignore the auto-selected template and blank top date; explicit row salary dates remain usable',async()=>{
-  const file=new File(['fixture'],'template.xlsx'),context={templateId:'81',effectiveFrom:''}
-  const profile=helper(async()=>[{name:'Employees',headers:['Employee Code','First Name','Salary Template Id'],rows:[['SYN-1','Example','82']]}])
+test('profile-only updates ignore the auto-selected template and recurring salary inputs work without a date',async()=>{
+  const file=new File(['fixture'],'template.xlsx'),context={templateId:'81'}
+  const profile=helper(async()=>[{name:'Employees',headers:['Employee Code','First Name'],rows:[['SYN-1','Example']]}])
   assert.equal(await profile.prepareEmployeeTemplateUpload(file,context,'update'),file)
   let output;const salary=helper(async()=>[{name:'Employees',headers:['Employee Code','Basic [SALARY_INPUT:1]','Salary Effective From'],rows:[['SYN-1','0','2026-07-01']]}],value=>{output=value;return new Blob(['xlsx'])})
   await salary.prepareEmployeeTemplateUpload(file,context,'update')
-  assert.deepEqual(output[0].rows[1],['SYN-1','0','2026-07-01','81'])
+  assert.deepEqual(output[0].rows[1],['SYN-1','0','81','Recurring'])
   const missingDate=helper(async()=>[{name:'Employees',headers:['Employee Code','Basic [SALARY_INPUT:1]'],rows:[['SYN-1','0']]}])
-  await assert.rejects(()=>missingDate.prepareEmployeeTemplateUpload(file,context,'update'),/row 2.*Salary Effective From/)
+  await assert.doesNotReject(()=>missingDate.prepareEmployeeTemplateUpload(file,context,'update'))
+})
+
+test('CTC-only updates are recurring and keep the existing template', async () => {
+  const file = new File(['fixture'], 'template.xlsx')
+  const sheet = { name: 'Employees', headers: ['Employee Code', 'Monthly CTC', 'Salary Template Id', 'Salary Effective From'],
+    rows: [['SYN-1', '0', '81', '2026-07-01'], ['SYN-2', '', '', '']] }
+  let output
+  const capture = sheets => { output = sheets; return new Blob(['xlsx']) }
+  const api = helper(async () => [sheet], capture)
+  await api.prepareEmployeeTemplateUpload(file, { templateId: '81' }, 'update')
+  assert.deepEqual(output[0].rows[0], ['Employee Code', 'Monthly CTC', 'Salary Template Id', 'Salary Apply Mode'])
+  assert.deepEqual(output[0].rows.slice(1), [['SYN-1', '0', '', 'Recurring'], ['SYN-2', '', '']])
+  const mapper = load('utils/smartBulkImport', { './xlsx': { buildXlsxBlob: capture }, './employeeCtc': ctc })
+  mapper.prepareMappedBulkImport(file, sheet, fields.employeeImportDefinition(exchange), { EmployeeCode: 0, MonthlyCtc: 1 },
+    { operation: 'update', employeeSalaryContext: { templateId: '81' } })
+  const [headers, changed, unchanged] = output[0].rows
+  assert.ok(!headers.includes('Salary Template Id'))
+  assert.equal(changed[headers.indexOf('Annual CTC')], '0')
+  assert.equal(changed[headers.indexOf('Salary Apply Mode')], 'Recurring')
+  assert.equal(unchanged[headers.indexOf('Salary Apply Mode')], '')
+  assert.deepEqual(salaryImport.employeeSalaryImportIssues(headers, Object.fromEntries(headers.map((header, index) => [header, changed[index]])), 2), [])
 })
 
 test('upload refuses a conflicting explicit template instead of overwriting it; invalid context and duplicate controls also fail',async()=>{
-  const file=new File(['fixture'],'template.xlsx'),context={templateId:'81',effectiveFrom:'2026-11-01'}
+  const file=new File(['fixture'],'template.xlsx'),context={templateId:'81'}
   const conflicting=helper(async()=>[{name:'Employees',headers:['Employee Code','Basic [SALARY_INPUT:1]','Salary Template Id'],rows:[['SYN-1','0','82']]}])
   await assert.rejects(()=>conflicting.prepareEmployeeTemplateUpload(file,context,'update'),/row 2.*82.*81.*not overwritten/)
-  await assert.rejects(()=>conflicting.prepareEmployeeTemplateUpload(file,{...context,effectiveFrom:'2026-02-30'}),/valid salary effective date/)
+  await assert.rejects(()=>conflicting.prepareEmployeeTemplateUpload(file,{templateId:'invalid'}),/saved salary template/)
   const duplicate=helper(async()=>[{name:'Employees',headers:['Employee Code','Salary Template Id','SalaryTemplateId'],rows:[['SYN-1','81','81']]}])
   await assert.rejects(()=>duplicate.prepareEmployeeTemplateUpload(file,context),/duplicate Salary Template Id/)
 })
 
 test('a canonical single-sheet CSV remains supported and gains an Employees XLSX sheet after context stamping',async()=>{
   let output;const api=helper(async()=>[{name:'CSV',headers:['Employee Code','First Name'],rows:[['00017','Example']]}],value=>{output=value;return new Blob(['xlsx'])})
-  const result=await api.prepareEmployeeTemplateUpload(new File(['code,name\n00017,Example'],'template.csv'),{templateId:'81',effectiveFrom:'2026-11-01'},'insert')
+  const result=await api.prepareEmployeeTemplateUpload(new File(['code,name\n00017,Example'],'template.csv'),{templateId:'81'},'insert')
   assert.equal(result.name,'template.xlsx');assert.equal(output[0].name,'Employees');assert.equal(output[0].rows[1][0],'00017')
-  await assert.rejects(()=>helper(async()=>[{name:'Other',headers:[],rows:[]}]).prepareEmployeeTemplateUpload(new File(['fixture'],'other.xlsx'),{templateId:'81',effectiveFrom:'2026-11-01'}),/canonical Employees/)
+  await assert.rejects(()=>helper(async()=>[{name:'Other',headers:[],rows:[]}]).prepareEmployeeTemplateUpload(new File(['fixture'],'other.xlsx'),{templateId:'81'}),/canonical Employees/)
 })
 
 test('actual blank template XLSX → real parser → context-stamped upload preserves input headers, 0, precision and reference sheets',
@@ -228,9 +292,9 @@ test('actual blank template XLSX → real parser → context-stamped upload pres
       row[index('Employee Code')]='00017';row[index('First Name')]='Example';row[salaryColumn(header,1)]='0';row[salaryColumn(header,4)]='123.456789'
       sheets[0].rows.push(row)
       const original=new File([xlsx.buildXlsxBlob(sheets)],'completed-template.xlsx'),api=helper(parse)
-      const prepared=await api.prepareEmployeeTemplateUpload(original,{templateId:'81',effectiveFrom:'2026-11-01'},'insert'),result=await parse(prepared),employees=result.find(sheet=>sheet.name==='Employees')
+      const prepared=await api.prepareEmployeeTemplateUpload(original,{templateId:'81'},'insert'),result=await parse(prepared),employees=result.find(sheet=>sheet.name==='Employees')
       assert.equal(employees.rows[0][salaryColumn(employees.headers,1)],'0');assert.equal(employees.rows[0][salaryColumn(employees.headers,4)],'123.456789')
-      assert.equal(employees.rows[0][employees.headers.indexOf('Salary Template Id')],'81');assert.equal(employees.rows[0][employees.headers.indexOf('Salary Effective From')],'2026-11-01')
+      assert.equal(employees.rows[0][employees.headers.indexOf('Salary Template Id')],'81');assert.equal(employees.rows[0][employees.headers.indexOf('Salary Apply Mode')],'Recurring');assert.ok(!employees.headers.includes('Salary Effective From'))
       assert.deepEqual(result.find(sheet=>sheet.name==='References'),(await parse(original)).find(sheet=>sheet.name==='References'));assert.deepEqual(requests,[])
     }finally{await browser.close()}
   })

@@ -658,7 +658,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
         mustChangePassword: parseFlag(cell(map, 'Must Change Password'), existing?.mustChangePassword ?? true),
         roles: rolesForRow
       }
-      const response = await saveSecurityUser(body)
+      const response = await saveSecurityUser(body, false, { toast: false, loader: false })
       if (response.ok) {
         if (existing) updated++
         else inserted++

@@ -32,25 +32,33 @@ export function employeeSalaryInputFields(template: Structure, components: Compo
 
 export function employeeSalaryImportIssues(headers: string[], row: ImportPreviewRow, rowNumber: number, allowNewHireDefaults = false): ImportPreviewIssue[] {
   const inputHeaders = headers.filter(header => /\[SALARY_INPUT:\d+\]$/i.test(header))
-  const dateColumn = 'Salary Effective From', templateColumn = 'Salary Template Id'
+  const dateColumn = 'Salary Effective From', templateColumn = 'Salary Template Id', modeColumn = 'Salary Apply Mode'
+  const recurringWorkbook = headers.includes(modeColumn)
+  const recurringMode = row[modeColumn]?.trim()
   const annual = row['Annual CTC'] ?? '', monthly = row['Monthly CTC'] ?? ''
-  const { issues: ctcIssues } = resolveEmployeeCtc(annual, monthly, !headers.includes(dateColumn))
+  const { issues: ctcIssues } = resolveEmployeeCtc(annual, monthly, !headers.includes(dateColumn) && !recurringMode)
   const issues: ImportPreviewIssue[] = ctcIssues.map(issue => ({ ...issue, rowNumber }))
-  if (!inputHeaders.length && !headers.includes(dateColumn)) return issues
+  if (!inputHeaders.length && !headers.includes(dateColumn) && !recurringWorkbook) return issues
   const populated = inputHeaders.filter(header => row[header]?.trim())
   const date = row[dateColumn]?.trim(), templateId = row[templateColumn]?.trim()
   const issue = (column: string, message: string) => issues.push({ rowNumber, column, message })
-  if (!populated.length && !annual.trim() && !monthly.trim() && !(allowNewHireDefaults && (date || templateId))) {
-    if (date || templateId) issue(dateColumn, 'Enter a salary input, Annual CTC or Monthly CTC for this dated salary change, or clear the template and date.')
+  if (recurringWorkbook && !recurringMode && !populated.length && !templateId) return issues
+  if (!populated.length && !annual.trim() && !monthly.trim() && !(allowNewHireDefaults && (date || templateId || recurringMode))) {
+    if (recurringMode || templateId && recurringWorkbook) issue(modeColumn, 'Enter a salary input, Annual CTC or Monthly CTC for this salary change.')
+    else if (date || templateId) issue(dateColumn, 'Enter a salary input, Annual CTC or Monthly CTC for this dated salary change, or clear the template and date.')
     return issues
   }
-  if (!templateId || !/^[1-9]\d*$/.test(templateId)) issue(templateColumn, 'Choose the saved salary template for these inputs.')
-  const parsedDate = date && /^[1-9]\d{3}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T00:00:00Z') : undefined
-  if (!parsedDate || !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) {
-    issue(dateColumn, 'Enter a valid salary effective date in YYYY-MM-DD format.')
+  if ((templateId || !recurringWorkbook || populated.length || (!annual.trim() && !monthly.trim())) && !/^[1-9]\d*$/.test(templateId || ''))
+    issue(templateColumn, 'Choose the saved salary template for these inputs.')
+  if (recurringWorkbook) {
+    if (recurringMode !== 'Recurring') issue(modeColumn, 'Review these monthly salary inputs as recurring Basic Pay.')
+  } else {
+    const parsedDate = date && /^[1-9]\d{3}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T00:00:00Z') : undefined
+    if (!parsedDate || !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date)
+      issue(dateColumn, 'Enter a valid salary effective date in YYYY-MM-DD format.')
   }
   for (const column of ['Salary Json', 'Salary Template']) {
-    if (row[column]?.trim()) issue(column, 'Leave this field blank when using dated salary inputs and a selected template.')
+    if (row[column]?.trim()) issue(column, `Leave this field blank when using ${recurringWorkbook ? 'recurring' : 'dated'} salary inputs and a selected template.`)
   }
   for (const header of populated) {
     if (parseSalaryUnits(row[header].trim(), 4, 10000000000000n, false, true) === null) {

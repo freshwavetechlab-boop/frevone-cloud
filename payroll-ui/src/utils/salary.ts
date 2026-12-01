@@ -147,13 +147,14 @@ export function calculateSalaryJson(ctc: number, components: Component[], salary
   return JSON.stringify(Object.fromEntries(calculateSalaryDetails(ctc, components, salaryStructure, overrides).map(row => [row.component.id, String(row.dailyRate ?? row.monthly)])))
 }
 
-export function calculateSalaryTotals(rows: SalaryCalculationRow[]): SalaryTotals {
+export function calculateSalaryTotals(rows: SalaryCalculationRow[], basis: 'monthly' | 'earned' = 'monthly'): SalaryTotals {
+  const amount = (row: SalaryCalculationRow) => basis === 'earned' ? row.earned ?? row.monthly : row.monthly
   const grossRow = rows.find(row => row.component.code.toUpperCase() === 'GROSS_EARNED')
   const netRow = rows.find(row => row.component.code.toUpperCase() === 'NET_PAY')
   const employerCostRow = rows.find(row => row.component.code.toUpperCase() === 'EMPLOYER_COST')
-  const gross = grossRow?.monthly ?? rows.filter(row => ['Earning', 'Reimbursement'].includes(row.component.category) && !isSummaryCode(row.component.code)).reduce((sum, row) => sum + row.monthly, 0)
-  const deductions = rows.filter(row => row.component.category === 'Deduction' && row.component.code.toUpperCase() !== 'NET_PAY').reduce((sum, row) => sum + row.monthly, 0)
-  const net = netRow?.monthly ?? Math.max(0, gross - deductions)
-  const employerCost = employerCostRow?.monthly ?? rows.filter(row => row.component.category === 'Benefit' || row.component.componentRole === 'Employer Contribution').reduce((sum, row) => sum + row.monthly, 0)
+  const gross = grossRow ? amount(grossRow) : rows.filter(row => ['Earning', 'Reimbursement'].includes(row.component.category) && !isSummaryCode(row.component.code)).reduce((sum, row) => sum + amount(row), 0)
+  const deductions = rows.filter(row => row.component.category === 'Deduction' && row.component.code.toUpperCase() !== 'NET_PAY').reduce((sum, row) => sum + amount(row), 0)
+  const net = netRow ? amount(netRow) : Math.max(0, gross - deductions)
+  const employerCost = employerCostRow ? amount(employerCostRow) : rows.filter(row => row.component.category === 'Benefit' || row.component.componentRole === 'Employer Contribution').reduce((sum, row) => sum + amount(row), 0)
   return { gross, deductions, net, employerCost }
 }

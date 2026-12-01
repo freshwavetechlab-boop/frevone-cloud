@@ -26,7 +26,7 @@ export function stripEmployeeCalculatedColumns(sheet: ImportPreviewSheet): Impor
   const keep = sheet.headers.map((header, index) => calculatedHeader(header) ? -1 : index).filter(index => index >= 0)
   if (keep.length === sheet.headers.length) return sheet
   const rows = sheet.rows.map((row, index) => ({ values: keep.map(column => row[column] ?? ''), index }))
-    .filter(row => row.values.some((value, index) => value.trim() && !['salarytemplateid', 'salaryeffectivefrom'].includes(headerKey(sheet.headers[keep[index]]))))
+    .filter(row => row.values.some((value, index) => value.trim() && !['salarytemplateid', 'salaryeffectivefrom', 'salaryapplymode'].includes(headerKey(sheet.headers[keep[index]]))))
   return { ...sheet, headers: keep.map(index => sheet.headers[index]), rows: rows.map(row => row.values),
     ...(sheet.sourceRowNumbers ? { sourceRowNumbers: rows.map(row => sheet.sourceRowNumbers![row.index]) } : {}) }
 }
@@ -154,12 +154,11 @@ export function buildEmployeeTemplateDownload(options: DownloadOptions): { sheet
   const available = template ? [...base.fields.filter(field => !['SalaryJson', 'SalaryTemplate'].includes(field.code)), ...inputs] : base.fields
   const requested = options.selectedFieldCodes ? new Set(options.selectedFieldCodes) : undefined
   let fields = available.filter(field => !requested || requested.has(field.code) || field.required && !(field.requiredForNew && operation === 'update'))
-  const dated = !!template && (operation !== 'update' || fields.some(field => salaryField(field.code)))
-  if (template) fields = fields.filter(field => field.code !== 'SalaryTemplateId' && field.code !== 'SalaryEffectiveFrom')
-  if (dated) {
+  const recurring = !!template && (operation !== 'update' || fields.some(field => salaryField(field.code)))
+  if (template) fields = fields.filter(field => !['SalaryTemplateId', 'SalaryEffectiveFrom', 'SalaryApplyMode'].includes(field.code))
+  if (recurring) {
     const id = base.fields.find(field => field.code === 'SalaryTemplateId')!
-    const date: BulkImportFieldDefinition = { code: 'SalaryEffectiveFrom', header: 'Salary Effective From', label: 'Salary Effective From', group: 'Payroll', type: 'date' }
-    fields = [...fields, id, date]
+    fields = [...fields, id]
   }
   fields = fields.filter((field, index) => fields.findIndex(other => other.code === field.code) === index)
   const employees = operation === 'update' ? options.employees.filter(employee => employee.clientId === options.clientId) : []
@@ -167,10 +166,9 @@ export function buildEmployeeTemplateDownload(options: DownloadOptions): { sheet
   const rows = employees.map(employee => {
     const assigned = template ? assignedEmployeeSalaryTemplate(options.templates, employee.clientId, employee.salaryStructureId) : undefined
     const ownInputs = new Map(assigned ? employeeSalaryInputFields(assigned, options.components).map(field => [field.code, field.description]) : [])
-    const values = dated && fields.some(field => field.code.startsWith('SALARY_INPUT:') && ownInputs.has(field.code)) ? savedInputs(employee) : {}
+    const values = recurring && fields.some(field => field.code.startsWith('SALARY_INPUT:') && ownInputs.has(field.code)) ? savedInputs(employee) : {}
     return fields.map(field => {
-      if (dated && field.code === 'SalaryTemplateId') return employee.salaryStructureId ?? ''
-      if (field.code === 'SalaryEffectiveFrom') return ''
+      if (recurring && field.code === 'SalaryTemplateId') return employee.salaryStructureId ?? ''
       if (field.code.startsWith('SALARY_INPUT:')) {
         if (!ownInputs.has(field.code) || ownInputs.get(field.code) !== field.description) return ''
         const id = field.code.slice('SALARY_INPUT:'.length)
@@ -191,9 +189,9 @@ export function buildEmployeeTemplateDownload(options: DownloadOptions): { sheet
     ['Rule', operation === 'update' ? 'Use an existing Employee Code for this client. Employee ID is optional. Blank cells keep current values.' : operation === 'insert' ? 'Only new Employee Codes are accepted.' : 'Existing Employee Codes update; new codes insert.'],
     ['Selected fields', fields.map(field => field.header).join(', ')], ['Client Id', String(options.clientId)],
     ...(template ? [['Salary Template Id', String(template.id)], ['Salary Template', template.name]] : []),
-    ...(dated ? [
+    ...(recurring ? [
       ['Salary inputs', 'Only saved employee monthly amounts or daily rates are editable. Blank keeps saved values; explicit 0 means zero. Calculated columns are monthly previews, never imported employee amounts.'],
-      ['Effective date', 'Review Salary Effective From (YYYY-MM-DD). Retain each existing employee’s Salary Template Id; the selected template is not a bulk reassignment.'],
+      ['Basic Pay', 'Salary inputs become recurring amounts when imported. Retain each existing employee’s Salary Template Id.'],
       ['CTC', 'Edit Annual CTC or Monthly CTC and clear the other value. Preview derives the other frequency; supplied amounts must agree.'],
       ['Excel formulas', 'Fill an employee or salary input in the blank table row. Calculated columns recalculate and extend with the Excel table. Missing inputs or unavailable attendance/location context show #N/A; check those rules in the payroll simulator.'],
       ['References', 'Template formulas and original employee salary JSON are reference-only and are not imported.']
@@ -219,41 +217,51 @@ export function buildEmployeeTemplateDownload(options: DownloadOptions): { sheet
   return { sheets, fieldCount: headers.length }
 }
 
-/** Apply the explicitly reviewed HRMS-template context without changing row data. */
-export async function prepareEmployeeTemplateUpload(file: File, context?: { templateId: string; effectiveFrom: string }, operation: BulkImportOperation = 'update'): Promise<File> {
-  const effectiveFrom = context?.effectiveFrom.trim() || ''
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom) ? new Date(effectiveFrom + 'T00:00:00Z') : undefined
-  if (context && (!/^[1-9]\d*$/.test(context.templateId) || effectiveFrom && (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== effectiveFrom || date.getUTCFullYear() < 1900)))
-    throw Error('Select the saved salary template and a valid salary effective date before reviewing the HRMS template.')
+/** Normalize employee bulk uploads to recurring Basic Pay, including old dated spreadsheet exports. */
+export async function prepareEmployeeTemplateUpload(file: File, context?: { templateId: string }, operation: BulkImportOperation = 'update', existingEmployeeCodes: readonly string[] = []): Promise<File> {
+  if (context && !/^[1-9]\d*$/.test(context.templateId))
+    throw Error('Select a saved salary template before reviewing the HRMS template.')
   const sheets = await parseImportPreviewSheets(file), canonical = sheets.filter(sheet => sheet.name.trim().toLowerCase() === 'employees')
   if (!canonical.length && file.name.toLowerCase().endsWith('.csv') && sheets.length === 1) canonical.push(sheets[0])
   if (canonical.length !== 1) {
     if (!context) return file
     throw Error('Upload one canonical Employees worksheet, or use Map any spreadsheet for a different layout.')
   }
-  const sheet = canonical[0], cleaned = stripEmployeeCalculatedColumns(sheet), headers = [...cleaned.headers], rows = cleaned.rows.map(row => [...row])
+  const sheet = canonical[0], cleaned = stripEmployeeCalculatedColumns(sheet)
+  const keep = cleaned.headers.map((header, index) => ['salaryeffectivefrom', 'salaryapplymode'].includes(headerKey(header)) ? -1 : index).filter(index => index >= 0)
+  const canonicalHeaders: Record<string, string> = { salarytemplateid: 'Salary Template Id', annualctc: 'Annual CTC', monthlyctc: 'Monthly CTC' }
+  const headers = keep.map(index => canonicalHeaders[headerKey(cleaned.headers[index])] ?? cleaned.headers[index])
+  const rows = cleaned.rows.map(row => keep.map(index => row[index] ?? ''))
   const index = (name: string) => headers.findIndex(header => headerKey(header) === headerKey(name))
-  for (const name of ['Salary Template Id', 'Salary Effective From']) if (headers.filter(header => headerKey(header) === headerKey(name)).length > 1)
-    throw Error(`The Employees worksheet has duplicate ${name} columns. Review its headers before importing.`)
-  const idColumn = index('Salary Template Id'), dateColumn = index('Salary Effective From')
-  let changed = cleaned !== sheet
+  if (headers.filter(header => headerKey(header) === 'salarytemplateid').length > 1)
+    throw Error('The Employees worksheet has duplicate Salary Template Id columns. Review its headers before importing.')
+  const idColumn = index('Salary Template Id'), codeColumn = index('Employee Code'), employeeIdColumn = index('Employee ID')
+  const existing = new Set(existingEmployeeCodes.map(code => code.trim().toUpperCase()))
+  const componentColumns = headers.flatMap((header, column) => /\[SALARY_INPUT:\d+\]$/i.test(header.trim()) ? [column] : [])
+  const salaryColumns = headers.flatMap((header, column) => salaryHeader(header) ? [column] : [])
+  let changed = cleaned !== sheet || keep.length !== cleaned.headers.length || keep.some((column, offset) => cleaned.headers[column] !== headers[offset])
   for (const [offset, row] of rows.entries()) {
     const rowNumber = cleaned.sourceRowNumbers?.[offset] ?? offset + 2
-    const material = row.some((value, column) => value.trim() && column !== idColumn && column !== dateColumn)
+    const material = row.some((value, column) => value.trim() && column !== idColumn)
     if (!material) continue
-    const salary = headers.some((header, column) => salaryHeader(header) && (row[column] ?? '').trim())
-    if (!context) continue
-    if (!salary && operation === 'update') continue
-    const explicit = idColumn < 0 ? '' : (row[idColumn] ?? '').trim()
-    if (explicit && explicit !== context.templateId)
+    const explicit = row[idColumn]?.trim() || ''
+    const hasComponentAmount = componentColumns.some(column => row[column]?.trim())
+    const hasSalary = salaryColumns.some(column => row[column]?.trim())
+    const isNew = operation === 'insert' || operation === 'upsert' && !row[employeeIdColumn]?.trim() && !existing.has(row[codeColumn]?.trim().toUpperCase() || '')
+    const useTemplate = hasComponentAmount || isNew ? explicit || context?.templateId : undefined
+    if (explicit && !useTemplate) { row[idColumn] = ''; changed = true }
+    if (!hasSalary && (!isNew || !useTemplate)) {
+      continue
+    }
+    if (!useTemplate && hasComponentAmount)
+      throw Error(`Employees row ${rowNumber}: choose the saved salary template for these inputs.`)
+    if (useTemplate && explicit && context && explicit !== context.templateId)
       throw Error(`Employees row ${rowNumber}: Salary Template Id ${explicit} differs from the selected template ${context.templateId}. Review that row’s saved assignment; it was not overwritten.`)
-    if (!(dateColumn < 0 ? '' : row[dateColumn] ?? '').trim() && !effectiveFrom)
-      throw Error(`Employees row ${rowNumber}: enter Salary Effective From for these salary inputs, or select a valid salary effective date above. No date was invented.`)
-    if (index('Salary Template Id') < 0) headers.push('Salary Template Id')
-    if (index('Salary Effective From') < 0) headers.push('Salary Effective From')
-    const targetId = index('Salary Template Id'), targetDate = index('Salary Effective From')
-    if (!(row[targetId] ?? '').trim()) { row[targetId] = context.templateId; changed = true }
-    if (!(row[targetDate] ?? '').trim()) { row[targetDate] = effectiveFrom; changed = true }
+    if (useTemplate && index('Salary Template Id') < 0) headers.push('Salary Template Id')
+    if (index('Salary Apply Mode') < 0) headers.push('Salary Apply Mode')
+    if (useTemplate) row[index('Salary Template Id')] = useTemplate
+    row[index('Salary Apply Mode')] = 'Recurring'
+    changed = true
   }
   if (!changed) return file
   const output = sheets.map(source => ({ name: source === sheet ? 'Employees' : source.name, rows: source === sheet ? [headers, ...rows] : [source.headers, ...source.rows] }))

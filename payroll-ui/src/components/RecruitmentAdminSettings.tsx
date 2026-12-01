@@ -17,6 +17,14 @@ const template0: RecruitmentTemplate = { id: 0, clientId: 0, clientName: '', tem
 type SimilarTemplateDraft = { sourceClientId: number; sourceTemplateId: number; targetClientId: number; templateName: string; templateCode: string }
 const copiedTemplateName = (name: string) => `${name.slice(0, 175)} copy`
 const copiedTemplateCode = (value: string) => `${value.slice(0, 75)}_COPY`
+const emailTemplateTypes = new Set(['Rejection Letter', 'Consultant Email', 'Interview Invitation', 'Reminder', 'Offer Approval', 'Joining Instructions'])
+const templateUsage = (type: string) => type === 'Offer Letter'
+  ? 'Offer stage → Type settings → Offer letter PDF template. The offer email composer controls the email subject and message.'
+  : emailTemplateTypes.has(type)
+    ? 'Stage → Automation → Send notification → Hiring email template. Subject is the email title.'
+    : type === 'Job Description'
+      ? 'Reusable JD content. Jobs still use their saved JD version; saving this template does not publish a job.'
+      : 'Stage → Documents → Process documents → Template. Used when preparing the selected process document.'
 const selectionCommitteeMomTemplate = `MINUTES OF MEETING OF THE SELECTION COMMITTEE
 FOR HIRING FOR THE POSITION OF #POSITION_NAME#
 FOR #CLIENT_NAME#, BAND '#PAYBANDLEVEL#', AT LOCATION #LOCATION# UNDER #DIVISION# HELD ON #INTERVIEWDATE#
@@ -73,7 +81,7 @@ Submitted.
 ANNEXURE A
 
 #SCOREANNEXURETABLE#`
-export default function RecruitmentHiringTemplateManager({ initialClientId = 0, onSaved }: { initialClientId?: number; onSaved?: () => void }) {
+export default function RecruitmentHiringTemplateManager({ initialClientId = 0, initialTemplateType = 'Job Description', zIndex = 1000, onSaved }: { initialClientId?: number; initialTemplateType?: string; zIndex?: number; onSaved?: () => void }) {
   const session = useAuthSession()
   const scopeUser = session?.originalUser || session?.user
   const boundClientId = isSelectedClientUser(scopeUser) ? 0 : Number(scopeUser?.clientId || 0)
@@ -86,6 +94,7 @@ export default function RecruitmentHiringTemplateManager({ initialClientId = 0, 
   const [formError, setFormError] = useState('')
   const [savingConfiguration, setSavingConfiguration] = useState(false)
   const [template, setTemplate] = useState(template0)
+  const isLayout = template.bodyTemplate.trimStart().startsWith(documentLayoutMarker)
   const [templateHint, setTemplateHint] = useState('')
   const [similar, setSimilar] = useState<SimilarTemplateDraft | null>(null)
   const [sourceTemplates, setSourceTemplates] = useState<RecruitmentTemplate[]>([])
@@ -184,21 +193,21 @@ export default function RecruitmentHiringTemplateManager({ initialClientId = 0, 
     const response = await deleteRecruitmentAdminConfiguration(kind, id)
     if (response.ok) { await load(); onSaved?.() }
   }
-  return <section className="recruitment-admin" data-testid="hiring-template-manager">
+  return <section className="recruitment-admin recruitment-hiring-template-manager" data-testid="hiring-template-manager">
     <div className="recruitment-admin-content">
       {loadError && <Alert showIcon type="error" message="Hiring templates could not be loaded" description={loadError} action={<Button onClick={() => void load()}>Retry</Button>} />}
-      <GridTable kind="templates" remove={remove} title="Hiring templates" text="Reusable stage automation, offer, interview and process-document templates for this client." action="Add template" rows={visibleTemplates} loading={loadingTemplates} copy={openSimilar} copying={copying} add={() => { setTemplate({ ...template0, clientId: selectedClientId }); setTemplateHint(''); setDrawer('template') }} edit={row => { setTemplate(row.clientId === 0 && selectedClientId ? { ...row, id: 0, clientId: selectedClientId, templateCode: `${row.templateCode}_${selectedClientId}` } : row); setTemplateHint(''); setDrawer('template') }} columns={[{ key: 'clientName', label: 'Client', value: (row: RecruitmentTemplate) => row.clientId ? row.clientName || clients.find(client => client.id === row.clientId)?.name || '' : 'Reusable across permitted clients' }, { key: 'templateType', label: 'Type' }, { key: 'templateCode', label: 'Code' }, { key: 'templateName', label: 'Template' }, { key: 'isActive', label: 'Status', render: (r: any) => r.isActive ? 'Active' : 'Inactive' }]} />
+      <GridTable kind="templates" remove={remove} title="Hiring templates" text="Reusable stage automation, offer, interview and process-document templates for this client." action="Add template" rows={visibleTemplates} loading={loadingTemplates} copy={openSimilar} copying={copying} add={() => { setTemplate({ ...template0, clientId: selectedClientId, templateType: initialTemplateType }); setTemplateHint(''); setDrawer('template') }} edit={row => { setTemplate(row.clientId === 0 && selectedClientId ? { ...row, id: 0, clientId: selectedClientId, templateCode: `${row.templateCode}_${selectedClientId}` } : row); setTemplateHint(''); setDrawer('template') }} columns={[{ key: 'clientName', label: 'Client', value: (row: RecruitmentTemplate) => row.clientId ? row.clientName || clients.find(client => client.id === row.clientId)?.name || '' : 'Reusable across permitted clients' }, { key: 'templateType', label: 'Type' }, { key: 'templateCode', label: 'Code' }, { key: 'templateName', label: 'Template' }, { key: 'usage', label: 'Where to use', wrap: true, value: (row: RecruitmentTemplate) => row.templateType === 'Offer Letter' ? 'Offer stage · PDF letter' : emailTemplateTypes.has(row.templateType) ? 'Automation · Email' : row.templateType === 'Job Description' ? 'JD content library' : 'Documents · Process document' }, { key: 'isActive', label: 'Status', render: (r: any) => r.isActive ? 'Active' : 'Inactive' }]} />
     </div>
-    <Drawer className="settings-master-drawer recruitment-admin-drawer" title={drawerTitle(drawer)} open={!!drawer} width={840} onClose={() => { if (!savingConfiguration) { setDrawer(''); setTemplateHint('') } }} destroyOnClose
+    <Drawer className="settings-master-drawer recruitment-admin-drawer" zIndex={zIndex} title={drawerTitle(drawer)} open={!!drawer} width="min(840px, 96vw)" onClose={() => { if (!savingConfiguration) { setDrawer(''); setTemplateHint('') } }} destroyOnClose
       footer={<div className="recruitment-admin-drawer-footer"><Button disabled={savingConfiguration} onClick={() => setDrawer('')}>Cancel</Button><Button type="primary" loading={savingConfiguration} onClick={() => void save()}>{drawerSubmitText(drawer)}</Button></div>}>
       <Form component="div" layout="vertical" className="settings-quick-form recruitment-admin-form">
         {templateHint && <Alert showIcon type="info" message={templateHint} />}
         {formError && <Alert className="recruitment-form-error" showIcon closable type="error" message="Complete the required details" description={formError} onClose={() => setFormError('')} />}
-        {drawer === 'template' && <><CommonClient value={template.clientId} set={clientId => setTemplate({ ...template, clientId })} options={clientOptions} disabled={Boolean(boundClientId) || template.id > 0} /><Form.Item label="Template type"><Select value={template.templateType} onChange={v => setTemplate({ ...template, templateType: v })} options={['Job Description', 'Interview Feedback', 'Offer Letter', 'Process Document', 'MoM', 'Score Annexure', 'HR Proposal', 'Joining Intimation', 'Candidate Pack', 'Rejection Letter', 'Consultant Email', 'Interview Invitation', 'Reminder', 'Offer Approval', 'Joining Instructions'].map(v => ({ value: v, label: v }))} /></Form.Item><Form.Item label="Code"><Input value={template.templateCode} onChange={e => setTemplate({ ...template, templateCode: e.target.value.toUpperCase().replace(/\s+/g, '_') })} /></Form.Item><Form.Item label="Name"><Input value={template.templateName} onChange={e => setTemplate({ ...template, templateName: e.target.value })} /></Form.Item><Form.Item label="Subject"><Input value={template.subjectTemplate} onChange={e => setTemplate({ ...template, subjectTemplate: e.target.value })} /></Form.Item><RecruitmentTemplateBody template={template} onChange={setTemplate} onError={setFormError} /></>}
+        {drawer === 'template' && <><CommonClient value={template.clientId} set={clientId => setTemplate({ ...template, clientId })} options={clientOptions} disabled={Boolean(boundClientId) || template.id > 0} /><Alert type="info" showIcon message="Where this template is used" description={templateUsage(template.templateType)} /><Form.Item label="Template type"><Select value={template.templateType} onChange={v => setTemplate({ ...template, templateType: v })} options={['Job Description', 'Interview Feedback', 'Offer Letter', 'Process Document', 'MoM', 'Score Annexure', 'HR Proposal', 'Joining Intimation', 'Candidate Pack', 'Rejection Letter', 'Consultant Email', 'Interview Invitation', 'Reminder', 'Offer Approval', 'Joining Instructions'].map(v => ({ value: v, label: v }))} /></Form.Item><Form.Item label="Code" extra="Unique internal reference, for example OFFER_STANDARD."><Input value={template.templateCode} onChange={e => setTemplate({ ...template, templateCode: e.target.value.toUpperCase().replace(/\s+/g, '_') })} /></Form.Item><Form.Item label="Name" extra="The name shown when selecting a template in a stage."><Input value={template.templateName} onChange={e => setTemplate({ ...template, templateName: e.target.value })} /></Form.Item>{!isLayout && <Form.Item label={emailTemplateTypes.has(template.templateType) ? 'Email subject' : 'Document heading'} extra={emailTemplateTypes.has(template.templateType) ? 'For example: Interview invitation — {{positionName}}. This is the title recipients see in their inbox.' : 'Optional heading above the text document. Structured PDF layouts define their own heading.'}><Input value={template.subjectTemplate} onChange={e => setTemplate({ ...template, subjectTemplate: e.target.value })} /></Form.Item>}<RecruitmentTemplateBody template={template} onChange={setTemplate} onError={setFormError} /></>}
         {drawer === 'template' && template.templateType === 'MoM' && <Alert showIcon type="info" message="Selection committee MoM" description="Use the normalized shortlist, panel roles, interview result and score data; candidate rows are never stored in the template." action={<Space><Button size="small" onClick={() => setTemplate({ ...template, bodyTemplate: selectionCommitteeMomTemplate })}>Insert generic layout</Button><Button size="small" type="primary" onClick={() => setTemplate({ ...template, bodyTemplate: uidaiSelectionCommitteeMomTemplate })}>Insert UIDAI layout</Button></Space>} />}
       </Form>
     </Drawer>
-    <Modal className="hiring-template-copy-modal" title="Create similar hiring template" open={Boolean(similar)} onCancel={closeSimilar} width={640} destroyOnClose footer={<Space><Button disabled={copying} onClick={closeSimilar}>Cancel</Button><Button type="primary" loading={copying} data-testid="hiring-template-copy-submit" disabled={!similar || sourceLoading || !sourceTemplates.some(row => row.id === similar.sourceTemplateId) || !similar.targetClientId || !similar.templateName.trim() || !similar.templateCode.trim()} onClick={() => void copyTemplate()}>Create copy</Button></Space>}>
+    <Modal zIndex={zIndex + 100} className="hiring-template-copy-modal" title="Create similar hiring template" open={Boolean(similar)} onCancel={closeSimilar} width={640} destroyOnClose footer={<Space><Button disabled={copying} onClick={closeSimilar}>Cancel</Button><Button type="primary" loading={copying} data-testid="hiring-template-copy-submit" disabled={!similar || sourceLoading || !sourceTemplates.some(row => row.id === similar.sourceTemplateId) || !similar.targetClientId || !similar.templateName.trim() || !similar.templateCode.trim()} onClick={() => void copyTemplate()}>Create copy</Button></Space>}>
       {similar && <Form component="div" layout="vertical" className="hiring-template-copy-form">
         <p>Create an independent template from an existing client or a reusable template.</p>
         <div className="hiring-template-copy-source">
@@ -216,7 +225,7 @@ export default function RecruitmentHiringTemplateManager({ initialClientId = 0, 
 
 function GridTable<T extends { id: number }>(p: { kind: string; title: string; text: string; action: string; rows: T[]; columns: any[]; loading?: boolean; copying?: boolean; copy: (row?: T) => void; add: () => void; edit: (row: T) => void; remove: (kind: string, id: number) => Promise<void> }) {
   return <div className="hrms-list-surface" aria-label={p.title} data-surface-description={p.text}>
-    <DataTable rows={p.rows} columns={p.columns} actionsWidth={132} hideInactiveClear loading={p.loading}
+    <DataTable fillHeight title={p.title} rows={p.rows} columns={p.columns} actionsWidth={132} hideInactiveClear loading={p.loading}
       primaryAction={<Space wrap><Button data-testid="hiring-template-create-similar-top" icon={<CopyOutlined />} disabled={p.copying} onClick={() => p.copy()}>Create similar</Button><Button className="recruitment-list-primary-action" type="primary" icon={<PlusOutlined />} onClick={p.add}>{p.action}</Button></Space>}
       actions={row => <Space size={2}>
       <Tooltip title="Create similar"><Button size="small" type="text" aria-label={`Create similar ${p.title}`} icon={<CopyOutlined />} onClick={() => p.copy(row)} /></Tooltip>

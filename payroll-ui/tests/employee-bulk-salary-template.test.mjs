@@ -109,11 +109,10 @@ test('HRMS-template mode uses selected monthly/daily inputs, excludes formulas, 
     assert.ok(view.panel().selectedFields.includes('SALARY_INPUT:11')); assert.ok(view.panel().selectedFields.includes('SALARY_INPUT:13'))
     view.panelButton().onClick(); assert.equal(view.downloads[0][2], '101'); assert.ok(view.downloads[0][1].includes('SALARY_INPUT:11'))
     const file = new File(['synthetic'], 'filled.xlsx'); view.panel().onFile(file); view.render()
-    assert.equal(view.button('smart-bulk-template-continue').disabled, true, 'new employees need a reviewed effective date')
-    view.one(p => p['aria-label'] === 'Salary effective from').onChange({ target: { value: '2026-10-01' } }); view.render()
+    assert.doesNotMatch(view.text(), /Salary effective from/i)
     assert.equal(view.button('smart-bulk-template-continue').disabled, false)
     view.button('smart-bulk-template-continue').onClick(); await view.flush()
-    assert.deepEqual(view.reviews[0], [file, 'insert', { templateId: '101', effectiveFrom: '2026-10-01' }])
+    assert.deepEqual(view.reviews[0], [file, 'insert', { templateId: '101' }])
   } finally { view.close() }
 })
 

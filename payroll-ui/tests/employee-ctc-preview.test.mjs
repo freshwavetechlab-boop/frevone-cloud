@@ -14,6 +14,23 @@ function compile(file, require) {
 }
 
 const ctc = compile('../src/utils/employeeCtc.ts', () => { throw new Error('Unexpected CTC dependency') })
+const salaryImportReview = compile('../src/utils/employeeSalaryImportReview.ts', name => {
+  if (name === './employeeCtc') return ctc
+  throw new Error(`Unexpected salary review dependency ${name}`)
+})
+
+test('Basic Pay period inputs round to the stored amount precision and preserve explicit zero', () => {
+  const { employeeSalaryPeriodAmount: toPeriod, employeeSalaryUnitAmount: toUnit } = ctc
+  assert.equal(toPeriod('1250.5555', 12), '15006.666')
+  assert.equal(toUnit('15,006.666', 12), '1250.5555')
+  assert.equal(toUnit('100000', 12), '8333.3333')
+  assert.equal(toPeriod('700', 31 * 12), '260400')
+  assert.equal(toUnit('260400', 31 * 12), '700')
+  assert.equal(toPeriod('0', 12), '0')
+  assert.equal(toUnit('', 12), '')
+  assert.equal(toUnit('-24000', 12), null)
+  assert.equal(toUnit('12000000000.0001', 12), null)
+})
 
 function previewDrawer(preview, syncEmployeeCtc = true, extra = {}) {
   const state = []
@@ -31,6 +48,7 @@ function previewDrawer(preview, syncEmployeeCtc = true, extra = {}) {
     if (name === 'react') return react
     if (name === 'react/jsx-runtime') return jsx
     if (name === '../utils/employeeCtc') return ctc
+    if (name === '../utils/employeeSalaryImportReview') return salaryImportReview
     if (name === '../utils/importPreview') return { hasCellIssue: () => false }
     if (name === 'antd') return Object.fromEntries(['Alert', 'Button', 'Drawer', 'Pagination', 'Space', 'Tag'].map(key => [key, key]))
     throw new Error(`Unexpected modal dependency ${name}`)

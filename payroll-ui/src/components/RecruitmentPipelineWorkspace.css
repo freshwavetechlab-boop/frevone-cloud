@@ -161,6 +161,10 @@
 .pipeline-owner-legend small { color:#667085; }
 .pipeline-journey-select { min-width:230px;max-width:min(100%,440px);flex:1; }
 .pipeline-complete-journey-stages > button { background:#fff; }
-.recruitment-pipeline-manager-drawer .ant-drawer-body { padding:14px 22px;min-height:0; }
-.recruitment-pipeline-manager-drawer .ant-tabs-content-holder { min-width:0; }
+.recruitment-pipeline-manager-drawer .ant-drawer-body { display:flex;flex-direction:column;padding:14px 22px;min-height:0;overflow:hidden; }
+.recruitment-pipeline-manager-drawer .recruitment-automation-tabs { display:flex;flex:1;min-height:0;min-width:0; }
+.recruitment-pipeline-manager-drawer .recruitment-automation-tabs > .ant-tabs-nav { flex:none; }
+.recruitment-pipeline-manager-drawer .recruitment-automation-tabs > .ant-tabs-content-holder,
+.recruitment-pipeline-manager-drawer .recruitment-automation-tabs > .ant-tabs-content-holder > .ant-tabs-content,
+.recruitment-pipeline-manager-drawer .recruitment-automation-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active { display:flex;flex:1;flex-direction:column;min-height:0;min-width:0; }
 @media(max-width:640px) { .pipeline-journey-select { width:100%;min-width:0;max-width:100%; } .recruitment-pipeline-manager-drawer .ant-drawer-body { padding:10px; } }

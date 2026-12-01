@@ -451,6 +451,18 @@ WHERE Id=@Id AND ClientId=@ClientId", new { request.Id, request.ClientId, reques
         await using var transaction = await db.BeginTransactionAsync();
         try
         {
+            var requestedTypes = request.Sections.SelectMany(section => section.Fields).Select(field => Code(field.FieldTypeCode)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (requestedTypes.Length > 0)
+            {
+                var activeTypes = (await db.QueryAsync<string>("SELECT TypeCode FROM form_field_types WHERE TypeCode IN @Codes AND IsActive=TRUE", new { Codes = requestedTypes }, transaction)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (requestedTypes.Any(type => !activeTypes.Contains(type))) await SeedFieldTypesAsync(db, transaction);
+            }
+            var requestedSemantics = request.Sections.SelectMany(section => section.Fields).SelectMany(field => field.SemanticCodes ?? []).Select(Code).Where(code => code.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (requestedSemantics.Length > 0)
+            {
+                var activeSemantics = (await db.QueryAsync<string>("SELECT SemanticCode FROM form_semantic_attributes WHERE SemanticCode IN @Codes AND IsActive=TRUE", new { Codes = requestedSemantics }, transaction)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (requestedSemantics.Any(code => !activeSemantics.Contains(code))) await SeedSemanticAttributesAsync(db, transaction);
+            }
             long versionId = request.Id;
             if (versionId > 0)
             {
@@ -2268,15 +2280,21 @@ WHERE r.FieldId IN @Ids ORDER BY r.DisplayOrder,r.Id", new { Ids = ids });
         }
     }
 
+    private static Task SeedFieldTypesAsync(MySqlConnection db, MySqlTransaction? transaction = null) =>
+        db.ExecuteAsync(@"INSERT INTO form_field_types (TypeCode,TypeName,SupportsOptions,SupportsMultipleValues,SupportsAttachment,IsActive) VALUES
+('TEXT','Text',FALSE,FALSE,FALSE,TRUE),('TEXTAREA','Long text',FALSE,FALSE,FALSE,TRUE),('NUMBER','Number',FALSE,FALSE,FALSE,TRUE),('DATE','Date',FALSE,FALSE,FALSE,TRUE),('DATETIME','Date and time',FALSE,FALSE,FALSE,TRUE),('EMAIL','Email',FALSE,FALSE,FALSE,TRUE),('PHONE','Phone',FALSE,FALSE,FALSE,TRUE),('SEARCH_SELECT','Searchable dropdown',TRUE,FALSE,FALSE,TRUE),('MULTI_SELECT','Searchable multi-select',TRUE,TRUE,FALSE,TRUE),('RADIO','Radio',TRUE,FALSE,FALSE,TRUE),('CHECKBOX','Checkbox',FALSE,FALSE,FALSE,TRUE),('UPLOAD','Upload',FALSE,TRUE,TRUE,TRUE)
+ON DUPLICATE KEY UPDATE TypeName=VALUES(TypeName),SupportsOptions=VALUES(SupportsOptions),SupportsMultipleValues=VALUES(SupportsMultipleValues),SupportsAttachment=VALUES(SupportsAttachment),IsActive=TRUE;", transaction: transaction);
+
+    private static Task SeedSemanticAttributesAsync(MySqlConnection db, MySqlTransaction? transaction = null) =>
+        db.ExecuteAsync(@"INSERT INTO form_semantic_attributes (SemanticCode,SemanticName,DataTypeCode,IsActive) VALUES
+('FIRST_NAME','Candidate first name','TEXT',TRUE),('LAST_NAME','Candidate last name','TEXT',TRUE),('EMAIL','Candidate email','EMAIL',TRUE),('PHONE','Candidate phone','PHONE',TRUE),('RESUME','Primary resume','UPLOAD',TRUE),('CONSENT','Candidate consent','CHECKBOX',TRUE),('CURRENT_LOCATION','Current location','TEXT',TRUE),('CURRENT_COMPANY','Current company','TEXT',TRUE),('CURRENT_DESIGNATION','Current designation','TEXT',TRUE),('TOTAL_EXPERIENCE_MONTHS','Total experience in months','NUMBER',TRUE),('TOTAL_EXPERIENCE_YEARS','Total experience in years','NUMBER',TRUE),('HIGHEST_QUALIFICATION','Highest qualification','TEXT',TRUE),('CERTIFICATIONS','Candidate certifications','TEXT',TRUE),('CURRENT_CTC','Current CTC','NUMBER',TRUE),('EXPECTED_CTC','Expected CTC','NUMBER',TRUE),('NOTICE_PERIOD_DAYS','Notice period in days','NUMBER',TRUE)
+ON DUPLICATE KEY UPDATE SemanticName=VALUES(SemanticName),DataTypeCode=VALUES(DataTypeCode),IsActive=TRUE;", transaction: transaction);
+
     private static async Task SeedCatalogAsync(MySqlConnection db)
     {
-        await db.ExecuteAsync(@"INSERT INTO form_field_types (TypeCode,TypeName,SupportsOptions,SupportsMultipleValues,SupportsAttachment,IsActive) VALUES
-('TEXT','Text',FALSE,FALSE,FALSE,TRUE),('TEXTAREA','Long text',FALSE,FALSE,FALSE,TRUE),('NUMBER','Number',FALSE,FALSE,FALSE,TRUE),('DATE','Date',FALSE,FALSE,FALSE,TRUE),('DATETIME','Date and time',FALSE,FALSE,FALSE,TRUE),('EMAIL','Email',FALSE,FALSE,FALSE,TRUE),('PHONE','Phone',FALSE,FALSE,FALSE,TRUE),('SEARCH_SELECT','Searchable dropdown',TRUE,FALSE,FALSE,TRUE),('MULTI_SELECT','Searchable multi-select',TRUE,TRUE,FALSE,TRUE),('RADIO','Radio',TRUE,FALSE,FALSE,TRUE),('CHECKBOX','Checkbox',FALSE,FALSE,FALSE,TRUE),('UPLOAD','Upload',FALSE,TRUE,TRUE,TRUE)
-ON DUPLICATE KEY UPDATE TypeName=VALUES(TypeName),SupportsOptions=VALUES(SupportsOptions),SupportsMultipleValues=VALUES(SupportsMultipleValues),SupportsAttachment=VALUES(SupportsAttachment),IsActive=TRUE;
-INSERT INTO form_semantic_attributes (SemanticCode,SemanticName,DataTypeCode,IsActive) VALUES
-('FIRST_NAME','Candidate first name','TEXT',TRUE),('LAST_NAME','Candidate last name','TEXT',TRUE),('EMAIL','Candidate email','EMAIL',TRUE),('PHONE','Candidate phone','PHONE',TRUE),('RESUME','Primary resume','UPLOAD',TRUE),('CONSENT','Candidate consent','CHECKBOX',TRUE),('CURRENT_LOCATION','Current location','TEXT',TRUE),('CURRENT_COMPANY','Current company','TEXT',TRUE),('CURRENT_DESIGNATION','Current designation','TEXT',TRUE),('TOTAL_EXPERIENCE_MONTHS','Total experience in months','NUMBER',TRUE),('HIGHEST_QUALIFICATION','Highest qualification','TEXT',TRUE),('CERTIFICATIONS','Candidate certifications','TEXT',TRUE),('CURRENT_CTC','Current CTC','NUMBER',TRUE),('EXPECTED_CTC','Expected CTC','NUMBER',TRUE),('NOTICE_PERIOD_DAYS','Notice period in days','NUMBER',TRUE)
-ON DUPLICATE KEY UPDATE SemanticName=VALUES(SemanticName),DataTypeCode=VALUES(DataTypeCode),IsActive=TRUE;
-INSERT INTO form_lookup_sources (SourceCode,SourceName,ResolverCode,IsClientScoped,MinimumSearchLength,MaximumResults,IsActive) VALUES
+        await SeedFieldTypesAsync(db);
+        await SeedSemanticAttributesAsync(db);
+        await db.ExecuteAsync(@"INSERT INTO form_lookup_sources (SourceCode,SourceName,ResolverCode,IsClientScoped,MinimumSearchLength,MaximumResults,IsActive) VALUES
 ('CLIENTS','Clients','CLIENTS',FALSE,0,100,TRUE),('DEPARTMENTS_BY_CLIENT','Departments','DEPARTMENTS_BY_CLIENT',TRUE,0,100,TRUE),('WORK_LOCATIONS_BY_CLIENT','Work locations','WORK_LOCATIONS_BY_CLIENT',TRUE,0,100,TRUE),('SKILLS','Recruitment skills','SKILLS',TRUE,1,100,TRUE),('EMPLOYEES_BY_CLIENT','Employees','EMPLOYEES_BY_CLIENT',TRUE,2,50,TRUE)
 ON DUPLICATE KEY UPDATE SourceName=VALUES(SourceName),ResolverCode=VALUES(ResolverCode),IsClientScoped=VALUES(IsClientScoped),MinimumSearchLength=VALUES(MinimumSearchLength),MaximumResults=VALUES(MaximumResults),IsActive=TRUE;");
     }

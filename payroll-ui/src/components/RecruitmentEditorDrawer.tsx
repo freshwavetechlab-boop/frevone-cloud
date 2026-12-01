@@ -8,6 +8,7 @@ type RecruitmentEditorDrawerProps = {
   kicker?: ReactNode
   description?: ReactNode
   width?: number | string
+  zIndex?: number
   onClose: () => void
   onSubmit?: () => void
   submitText?: ReactNode
@@ -28,6 +29,7 @@ export default function RecruitmentEditorDrawer({
   kicker,
   description,
   width = 'min(900px, 96vw)',
+  zIndex,
   onClose,
   onSubmit,
   submitText = 'Save',
@@ -44,6 +46,7 @@ export default function RecruitmentEditorDrawer({
     className={['recruitment-editor-drawer', className].filter(Boolean).join(' ')}
     open={open}
     width={width}
+    zIndex={zIndex}
     destroyOnClose={destroyOnClose}
     onClose={onClose}
     title={<div className="recruitment-editor-title">

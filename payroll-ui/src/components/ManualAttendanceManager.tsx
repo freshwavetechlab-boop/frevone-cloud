@@ -550,7 +550,6 @@ function AttendanceCalendar({ clientId, group = null, reviewMonth = '', onReview
         const message = start.data.errors?.[0] || start.error || 'Unable to start attendance save.'
         const failed = { ...attendanceSaveStatus(clientId, month, rowsToSave.length, 'Failed'), ...start.data, state: 'Failed' as const, stage: 'Failed', totalRows: start.data.totalRows || rowsToSave.length, errors: start.data.errors?.length ? start.data.errors : [message] }
         setSaveProgress({ open: true, state: 'error', percent: 100, summary: failed })
-        onMessage(message, 'error')
         return
       }
       let job = { ...start.data, totalRows: start.data.totalRows || rowsToSave.length, errors: start.data.errors ?? [] }
@@ -575,14 +574,11 @@ function AttendanceCalendar({ clientId, group = null, reviewMonth = '', onReview
       if (job.state !== 'Completed') {
         const message = job.errors?.[0] || 'Attendance save failed. No cells were saved.'
         setSaveProgress({ open: true, state: 'error', percent: attendanceSavePercent(job), summary: { ...job, stage: job.stage || 'Failed', errors: job.errors?.length ? job.errors : [message] } })
-        onMessage(message, 'error')
         return
       }
-      const savedCells = job.savedRows
       if (activeScope.current.clientId !== clientId || activeScope.current.month !== month || activeScope.current.groupId !== (group?.id ?? 0)) {
         setDirtyCellKeys(new Set())
         setSaveProgress({ open: true, state: 'success', percent: 100, summary: { ...job, stage: 'Saved - refresh required' } })
-        onMessage(`${savedCells} attendance ${savedCells === 1 ? 'cell' : 'cells'} saved. Attendance scope changed; refresh the selected review to load the result.`, 'warning')
         return
       }
       setSaveProgress({ open: true, state: 'uploading', percent: 99, summary: { ...job, stage: 'Refreshing attendance review' } })
@@ -590,15 +586,12 @@ function AttendanceCalendar({ clientId, group = null, reviewMonth = '', onReview
       if (!refreshed) {
         setDirtyCellKeys(new Set())
         setSaveProgress({ open: true, state: 'success', percent: 100, summary: { ...job, stage: 'Saved - refresh required' } })
-        onMessage(`${savedCells} attendance ${savedCells === 1 ? 'cell' : 'cells'} saved, but the review could not refresh. Click Refresh review before making more changes.`, 'warning')
         return
       }
       setSaveProgress({ open: true, state: 'success', percent: 100, summary: { ...job, stage: job.stage || 'Completed' } })
-      onMessage(`${savedCells} attendance ${savedCells === 1 ? 'cell' : 'cells'} saved for ${prepared.size} ${prepared.size === 1 ? 'employee' : 'employees'}.`, 'success')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to save attendance.'
       setSaveProgress((current) => ({ open: true, state: 'error', percent: current.percent, summary: { ...current.summary, state: 'Failed', stage: 'Failed', errors: [message] } }))
-      onMessage(message, 'error')
     } finally {
       setSaving(false)
     }

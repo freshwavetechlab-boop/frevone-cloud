@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from
 import { Alert, Button, Drawer, Pagination, Space, Tag } from 'antd'
 import { hasCellIssue, type ImportPreviewData, type ImportPreviewIssue } from '../utils/importPreview'
 import { normalizeEmployeeSalaryAmount, resolveEmployeeCtc } from '../utils/employeeCtc'
+import { salaryInputPreviewChanged, type SalaryInputPreviewComparison } from '../utils/employeeSalaryImportReview'
 
 export type BulkUploadPreviewSheet = {
   name: string
@@ -19,6 +20,8 @@ export type BulkUploadPreviewState = {
   issues: ImportPreviewIssue[]
   sheets?: BulkUploadPreviewSheet[]
   columnMeta?: Record<string, BulkUploadPreviewColumnMeta>
+  salaryComparisons?: SalaryInputPreviewComparison[]
+  unchangedSalaryRows?: number
 }
 
 export type BulkUploadPreviewColumnMeta = { sourceHeader: string; color: string; kind: 'mapped' | 'default' | 'generated' | 'transformed' }
@@ -27,7 +30,7 @@ export const emptyBulkUploadPreview: BulkUploadPreviewState = { open: false, tit
 
 type SheetValidator = (data: ImportPreviewData) => ImportPreviewIssue[]
 
-export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewState; importing?: boolean; syncEmployeeCtc?: boolean; reviewEmployeeDuplicates?: boolean; confirmText?: string; readyMessage?: string; onCancel: () => void; onConfirm: (preview: BulkUploadPreviewState) => void; onResolveDuplicates?: (mode: 'skip' | 'replace' | 'replaceAll', sheetName: string, draft: BulkUploadPreviewState) => void; renderSheetTools?: (sheet: BulkUploadPreviewSheet, applyRows: (rows: string[][], validate?: SheetValidator) => void, sheets: BulkUploadPreviewSheet[]) => ReactNode; renderCellExtra?: (sheet: BulkUploadPreviewSheet, rowIndex: number, colIndex: number, change: (value: string) => void, sheets: BulkUploadPreviewSheet[]) => ReactNode; uniqueFields?: string[][]; validateSheet?: SheetValidator }) {
+export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewState; importing?: boolean; importError?: string; syncEmployeeCtc?: boolean; reviewEmployeeDuplicates?: boolean; confirmText?: string; readyMessage?: string; onCancel: () => void; onConfirm: (preview: BulkUploadPreviewState) => void; onResolveDuplicates?: (mode: 'skip' | 'replace' | 'replaceAll', sheetName: string, draft: BulkUploadPreviewState) => void; renderSheetTools?: (sheet: BulkUploadPreviewSheet, applyRows: (rows: string[][], validate?: SheetValidator) => void, sheets: BulkUploadPreviewSheet[]) => ReactNode; renderCellExtra?: (sheet: BulkUploadPreviewSheet, rowIndex: number, colIndex: number, change: (value: string) => void, sheets: BulkUploadPreviewSheet[]) => ReactNode; uniqueFields?: string[][]; validateSheet?: SheetValidator }) {
   const [activeSheet, setActiveSheet] = useState(0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(100)
@@ -41,6 +44,22 @@ export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewSt
   const currentPage = Math.min(page, lastPage)
   const pageStart = (currentPage - 1) * pageSize
   const visibleRows = allVisibleRows.slice(pageStart, pageStart + pageSize)
+  const comparisonKey = (sheet: string, id: string, code: string) => JSON.stringify([sheet, id, code])
+  const salaryComparisons = useMemo(() => new Map(draft.salaryComparisons?.map(comparison =>
+    [comparisonKey(comparison.sheet, comparison.employeeId, comparison.employeeCode), comparison])), [draft.salaryComparisons])
+  const salaryComparison = (sheet: BulkUploadPreviewSheet, row: string[]) => salaryComparisons.get(comparisonKey(sheet.name,
+    row[sheet.headers.indexOf('Employee ID')], row[sheet.headers.indexOf('Employee Code')]))
+  const salaryRows = draft.salaryComparisons ? sheets.flatMap(sheet => sheet.rows.map(row => {
+    const comparison = salaryComparison(sheet, row)
+    return { comparison, changed: comparison ? salaryInputPreviewChanged(comparison, sheet.headers, row) : true,
+      samePeriod: comparison?.effectiveFrom === row[sheet.headers.indexOf('Salary Effective From')]?.trim() }
+  })) : undefined
+  const changedRows = salaryRows?.filter(row => row.changed).length || 0
+  const recurringSalary = Boolean(current?.headers.includes('Salary Apply Mode'))
+  const currentPayRows = salaryRows?.filter(row => row.changed && row.samePeriod && row.comparison?.changesCurrentPay === true).length || 0
+  const otherPeriodRows = salaryRows?.filter(row => row.samePeriod && row.comparison?.changesCurrentPay === false).length || 0
+  const importLabel = recurringSalary && salaryRows ? 'Update Basic Pay' : otherPeriodRows > 0 ? 'Import for selected dates' : currentPayRows > 0 ? 'Update current Basic Pay' : 'Import'
+  const reviewRows = salaryRows?.filter(row => !row.comparison || row.comparison.needsReview).length || 0
   const hasErrors = draft.issues.length > 0
   const hasDuplicateIssues = draft.issues.some(issue => issue.message.toLowerCase().includes('duplicates row'))
   const reviewableDuplicates = Boolean(p.reviewEmployeeDuplicates && hasErrors && draft.issues.every(issue =>
@@ -83,16 +102,20 @@ export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewSt
     }
     applyDraft({ ...draft, rows: draft.rows.filter((_, r) => r !== rowIndex) })
   }
-  return <Drawer className="bulk-preview-modal" width="min(1280px,96vw)" placement="right" open={draft.open} title={draft.title} onClose={p.onCancel} maskClosable={!p.importing} closable={!p.importing} footer={<Space><Button disabled={p.importing} onClick={p.onCancel}>Cancel</Button><Button data-testid="bulk-preview-import" type="primary" loading={p.importing} disabled={hasErrors && !reviewableDuplicates || !draft.rows.length} onClick={() => p.onConfirm(draft)}>{reviewableDuplicates ? 'Review duplicate rows' : p.confirmText || 'Import'}</Button></Space>}>
+  return <Drawer className="bulk-preview-modal" width="min(1280px,96vw)" placement="right" open={draft.open} title={draft.title} onClose={p.onCancel} maskClosable={!p.importing} closable={!p.importing} footer={<Space><Button disabled={p.importing} onClick={p.onCancel}>Cancel</Button><Button data-testid="bulk-preview-import" type="primary" loading={p.importing} disabled={hasErrors && !reviewableDuplicates || !draft.rows.length} onClick={() => p.onConfirm(draft)}>{reviewableDuplicates ? 'Review duplicate rows' : p.confirmText || importLabel}</Button></Space>}>
     <div className="bulk-preview-content" data-testid="smart-bulk-preview">
       <Space wrap>
         <Tag>{draft.fileName || 'Selected file'}</Tag>
         <Tag color="blue">{totalRows} rows</Tag>
         <Tag color={hasErrors ? 'red' : 'green'}>{hasErrors ? `${draft.issues.length} issue(s)` : 'Ready to import'}</Tag>
+        {salaryRows && <><Tag color="gold" data-testid="bulk-preview-changed-count">{changedRows} changed rows</Tag><Tag>{salaryRows.length - changedRows + (draft.unchangedSalaryRows ?? 0)} unchanged rows</Tag>{reviewRows > 0 && <Tag color="orange">{reviewRows} need identity review</Tag>}</>}
       </Space>
+      {otherPeriodRows > 0 && <Alert type="warning" showIcon message={`${otherPeriodRows} ${otherPeriodRows === 1 ? 'row applies' : 'rows apply'} to a different salary period`}
+        description="These amounts apply only to the date ranges shown." />}
       {current && p.renderSheetTools?.(current, replaceSheetRows, sheets)}
       {hasErrors && <Alert type={reviewableDuplicates ? 'warning' : 'error'} showIcon message={reviewableDuplicates ? 'Repeated employee codes need row selection.' : 'Review highlighted cells before import.'} description={<>{reviewableDuplicates && <p>Continue to identity review to compare the employee and row numbers, then choose which row to keep. All rows remain in this preview.</p>}{draft.issues.slice(0, 8).map(issue => <div key={`${issue.rowNumber}-${issue.column}-${issue.message}`}>Row {issue.rowNumber}{issue.column ? `, ${issue.column}` : ''}: {issue.message}</div>)}</>} />}
-      {!hasErrors && <Alert type="info" showIcon message={p.readyMessage || 'Preview looks okay. Click Import to start upload.'} />}
+      {p.importError && <Alert type="error" showIcon message="Import was not started" description={`${p.importError} Your preview is still here. Correct the issue or click Import to retry.`} />}
+      {!hasErrors && !p.importError && <Alert type="info" showIcon message={p.importing ? 'Checking employee matches before starting the background import…' : p.readyMessage || 'Preview looks okay. Click Import to start upload.'} />}
       {hasDuplicateIssues && p.onResolveDuplicates && !p.reviewEmployeeDuplicates && <div className="bulk-preview-resolve">
         <span>Repeated employee codes found. Choose which row supplies the Employee Master values.</span>
         <Space wrap size={8}>
@@ -101,10 +124,11 @@ export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewSt
           <Button size="small" type="primary" onClick={() => p.onResolveDuplicates?.('replaceAll', current?.name ?? '', draft)}>Keep last in all sheets</Button>
         </Space>
       </div>}
-      <div className="bulk-preview-grid-shell">
+      <div className="bulk-preview-grid-shell" inert={p.importing}>
         <div className="bulk-preview-table">
           <table>
             <thead><tr><th>#</th><th>Action</th>{(current?.headers ?? []).map(header => {
+              if (header === 'Salary Apply Mode') return null
               const meta = draft.columnMeta?.[header]
               return <th key={header} className={meta ? 'mapped-preview-column' : ''} style={meta ? { '--preview-map-color': meta.color } as CSSProperties : undefined}><div className="bulk-preview-column-head"><span>{header}</span>{meta && <small>{meta.kind === 'mapped' ? `From: ${meta.sourceHeader}` : meta.sourceHeader}</small>}</div></th>
             })}</tr></thead>
@@ -112,7 +136,10 @@ export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewSt
               const rowIndex = pageStart + visibleRowIndex
               const rowNumber = rowIndex + 2
               const rowIssue = currentIssues.some(issue => issue.rowNumber === rowNumber)
-              return <tr key={rowIndex} className={rowIssue ? 'has-error' : ''}><td>{rowNumber}</td><td><button type="button" className="bulk-preview-row-delete" onClick={() => deleteRow(rowIndex)}>Skip</button></td>{(current?.headers ?? []).map((header, colIndex) => {
+              const comparison = salaryComparison(current, row)
+              const changed = !!draft.salaryComparisons && (!comparison || salaryInputPreviewChanged(comparison, current.headers, row))
+              return <tr key={rowIndex} className={`${rowIssue ? 'has-error' : ''}${changed ? ' has-changes' : ''}`} data-salary-changed={changed || undefined}><td>{rowNumber}</td><td><button type="button" className="bulk-preview-row-delete" onClick={() => deleteRow(rowIndex)}>Skip</button></td>{(current?.headers ?? []).map((header, colIndex) => {
+                if (header === 'Salary Apply Mode') return null
                 const meta = draft.columnMeta?.[header]
                 const issue = hasCellIssue(currentIssues, rowNumber, header)
                 return <td key={header} className={`${issue ? 'cell-error' : ''}${meta ? ' mapped-preview-column' : ''}`} style={meta ? { '--preview-map-color': meta.color } as CSSProperties : undefined}><input value={row[colIndex] || ''} onChange={event => updateCell(rowIndex, colIndex, event.target.value)} onBlur={event => {
@@ -120,7 +147,7 @@ export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewSt
                     const value = normalizeEmployeeSalaryAmount(event.target.value)
                     if (value !== event.target.value) updateCell(rowIndex, colIndex, value)
                   }
-                }} aria-label={`${header} row ${rowNumber}`} />{p.renderCellExtra?.(current, rowIndex, colIndex, value => updateCell(rowIndex, colIndex, value), sheets)}</td>
+                }} aria-label={`${header} row ${rowNumber}`} />{header === 'Salary Effective From' && comparison?.effectiveFrom && <small className="bulk-preview-salary-period">{row[colIndex]?.trim() === comparison.effectiveFrom ? <>{comparison.effectiveFrom} → {comparison.effectiveTo || 'onward'}{comparison.changesCurrentPay === false ? ' · Does not change current Basic Pay' : ''}</> : 'Date changed · period will be checked before import'}</small>}{p.renderCellExtra?.(current, rowIndex, colIndex, value => updateCell(rowIndex, colIndex, value), sheets)}</td>
               })}</tr>
             })}</tbody>
           </table>

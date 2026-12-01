@@ -48,6 +48,9 @@ export type EmployeeImportDuplicateGroup = {
   rows: { rowNumber: number; sheet: string; employeeCode: string; employeeName: string }[]
 }
 export type EmployeeImportReviewRow = {
+  salaryEffectiveFrom?: string | null
+  salaryEffectiveTo?: string | null
+  salaryChangesCurrentPay?: boolean | null
   rowNumber: number
   sheet: string
   proposedEmployeeCode: string
@@ -69,6 +72,7 @@ export type EmployeeImportReviewRow = {
 }
 export type EmployeeImportPreflight = {
   supportsDatedSalaryInputs?: boolean
+  supportsRecurringSalaryInputs?: boolean
   supportsEmployeeSalaryTemplatePolicy?: boolean
   supportsTestPayrollRemoval?: boolean
   reviewToken: string
@@ -283,6 +287,6 @@ export const startEmployeeImport = (clientId: number, file: File, mode: 'insert'
   if (removeTestPayroll) body.append('removeTestPayroll', 'true')
   if (forceSalaryAssignment) body.append('forceSalaryAssignment', 'true')
   if (decisions.length) body.append('decisionsJson', JSON.stringify(decisions))
-  return postForm<BulkImportStatus>('/api/employees/import-jobs', body, { jobId: '', state: 'Failed', totalRows: 0, completedRows: 0, inserted: 0, updated: 0, errors: [] }, { toast: false })
+  return postForm<BulkImportStatus>('/api/employees/import-jobs', body, { jobId: '', state: 'Failed', totalRows: 0, completedRows: 0, inserted: 0, updated: 0, errors: [] }, { toast: false, loader: false })
 }
 export const getEmployeeImportJob = (jobId: string) => getJson<BulkImportStatus>(`/api/employees/import-jobs/${jobId}`, { jobId, state: 'Failed', totalRows: 0, completedRows: 0, inserted: 0, updated: 0, errors: ['Import job not found.'] })

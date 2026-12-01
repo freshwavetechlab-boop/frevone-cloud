@@ -31,7 +31,7 @@ export type BulkImportNameSplitStrategy = 'first-token' | 'last-token'
 
 export type BulkImportTransformOptions = {
   operation?: BulkImportOperation
-  employeeSalaryContext?: { templateId: string; effectiveFrom: string }
+  employeeSalaryContext?: { templateId: string }
   employeeCodeGeneration?: {
     enabled: boolean
     prefix: string
@@ -181,7 +181,7 @@ export function prepareMappedBulkImport(file: File, sheet: ImportPreviewSheet, d
     throw new Error('Calculated salary columns are preview only. Map the editable salary input columns instead.')
   if (definition.moduleCode === 'EMPLOYEE' && sheet.headers.some(header => /\[SALARY_(?:CALC|PREVIEW):[^\]]+\]\s*$/i.test(header))) {
     const materialColumns = sheet.headers.map((header, index) => ({ header, index })).filter(({ header }) =>
-      !/\[SALARY_(?:CALC|PREVIEW):[^\]]+\]\s*$/i.test(header) && !/^salary(?:templateid|effectivefrom)$/.test(normalizeBulkImportHeader(header))).map(({ index }) => index)
+      !/\[SALARY_(?:CALC|PREVIEW):[^\]]+\]\s*$/i.test(header) && !/^salary(?:templateid|effectivefrom|applymode)$/.test(normalizeBulkImportHeader(header))).map(({ index }) => index)
     sheet = { ...sheet, rows: sheet.rows.filter(row => materialColumns.some(index => (row[index] || '').trim())) }
   }
   const employeeRows = definition.moduleCode === 'EMPLOYEE' ? filterEmployeeSummaryRows(sheet, mappings, options.nameSplit?.sourceColumnIndex) : { sheet, excluded: [] }
@@ -209,25 +209,27 @@ export function prepareMappedBulkImport(file: File, sheet: ImportPreviewSheet, d
   // defaults because every row is guaranteed to be new.
   const outputFields = definition.fields.filter(field => mappings[field.code] !== undefined || isCtcField(field.code) || transformedCodes.has(field.code) || (operation === 'insert' && field.defaultValue !== undefined) || field.required)
   const outputHeaders = outputFields.map(field => field.header)
-  const salaryFields = outputFields.filter(field => field.code.startsWith('SALARY_INPUT:')
-    || (isCtcField(field.code) && options.employeeSalaryContext && mappings[field.code] !== undefined))
-  const assignNewHires = operation !== 'update' && !!options.employeeSalaryContext?.effectiveFrom
+  const salaryFields = outputFields.filter(field => field.code.startsWith('SALARY_INPUT:'))
+  const hasMappedCtc = mapEmployeeCtc && sheet.rows.some(row => row[mappings.AnnualCtc]?.trim() || row[mappings.MonthlyCtc]?.trim())
+  const assignNewHires = operation !== 'update' && !!options.employeeSalaryContext
+  const existingCodes = new Set((options.employeeCodeGeneration?.existingCodes ?? []).map(code => code.trim().toUpperCase()))
   const salaryContext = salaryFields.length || assignNewHires ? options.employeeSalaryContext : undefined
-  if (salaryFields.length || assignNewHires) {
-    if (!salaryContext || !/^[1-9]\d*$/.test(salaryContext.templateId) || !/^\d{4}-\d{2}-\d{2}$/.test(salaryContext.effectiveFrom)) {
-      throw new Error('Choose a salary template and effective date for the mapped salary inputs.')
-    }
+  if ((salaryFields.length || assignNewHires) && !/^[1-9]\d*$/.test(salaryContext?.templateId || ''))
+    throw new Error('Choose a saved salary template for the mapped salary inputs.')
+  const recurringSalary = !!salaryContext || hasMappedCtc
+  if (recurringSalary) {
     if (['SalaryJson', 'SalaryTemplate', 'SalaryTemplateId'].some(code => mappings[code] !== undefined)) {
       throw new Error('Remove the separate Salary Json or Salary Template mapping before mapping individual salary inputs.')
     }
-    outputHeaders.push('Salary Template Id', 'Salary Effective From')
+    if (salaryContext) outputHeaders.push('Salary Template Id')
+    outputHeaders.push('Salary Apply Mode')
   }
   const generatedCodes = buildEmployeeCodes(sheet.rows, mappings.EmployeeCode, codeGeneration)
   let splitNames = options.preTransformedRows ?? 0
   const outputRows = sheet.rows.map((row, rowIndex) => {
     const nameParts = split ? splitBulkImportName(row[split.sourceColumnIndex] ?? '', split.strategy) : null
     if (nameParts?.firstName || nameParts?.lastName) splitNames++
-    const ctc = mapEmployeeCtc ? resolveEmployeeCtc(row[mappings.AnnualCtc] ?? '', row[mappings.MonthlyCtc] ?? '', !salaryContext) : null
+    const ctc = mapEmployeeCtc ? resolveEmployeeCtc(row[mappings.AnnualCtc] ?? '', row[mappings.MonthlyCtc] ?? '', !recurringSalary) : null
     const values = outputFields.map(field => {
       if (ctc && field.code === 'AnnualCtc') return ctc.annual
       if (ctc && field.code === 'MonthlyCtc') return ctc.monthly
@@ -242,10 +244,12 @@ export function prepareMappedBulkImport(file: File, sheet: ImportPreviewSheet, d
       if (field.code === lastNameCode && nameParts) return nameParts.lastName
       return operation === 'insert' ? field.defaultValue ?? '' : ''
     })
-    if (salaryContext) {
+    if (recurringSalary) {
       const hasSalaryInput = salaryFields.some(field => row[mappings[field.code]]?.trim())
-      const useTemplate = hasSalaryInput || assignNewHires
-      values.push(useTemplate ? salaryContext.templateId : '', useTemplate ? salaryContext.effectiveFrom : '')
+      const knownEmployee = operation === 'upsert' && (row[mappings.EmployeeId]?.trim() || existingCodes.has(row[mappings.EmployeeCode]?.trim().toUpperCase() || ''))
+      const useTemplate = hasSalaryInput || assignNewHires && !knownEmployee
+      if (salaryContext) values.push(useTemplate ? salaryContext.templateId : '')
+      values.push(useTemplate || ctc?.annual || ctc?.monthly ? 'Recurring' : '')
     }
     return values
   })
@@ -280,12 +284,10 @@ export function prepareMappedBulkImport(file: File, sheet: ImportPreviewSheet, d
       kind: generated ? 'generated' as const : transformed ? 'transformed' as const : mapped ? 'mapped' as const : 'default' as const
     }
   })
-  if (salaryContext) {
+  if (recurringSalary) {
     const color = bulkImportMappingColor(definition.fields.length)
-    columns.push(
-      { targetCode: 'SalaryTemplateId', targetHeader: 'Salary Template Id', sourceHeader: 'Selected salary template', kind: 'generated', color },
-      { targetCode: 'SalaryEffectiveFrom', targetHeader: 'Salary Effective From', sourceHeader: 'Selected salary effective date', kind: 'generated', color },
-    )
+    if (salaryContext) columns.push({ targetCode: 'SalaryTemplateId', targetHeader: 'Salary Template Id', sourceHeader: 'Selected salary template', kind: 'generated', color })
+    columns.push({ targetCode: 'SalaryApplyMode', targetHeader: 'Salary Apply Mode', sourceHeader: 'Recurring Basic Pay', kind: 'generated', color })
   }
   return {
     file: new File([buildXlsxBlob([{ name: definition.targetSheetName, rows: [outputHeaders, ...outputRows] }])], outputName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),

@@ -1,18 +1,33 @@
-import type { Component, Employee, Setup } from '../types/payroll'
+import type { Component, Employee, Setup, Structure } from '../types/payroll'
 import type { LocationSalaryRulesDocument } from '../types/locationSalaryRules'
 import { employeeSalaryInputFields } from './employeeSalaryImport'
 import { assignedEmployeeSalaryTemplate } from './employeeSalaryTemplate'
 import { firstSalaryRuleText } from './salaryTemplateInput'
-import { normalizeEmployeeSalaryAmount, parseSalaryUnits } from './employeeCtc'
+import { normalizeEmployeeSalaryAmount, parseEmployeeSalaryInputUnits, parseSalaryUnits } from './employeeCtc'
 import { parseImportPreviewSheets } from './importPreview'
 import { filterEmployeeSummaryRows } from './smartBulkImport'
 import { buildXlsxBlob, type XlsxSheet } from './xlsx'
 
 export type EmployeeSalaryComponentsContext = { clientId: number; employees: Employee[]; setup: Setup; locationRules: LocationSalaryRulesDocument }
-type InputColumn = { id: string; name: string; header: string }
+export type EmployeeSalaryInputColumn = { id: string; name: string; header: string }
+type InputColumn = EmployeeSalaryInputColumn
 const identityHeaders = ['Employee ID', 'Employee Code', 'Employee Name']
 const metadataSheet = 'References'
 const key = (text: string) => text.trim().replace(/\s+/g, ' ').toUpperCase()
+
+export function employeeZeroSalaryInputColumns(template: Structure, components: Component[], locationRules: LocationSalaryRulesDocument): EmployeeSalaryInputColumn[] {
+  const byId = new Map(components.map(component => [String(component.id), component]))
+  return employeeSalaryInputFields(template, components).flatMap(field => {
+    const id = field.code.slice('SALARY_INPUT:'.length), component = byId.get(id)!
+    const line = template.lines.find(value => String(value.componentId) === id)!
+    const expression = firstSalaryRuleText(line.formula, line.value, component.formula, component.value) || '0'
+    if (parseSalaryUnits(expression, 4, 10000000000000n) !== 0n) return []
+    const bound = locationRules.bindings.some(binding => binding.templateId === String(template.id) && binding.componentId === id && binding.source === 'LocationRule')
+    if (locationRules.rules.some(rule => rule.active && rule.componentId === id
+      && (rule.calculationType === 'Formula' && !!rule.formula?.trim() || bound && rule.value != null))) return []
+    return [{ id, name: component.name.trim() || component.code, header: field.header }]
+  })
+}
 
 /** This workbook edits zero-default employee inputs, never calculated pay. */
 export function employeeSalaryComponentsModel(context: EmployeeSalaryComponentsContext) {
@@ -30,15 +45,8 @@ export function employeeSalaryComponentsModel(context: EmployeeSalaryComponentsC
     assignments.set(employee.id, templateId)
     if (byTemplate.has(templateId)) continue
     const inputs = new Map<string, InputColumn>()
-    for (const field of employeeSalaryInputFields(template, setup.salaryComponents)) {
-      const id = field.code.slice('SALARY_INPUT:'.length), component = components.get(id)!
-      const line = template.lines.find(value => String(value.componentId) === id)!
-      const expression = firstSalaryRuleText(line.formula, line.value, component.formula, component.value) || '0'
-      if (parseSalaryUnits(expression, 4, 10000000000000n) !== 0n) continue
-      const bound = locationRules.bindings.some(binding => binding.templateId === templateId && binding.componentId === id && binding.source === 'LocationRule')
-      if (locationRules.rules.some(rule => rule.active && rule.componentId === id
-        && (rule.calculationType === 'Formula' && !!rule.formula?.trim() || bound && rule.value != null))) continue
-      const column = { id, name: component.name.trim() || component.code, header: field.header }
+    for (const column of employeeZeroSalaryInputColumns(template, setup.salaryComponents, locationRules)) {
+      const { id } = column
       if (columns.has(id) && columns.get(id)!.header !== column.header)
         throw Error(`${column.name} uses both monthly amounts and daily rates in this client’s templates. Review the input units before exporting together.`)
       inputs.set(id, column); columns.set(id, column)
@@ -53,7 +61,7 @@ export function employeeSalaryComponentsModel(context: EmployeeSalaryComponentsC
   return { employees, components, columns: [...columns.values()], byTemplate, assignments }
 }
 
-function savedAmount(employee: Employee, component: Component) {
+export function employeeSavedSalaryInput(employee: Employee, component: Component, missingAmount: 0 | '' = 0) {
   let values: Record<string, unknown> = employee.salaryComponents
   if (!values || !Object.keys(values).length) {
     try {
@@ -66,10 +74,10 @@ function savedAmount(employee: Employee, component: Component) {
   const aliases = Object.keys(values).filter(name => key(name) === key(component.code))
   if (!Object.hasOwn(values, id) && new Set(aliases.map(name => String(values[name]))).size > 1)
     throw Error(`${employee.employeeCode}: conflicting saved values for ${component.name}. Review this employee first.`)
-  const value = Object.hasOwn(values, id) ? values[id] : aliases.length ? values[aliases[0]] : 0
+  const value = Object.hasOwn(values, id) ? values[id] : aliases.length ? values[aliases[0]] : missingAmount
   if (value == null || value === '') return ''
   const text = String(value)
-  if (parseSalaryUnits(text, 4, 10000000000000n, false, true) === null)
+  if (parseEmployeeSalaryInputUnits(text) === null)
     throw Error(`${employee.employeeCode}: ${component.name} has an invalid saved amount. Review this employee first.`)
   return Number(normalizeEmployeeSalaryAmount(text))
 }
@@ -82,35 +90,36 @@ export function buildEmployeeSalaryComponentsWorkbook(context: EmployeeSalaryCom
   const rows = model.employees.map(employee => {
     const inputs = model.byTemplate.get(model.assignments.get(employee.id) || '')
     return [String(employee.id), employee.employeeCode, `${employee.firstName} ${employee.lastName}`.trim(), ...model.columns.map(column =>
-      inputs?.has(column.id) ? savedAmount(employee, model.components.get(column.id)!) : '')]
+      inputs?.has(column.id) ? employeeSavedSalaryInput(employee, model.components.get(column.id)!, '') : '')]
   })
   return [
     { name: 'Salary components', rows: [headers, ...rows], freezeRows: 1, freezeColumns: 3,
       columnWidths: headers.map((header, index) => index === 2 ? 30 : Math.max(18, Math.min(40, header.length + 3))) },
-    { name: metadataSheet, hidden: true, rows: [['Type', 'ID', 'Value'], ['Client', String(context.clientId), '1'],
-      ...model.employees.map(employee => ['Employee', String(employee.id), model.assignments.get(employee.id) || '']),
+    { name: metadataSheet, hidden: true, rows: [['Type', 'ID', 'Value', 'Original amounts'], ['Client', String(context.clientId), '2'],
+      ...model.employees.map((employee, index) => ['Employee', String(employee.id), model.assignments.get(employee.id) || '',
+        JSON.stringify(Object.fromEntries(model.columns.map((column, columnIndex) => [column.id, rows[index][identityHeaders.length + columnIndex]])))]),
       ...model.columns.map(column => ['Component', column.id, column.name])] },
   ]
 }
 
 /** Translate plain public headings into the existing, reviewed salary-input import. */
-export async function prepareEmployeeSalaryComponentsUpload(file: File, effectiveFrom: string, context: EmployeeSalaryComponentsContext): Promise<File> {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom) ? new Date(effectiveFrom + 'T00:00:00Z') : undefined
-  if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== effectiveFrom || date.getUTCFullYear() < 1900)
-    throw Error('Select a valid salary effective date before reviewing updates.')
+export async function prepareEmployeeSalaryComponentsUpload(file: File, context: EmployeeSalaryComponentsContext): Promise<{ file: File | null; unchangedRows: number }> {
   if (!file.name.toLowerCase().endsWith('.xlsx')) throw Error('Upload the downloaded salary components .xlsx file.')
   const sheets = await parseImportPreviewSheets(file), data = sheets.filter(sheet => key(sheet.name) === 'SALARY COMPONENTS')
   const meta = sheets.filter(sheet => key(sheet.name) === key(metadataSheet))
-  if (data.length !== 1 || meta.length !== 1 || meta[0].headers.join('|') !== 'Type|ID|Value')
+  if (data.length !== 1 || meta.length !== 1)
     throw Error('Use the downloaded Bulk salary components workbook, with its original worksheet names.')
   const client = meta[0].rows.filter(row => row[0] === 'Client')
-  if (client.length !== 1 || client[0][1] !== String(context.clientId) || client[0][2] !== '1')
+  if (client.length !== 1 || client[0][1] !== String(context.clientId))
     throw Error('This salary workbook belongs to another client. Download the selected client’s workbook.')
-  const originalTemplates = new Map<string, string>(), originalColumns = new Map<string, string>()
+  const version = client[0][2], hasOriginalAmounts = version === '2'
+  if ((!hasOriginalAmounts && version !== '1') || meta[0].headers.join('|') !== (hasOriginalAmounts ? 'Type|ID|Value|Original amounts' : 'Type|ID|Value'))
+    throw Error('The salary workbook format is invalid. Download it again.')
+  const originalEmployees = new Map<string, { templateId: string; amounts: string }>(), originalColumns = new Map<string, string>()
   for (const row of meta[0].rows) {
     if (row[0] === 'Employee') {
-      if (originalTemplates.has(row[1])) throw Error('The workbook employee context is duplicated. Download it again.')
-      originalTemplates.set(row[1], row[2] || '')
+      if (originalEmployees.has(row[1])) throw Error('The workbook employee context is duplicated. Download it again.')
+      originalEmployees.set(row[1], { templateId: row[2] || '', amounts: row[3] || '' })
     }
     if (row[0] === 'Component') {
       if (originalColumns.has(key(row[2] || ''))) throw Error('The workbook component context is duplicated. Download it again.')
@@ -132,12 +141,14 @@ export async function prepareEmployeeSalaryComponentsUpload(file: File, effectiv
   if (!inputs.length) throw Error('Keep at least one employee salary input column.')
   const employees = new Map(model.employees.map(employee => [String(employee.id), employee]))
   const seen = new Set<number>(), rows: string[][] = []
+  let unchangedRows = 0
   for (const [index, values] of sheet.rows.entries()) {
     if (!values.some(value => value.trim())) continue
     const rowNumber = sheet.sourceRowNumbers?.[index] || index + 2
     const id = values[identity[0]]?.trim() || '', code = values[identity[1]]?.trim() || ''
     const employee = employees.get(id)
-    if (!employee || key(employee.employeeCode) !== key(code) || !originalTemplates.has(id))
+    const original = originalEmployees.get(id)
+    if (!employee || key(employee.employeeCode) !== key(code) || !original)
       throw Error(`Row ${rowNumber}: Employee ID and code must match an existing employee in this client. No new employee will be created.`)
     if (seen.has(employee.id)) throw Error(`Row ${rowNumber}: ${code} appears more than once. Keep one salary row per employee.`)
     seen.add(employee.id)
@@ -145,22 +156,36 @@ export async function prepareEmployeeSalaryComponentsUpload(file: File, effectiv
     if (name && key(name) !== key(`${employee.firstName} ${employee.lastName}`))
       throw Error(`Row ${rowNumber}: employee name does not match ${code}. Check that the salary amounts are on the correct row.`)
     const templateId = model.assignments.get(employee.id) || ''
-    if (originalTemplates.get(id) !== templateId) throw Error(`Row ${rowNumber}: ${code} now has a different salary template. Download its current salary inputs.`)
+    if (original.templateId !== templateId) throw Error(`Row ${rowNumber}: ${code} now has a different salary template. Download its current salary inputs.`)
     const allowed = model.byTemplate.get(templateId)
+    let originalAmounts: Record<string, unknown> | undefined
+    if (hasOriginalAmounts) {
+      try {
+        const parsed: unknown = JSON.parse(original.amounts)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error()
+        originalAmounts = parsed as Record<string, unknown>
+      } catch { throw Error(`Row ${rowNumber}: original salary amounts could not be read. Download the workbook again.`) }
+    }
     const amounts = inputs.map(column => {
       const value = values[column.index]?.trim() || ''
-      if (!value) return '' // Blank preserves the saved value; explicit 0 is an update.
+      if (!value) return ''
       if (!allowed?.has(column.id)) throw Error(`Row ${rowNumber}: ${column.name} is not an employee input in ${code}’s assigned template. Leave it blank.`)
-      if (parseSalaryUnits(value, 4, 10000000000000n, false, true) === null)
+      const units = parseEmployeeSalaryInputUnits(value)
+      if (units === null)
         throw Error(`Row ${rowNumber}, ${column.name}: enter an amount from 0 to 1,000,000,000, without commas or currency symbols.`)
+      // Older exports have no snapshot. Compare with the same current values their download used.
+      const baseline = originalAmounts ? originalAmounts[column.id] : employeeSavedSalaryInput(employee, model.components.get(column.id)!)
+      const baselineUnits = typeof baseline === 'number' ? parseEmployeeSalaryInputUnits(String(baseline)) : null
+      if (baseline !== '' && baselineUnits === null) throw Error(`Row ${rowNumber}: original ${column.name} amount could not be read. Download the workbook again.`)
+      if (units === baselineUnits) return ''
       return normalizeEmployeeSalaryAmount(value)
     })
-    if (!amounts.some(value => value !== '')) continue
-    rows.push([id, employee.employeeCode, templateId, effectiveFrom, ...amounts])
+    if (amounts.every(value => value === '')) { unchangedRows++; continue }
+    rows.push([id, employee.employeeCode, templateId, 'Recurring', ...amounts])
   }
-  if (!rows.length) throw Error('Enter at least one salary amount. Blank cells keep existing values; enter 0 to set an amount to zero.')
+  if (!rows.length) return { file: null, unchangedRows }
   const blob = buildXlsxBlob([{ name: 'Employees', rows: [
-    ['Employee ID', 'Employee Code', 'Salary Template Id', 'Salary Effective From', ...inputs.map(column => column.header)], ...rows,
+    ['Employee ID', 'Employee Code', 'Salary Template Id', 'Salary Apply Mode', ...inputs.map(column => column.header)], ...rows,
   ] }])
-  return new File([blob], 'employee-salary-components-update.xlsx', { type: blob.type })
+  return { file: new File([blob], 'employee-salary-components-update.xlsx', { type: blob.type }), unchangedRows }
 }

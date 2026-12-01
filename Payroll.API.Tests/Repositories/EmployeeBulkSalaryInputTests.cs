@@ -1,5 +1,6 @@
 using Payroll.API.Models;
 using Payroll.API.Repositories;
+using Payroll.API.Services;
 using static Payroll.API.Repositories.EmployeeRepository;
 
 namespace Payroll.API.Tests.Repositories;
@@ -68,6 +69,25 @@ public sealed class EmployeeBulkSalaryInputTests
     }
 
     [Theory]
+    [InlineData("insert")]
+    [InlineData("update")]
+    public void Recurring_workbook_uses_explicit_amounts_without_a_salary_effective_date(string mode)
+    {
+        var headers = new List<string> { "Salary Template Id", "Salary Apply Mode", "Basic [SALARY_INPUT:10]" };
+        var map = new Dictionary<string, int> { ["salarytemplateid"] = 0, ["salaryapplymode"] = 1 };
+        var rules = new[] { Rule() }.ToLookup(rule => rule.TemplateId);
+        var columns = ReadSalaryInputColumns(headers);
+        var patch = ReadBulkSalaryPatch(["20", "Recurring", "0"], map, columns, rules, mode);
+        Assert.NotNull(patch);
+        Assert.True(patch.IsRecurring);
+        Assert.Equal(0m, patch.Inputs["10"]);
+        Assert.Null(ReadBulkSalaryPatch(["", "", ""], map, columns, rules, mode));
+
+        map["salaryeffectivefrom"] = 3;
+        Assert.Throws<InvalidOperationException>(() => ReadBulkSalaryPatch(["20", "Recurring", "100", "2026-01-01"], map, columns, rules, mode));
+    }
+
+    [Theory]
     [InlineData("Formula", "ROUND(BASIC * 0.5%,0)")]
     [InlineData("Percentage of Component", "30")]
     [InlineData("Percentage of CTC", "10")]
@@ -131,6 +151,27 @@ public sealed class EmployeeBulkSalaryInputTests
         Assert.Equal(200, basis.AnnualCtc);
         Assert.Equal(15, basis.SalaryComponents["11"]);
         Assert.Equal(99, master.SalaryComponents["10"]);
+    }
+
+    [Fact]
+    public void Current_partial_update_starts_from_the_displayed_master_amounts_for_legacy_basic_pay()
+    {
+        var today = EmployeeEmploymentRules.Today;
+        var master = new Employee { SalaryStructureId = "20", AnnualCtc = 360000m, SalaryComponents = new() { ["10"] = 20000m, ["11"] = 0m } };
+        var legacy = new ClosedSalaryHistoryRow { Id = 3, EffectiveFrom = today.AddDays(-10), SalaryStructureId = "20",
+            AnnualCtc = 240000m, SalaryJson = "{\"10\":8000,\"11\":0}" };
+        var patch = new BulkSalaryPatch("20", today, null, new() { ["11"] = 500m });
+        var basis = BulkSalaryBasis(master, [legacy], patch);
+        var allowance = Rule() with { ComponentId = "11", Code = "ALLOWANCE", Name = "Allowance" };
+        var amounts = MergeBulkSalaryInputs(basis.SalaryComponents, patch, new Dictionary<string, BulkSalaryRule> { ["11"] = allowance });
+        Assert.Equal(360000m, basis.AnnualCtc);
+        Assert.Equal(20000m, amounts["10"]);
+        Assert.Equal(500m, amounts["11"]);
+
+        var backdated = BulkSalaryBasis(master, [legacy], patch with { From = today.AddDays(-1) });
+        Assert.Equal(8000m, backdated.SalaryComponents["10"]);
+        legacy.IsBulkSalaryInput = true;
+        Assert.Equal(8000m, BulkSalaryBasis(master, [legacy], patch).SalaryComponents["10"]);
     }
 
     [Fact]

@@ -58,21 +58,18 @@ test('monthly and annual CTC mapping fills the missing amount per row and leaves
   const original = structuredClone(sheet)
   const mappings = mapping.autoMapBulkImportColumns(sheet, definition)
   assert.deepEqual(mappings, { EmployeeCode: 0, AnnualCtc: 3, MonthlyCtc: 2 })
-  const context = { templateId: '81', effectiveFrom: '2026-10-01' }
+  const context = { templateId: '81' }
   const result = mapping.prepareMappedBulkImport(file, sheet, definition, mappings, { operation: 'update', employeeSalaryContext: context })
-  assert.deepEqual(result.outputHeaders, ['Employee Code', 'Annual CTC', 'Monthly CTC', 'Salary Template Id', 'Salary Effective From'])
+  assert.deepEqual(result.outputHeaders, ['Employee Code', 'Annual CTC', 'Monthly CTC', 'Salary Apply Mode'])
   assert.deepEqual(workbook[0].rows.slice(1), [
-    ['E1', '9999999999999999.96', '833333333333333.33', '81', '2026-10-01'],
-    ['E2', '1.02', '0.09', '81', '2026-10-01'], ['E3', '', '', '', ''],
-    ['E4', '0', '0', '81', '2026-10-01'], ['E5', '101', '25', '81', '2026-10-01'],
+    ['E1', '9999999999999999.96', '833333333333333.33', 'Recurring'],
+    ['E2', '1.02', '0.09', 'Recurring'], ['E3', '', '', ''],
+    ['E4', '0', '0', 'Recurring'], ['E5', '101', '25', 'Recurring'],
   ])
   const monthlyOnly = { EmployeeCode: 0, MonthlyCtc: 2 }
-  assert.throws(() => mapping.prepareMappedBulkImport(file, sheet, definition, monthlyOnly, {
-    operation: 'update', employeeSalaryContext: { ...context, effectiveFrom: '' },
-  }), /effective date/)
   const monthlyResult = mapping.prepareMappedBulkImport(file, sheet, definition, monthlyOnly, { operation: 'update' })
   assert.equal(monthlyResult.columns.find(column => column.targetCode === 'AnnualCtc').sourceHeader, 'Monthly CTC × 12')
-  assert.deepEqual(workbook[0].rows[1], ['E1', '9999999999999999.96', '833333333333333.33'])
+  assert.deepEqual(workbook[0].rows[1], ['E1', '9999999999999999.96', '833333333333333.33', 'Recurring'])
   assert.deepEqual(sheet, original)
 })
 
@@ -121,31 +118,34 @@ test('bulk salary targets use the saved template input method and stable compone
   ] }
   const mapped = mapping.autoMapBulkImportColumns(sheet, definition)
   assert.deepEqual(mapped, { EmployeeCode: 0, 'SALARY_INPUT:4': 3 })
-  const file = new File([''], 'reference.csv'), employeeSalaryContext = { templateId: '81', effectiveFrom: '2026-10-01' }
-  assert.throws(() => mapping.prepareMappedBulkImport(file, sheet, definition, mapped), /effective date/)
+  const file = new File([''], 'reference.csv'), employeeSalaryContext = { templateId: '81' }
+  assert.throws(() => mapping.prepareMappedBulkImport(file, sheet, definition, mapped), /salary template/)
   assert.throws(() => mapping.prepareMappedBulkImport(file, sheet, definition, { ...mapped, SalaryJson: 1 }, { employeeSalaryContext }), /Salary Json/)
   mapping.prepareMappedBulkImport(file, sheet, definition, mapped, { operation: 'update', employeeSalaryContext })
   assert.deepEqual(workbook[0].rows, [
-    ['Employee Code', 'RATE · Daily rate [SALARY_INPUT:4]', 'Salary Template Id', 'Salary Effective From'],
-    ['E01', '0', '81', '2026-10-01'], ['E02', '', '', ''], ['E03', '700.25', '81', '2026-10-01'],
+    ['Employee Code', 'RATE · Daily rate [SALARY_INPUT:4]', 'Salary Template Id', 'Salary Apply Mode'],
+    ['E01', '0', '81', 'Recurring'], ['E02', '', '', ''], ['E03', '700.25', '81', 'Recurring'],
   ])
   const ctcSheet = { headers: ['Employee Code', 'Annual CTC'], rows: [['E01', '250000'], ['E02', ''], ['E03', '0']] }
   const ctcMapping = mapping.autoMapBulkImportColumns(ctcSheet, definition)
   mapping.prepareMappedBulkImport(file, ctcSheet, definition, ctcMapping, { operation: 'update', employeeSalaryContext })
   assert.deepEqual(workbook[0].rows, [
-    ['Employee Code', 'Annual CTC', 'Monthly CTC', 'Salary Template Id', 'Salary Effective From'],
-    ['E01', '250000', '20833.33', '81', '2026-10-01'], ['E02', '', '', '', ''], ['E03', '0', '0', '81', '2026-10-01'],
+    ['Employee Code', 'Annual CTC', 'Monthly CTC', 'Salary Apply Mode'],
+    ['E01', '250000', '20833.33', 'Recurring'], ['E02', '', '', ''], ['E03', '0', '0', 'Recurring'],
   ])
   mapping.prepareMappedBulkImport(file, ctcSheet, definition, ctcMapping, { operation: 'update' })
   assert.deepEqual(workbook[0].rows, [
-    ['Employee Code', 'Annual CTC', 'Monthly CTC'], ['E01', '250000', '20833.33'], ['E02', '', ''], ['E03', '0', '0'],
+    ['Employee Code', 'Annual CTC', 'Monthly CTC', 'Salary Apply Mode'], ['E01', '250000', '20833.33', 'Recurring'], ['E02', '', '', ''], ['E03', '0', '0', 'Recurring'],
   ])
   for (const operation of ['insert', 'upsert']) {
     mapping.prepareMappedBulkImport(file, ctcSheet, definition, ctcMapping, { operation, employeeSalaryContext })
-    assert.deepEqual(workbook[0].rows[2].slice(-2), ['81', '2026-10-01'])
+    assert.deepEqual(workbook[0].rows[2].slice(-2), ['81', 'Recurring'])
     mapping.prepareMappedBulkImport(file, ctcSheet, definition, { EmployeeCode: 0 }, { operation, employeeSalaryContext })
-    assert.deepEqual(workbook[0].rows[1].slice(-2), ['81', '2026-10-01'])
+    assert.deepEqual(workbook[0].rows[1].slice(-2), ['81', 'Recurring'])
   }
+  mapping.prepareMappedBulkImport(file, ctcSheet, definition, ctcMapping, { operation: 'upsert', employeeSalaryContext,
+    employeeCodeGeneration: { enabled: false, prefix: '', digits: 1, existingCodes: ['E02'] } })
+  assert.deepEqual(workbook[0].rows[2].slice(-2), ['', ''])
 })
 
 test('complete employee export retains core/custom values and raw salary when no editable input catalogue exists', () => {
@@ -200,7 +200,7 @@ test('complete export uses current assigned editable template inputs, keeps unit
   assert.ok(!headers.some(header => header.includes('SALARY_INPUT:5')))
   assert.ok(!headers.includes('Salary Json')); assert.ok(!headers.includes('Salary Template'))
   assert.deepEqual(rows.map(row => row[headers.indexOf('Salary Template Id')]), ['81', '82', '', ''])
-  assert.deepEqual(rows.map(row => row[headers.indexOf('Salary Effective From')]), ['', '', '', ''])
+  assert.ok(!headers.includes('Salary Effective From'))
   assert.equal(workbook.find(sheet => sheet.name === 'References').rows[1][3], employees[0].salaryJson)
   assert.deepEqual(employees, before)
 })
@@ -223,7 +223,7 @@ test('formula-only assigned template exports CTC context without turning its cal
   const headers = workbook[0].rows[0]
   assert.equal(headers.includes('Salary Json'), false)
   assert.equal(headers.some(header => header.includes('[SALARY_INPUT:')), false)
-  assert.equal(headers.includes('Salary Effective From'), true)
+  assert.equal(headers.includes('Salary Effective From'), false)
   assert.equal(workbook.find(sheet => sheet.name === 'References').rows[1][3], '{"1":12500}')
 })
 

@@ -45,7 +45,7 @@ function workspace() {
   const env = () => ({ ...state, clientFilter: 7, dataScope: 'scope7', emptyBulkUploadPreview: { open: false },
     normalizeEmployeeImportPreflight: value => value,
     setRosterFile: value => { state.rosterFile = value }, setImportReview: value => { state.importReview = value },
-    setPreview: value => { state.preview = value }, setMappedPreviewColumns() {}, setEmployeePreviewSource() {},
+    setPreview: value => { state.preview = value }, setPreviewImportError() {}, setMappedPreviewColumns() {}, setEmployeePreviewSource() {},
     previewEmployeeUpload: async file => { state.edits.push(file); state.preview = { open: true } },
   })
   return { state, original, prop: (component, name) => attribute(component, name, env()) }

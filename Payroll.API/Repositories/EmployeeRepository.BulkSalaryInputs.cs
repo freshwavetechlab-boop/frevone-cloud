@@ -16,7 +16,7 @@ public partial class EmployeeRepository
     {
         var annualText = Cell(row, map, "Annual CTC");
         var monthlyText = Cell(row, map, "Monthly CTC");
-        var styles = HasHeader(map, SalaryInputDate)
+        var styles = HasHeader(map, SalaryInputDate) || Cell(row, map, SalaryApplyMode).Length > 0
             ? NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint
             : NumberStyles.Number;
         decimal Parse(string value, string label)
@@ -59,7 +59,7 @@ public partial class EmployeeRepository
  AND a.ActionType='{BulkSalaryAction}' AND a.EffectiveFrom=h.EffectiveFrom
  AND a.FieldName='Salary input version' AND a.NewValue=CAST(h.Id AS CHAR)))";
     internal sealed record SalaryInputColumn(int Index, string Id, string Header);
-    internal sealed record BulkSalaryPatch(string TemplateId, DateTime From, decimal? AnnualCtc, Dictionary<string, decimal> Inputs, bool AssignmentOnly = false, bool ForceSalaryDefaults = false, bool IsPolicy = false)
+    internal sealed record BulkSalaryPatch(string TemplateId, DateTime From, decimal? AnnualCtc, Dictionary<string, decimal> Inputs, bool AssignmentOnly = false, bool ForceSalaryDefaults = false, bool IsPolicy = false, bool IsRecurring = false)
     {
         public bool NewHireDefaults => !AssignmentOnly && AnnualCtc is null && Inputs.Count == 0;
     }
@@ -126,6 +126,10 @@ WHERE s.Id IN @Ids AND s.Active=TRUE AND c.Active=TRUE";
         var assignmentOnly = HasHeader(map, AssignSalaryOnly);
         var policyHeader = HasHeader(map, AssignTemplatePolicy) ? AssignTemplatePolicy : ApplyTemplateForward;
         var policy = HasHeader(map, policyHeader);
+        var applyMode = Cell(row, map, SalaryApplyMode);
+        var recurring = applyMode.Equals("Recurring", StringComparison.OrdinalIgnoreCase);
+        if (applyMode.Length > 0 && (!recurring || assignmentOnly || policy || Cell(row, map, SalaryInputDate).Length > 0))
+            throw new InvalidOperationException("Use Recurring salary apply mode without Salary Effective From or template-only assignment controls.");
         if (policy && (!assignmentOnly || HasHeader(map, SalaryInputDate) || !Cell(row, map, policyHeader).Equals("TRUE", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Use the employee template assignment action without a Salary Effective From column.");
         if (assignmentOnly)
@@ -140,7 +144,7 @@ WHERE s.Id IN @Ids AND s.Active=TRUE AND c.Active=TRUE";
             if (map.Keys.Any(header => !allowedHeaders.Contains(header)))
                 throw new InvalidOperationException("Template-only assignments cannot change employee details, CTC or component amounts.");
         }
-        if (columns.Count == 0 && !HasHeader(map, SalaryInputDate) && !assignmentOnly) return null;
+        if (columns.Count == 0 && !HasHeader(map, SalaryInputDate) && !assignmentOnly && !recurring) return null;
         var inputs = new Dictionary<string, decimal>();
         foreach (var column in columns)
         {
@@ -150,6 +154,8 @@ WHERE s.Id IN @Ids AND s.Active=TRUE AND c.Active=TRUE";
         }
         var from = Cell(row, map, SalaryInputDate);
         var templateId = Cell(row, map, "Salary Template Id");
+        if (!recurring && HasHeader(map, SalaryApplyMode) && !assignmentOnly && from.Length == 0 && templateId.Length == 0 && inputs.Count == 0)
+            return null; // Profile/legacy CTC rows in an otherwise recurring workbook.
         var annual = ReadImportAnnualCtc(row, map);
         if (Cell(row, map, "Salary Json").Length > 0 || Cell(row, map, "Salary Template").Length > 0)
             throw new InvalidOperationException("Use the selected salary template and its component columns for this row. Remove the separate Salary Json or Salary Template name mapping.");
@@ -160,13 +166,14 @@ WHERE s.Id IN @Ids AND s.Active=TRUE AND c.Active=TRUE";
                 throw new InvalidOperationException("Enter a salary input, Annual CTC or Monthly CTC for this dated assignment.");
         }
         DateTime date;
-        if (policy) date = EmployeeEmploymentRules.Today;
+        if (recurring || policy) date = EmployeeEmploymentRules.Today;
         else if (!DateTime.TryParseExact(from, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date) || date.Year < 1000)
             throw new InvalidOperationException("Salary Effective From must be a valid yyyy-MM-dd date for mapped salary inputs.");
+        var ctcOnly = recurring && templateId.Length == 0 && inputs.Count == 0 && annual.HasValue;
         var allowed = rules[templateId].ToArray();
-        if (allowed.Length == 0 || inputs.Keys.Any(id => allowed.Count(rule => rule.ComponentId == id && rule.Editable) != 1))
+        if (!ctcOnly && (allowed.Length == 0 || inputs.Keys.Any(id => allowed.Count(rule => rule.ComponentId == id && rule.Editable) != 1)))
             throw new InvalidOperationException("Choose an active salary template for this client and map only its editable inputs. Calculated amounts cannot be imported.");
-        return new(templateId, date, annual, inputs, assignmentOnly, IsPolicy: policy);
+        return new(templateId, date, annual, inputs, assignmentOnly, IsPolicy: policy, IsRecurring: recurring);
     }
 
     private static async Task<List<ClosedSalaryHistoryRow>> ReadBulkSalaryHistoryAsync(MySqlConnection db, MySqlTransaction? tx, int clientId, int[] ids, bool forUpdate = false) =>
@@ -177,6 +184,15 @@ WHERE h.ClientId=@ClientId AND h.EmployeeId IN @Ids ORDER BY h.EffectiveFrom,h.I
     internal static ClosedSalaryHistoryRow? EffectiveBulkSalary(IEnumerable<ClosedSalaryHistoryRow> history, DateTime from) =>
         history.Where(row => row.EffectiveFrom <= from && (row.EffectiveTo == null || row.EffectiveTo >= from))
             .OrderByDescending(row => row.EffectiveFrom).ThenByDescending(row => row.Id).FirstOrDefault();
+
+    internal static DateTime? BulkSalaryEffectiveTo(IEnumerable<ClosedSalaryHistoryRow> history, DateTime from)
+    {
+        var rows = history.ToList();
+        var next = rows.Where(row => row.EffectiveFrom > from).Select(row => (DateTime?)row.EffectiveFrom).Min();
+        var end = next?.AddDays(-1);
+        if (EffectiveBulkSalary(rows, from)?.EffectiveTo is { } priorEnd && (!end.HasValue || priorEnd < end)) end = priorEnd;
+        return end;
+    }
 
     internal static bool AlreadyAssignedAtDate(List<ClosedSalaryHistoryRow> history, BulkSalaryPatch patch)
     {
@@ -232,7 +248,7 @@ AND NOT EXISTS (SELECT 1 FROM employee_it0008_basic_pay n WHERE n.EmployeeId=h.E
         employee.SalaryJson = row.SalaryJson;
     }
 
-    private static async Task<bool> PrepareDirectorySalaryEditAsync(MySqlConnection db, MySqlTransaction tx, Employee employee, string? infotypeCode, string actor)
+    private static async Task<bool> PrepareDirectorySalaryEditAsync(MySqlConnection db, MySqlTransaction tx, Employee employee, string? infotypeCode, string actor, string? changeReason)
     {
         var codes = NormalizeInfotypeCodes(infotypeCode);
         var basicPayOnly = codes?.SetEquals(["0008"]) == true;
@@ -241,11 +257,28 @@ AND NOT EXISTS (SELECT 1 FROM employee_it0008_basic_pay n WHERE n.EmployeeId=h.E
             throw new InvalidOperationException("This employee’s payroll template changed. Reopen Basic Pay to review the saved assignment.");
         var views = await CurrentDirectorySalaryAsync(db, employee.ClientId, employee.Id, tx);
         views.TryGetValue(employee.Id, out var dated);
-        if (dated is null && policy is null && !basicPayOnly) return false;
+        var recurring = (await ReadRecurringSalaryAsync(db, tx, employee.ClientId, [employee.Id])).GetValueOrDefault(employee.Id);
+        if (dated is null && policy is null && recurring is null && !basicPayOnly) return false;
         var raw = await LoadEmployeeAsync(db, employee.Id, tx) ?? throw new InvalidOperationException("Employee not found.");
         var shown = CloneEmployee(raw);
         if (dated is not null) ApplyDirectorySalaryView(shown, dated);
         if (policy is not null) shown.SalaryStructureId = policy;
+        if (recurring is not null)
+        {
+            ApplyRecurringSalaryView(shown, recurring, policy);
+            if (basicPayOnly)
+            {
+                await SaveRecurringBasicPayAsync(db, tx, employee, shown, recurring, policy, actor, changeReason);
+                return true;
+            }
+            // Other infotype posts may contain the displayed recurring salary. The
+            // view must never be copied into the master fallback for older payroll.
+            employee.SalaryStructureId = raw.SalaryStructureId;
+            employee.AnnualCtc = raw.AnnualCtc;
+            employee.SalaryComponents = raw.SalaryComponents;
+            employee.SalaryJson = raw.SalaryJson;
+            return false;
+        }
         var amountsChanged = employee.AnnualCtc != shown.AnnualCtc || employee.SalaryComponents.Count != shown.SalaryComponents.Count
             || employee.SalaryComponents.Any(pair => !shown.SalaryComponents.TryGetValue(pair.Key, out var value) || value != pair.Value);
         if (basicPayOnly && employee.SalaryStructureId != shown.SalaryStructureId && (policy is not null || !string.IsNullOrWhiteSpace(employee.SalaryStructureId)))
@@ -296,11 +329,18 @@ AND NOT EXISTS (SELECT 1 FROM employee_it0008_basic_pay n WHERE n.EmployeeId=h.E
                 throw new InvalidOperationException("More than one salary record is effective on this date. Review the overlapping Basic Pay assignments for this employee.");
             if (effective.ActionType == "Closed Excel Salary")
                 throw new InvalidOperationException("This effective date belongs to a reviewed, closed salary record. Choose a date after its closed period.");
-            basis.AnnualCtc = effective.AnnualCtc;
             basis.SalaryStructureId = effective.SalaryStructureId;
-            if (!TrySalaryMap(string.IsNullOrWhiteSpace(effective.SalaryJson) ? "{}" : effective.SalaryJson, out var values, true))
-                throw new InvalidOperationException("The effective salary inputs cannot be read. Review this employee's Basic Pay history.");
-            if (effective.IsBulkSalaryInput || values.Count > 0) basis.SalaryComponents = values;
+
+            // Current Basic Pay displays the master amounts for a legacy record. A partial
+            // update effective today must start from those amounts when creating a dated version.
+            var useCurrentMaster = !patch.AssignmentOnly && !effective.IsBulkSalaryInput && patch.From == EmployeeEmploymentRules.Today;
+            if (!useCurrentMaster)
+            {
+                basis.AnnualCtc = effective.AnnualCtc;
+                if (!TrySalaryMap(string.IsNullOrWhiteSpace(effective.SalaryJson) ? "{}" : effective.SalaryJson, out var values, true))
+                    throw new InvalidOperationException("The effective salary inputs cannot be read. Review this employee's Basic Pay history.");
+                if (effective.IsBulkSalaryInput || values.Count > 0) basis.SalaryComponents = values;
+            }
         }
         else if (history.Any(row => row.EffectiveFrom > patch.From && (patch.AssignmentOnly || row.ActionType != BulkSalaryAction)))
         {
@@ -361,9 +401,10 @@ AND r.Status IN ('Approved','Partially Paid','Paid') AND e.IsSkipped=FALSE" + (f
         var changes = original.Where(c => c.Field is not ("salaryTemplateId" or "annualCtc")).ToList();
         void Add(string field, string label, string oldValue, string newValue)
         {
-            if (oldValue != newValue) changes.Add(new(field, $"{label} (from {patch.From:yyyy-MM-dd})", oldValue, newValue, false, true));
+            if (oldValue != newValue) changes.Add(new(field, patch.IsRecurring ? label : $"{label} (from {patch.From:yyyy-MM-dd})", oldValue, newValue, false, true));
         }
-        Add("salaryTemplateId", "Salary Template Id", basis.SalaryStructureId ?? "", patch.TemplateId);
+        if (!patch.IsRecurring || patch.TemplateId.Length > 0)
+            Add("salaryTemplateId", "Salary Template Id", basis.SalaryStructureId ?? "", patch.TemplateId);
         if (patch.AnnualCtc is { } annual) Add("annualCtc", "Annual CTC", ExcelMasterNumber(basis.AnnualCtc), ExcelMasterNumber(annual));
         foreach (var rule in rules[patch.TemplateId].Where(rule => patch.Inputs.ContainsKey(rule.ComponentId)))
         {
@@ -376,7 +417,7 @@ AND r.Status IN ('Approved','Partially Paid','Paid') AND e.IsSkipped=FALSE" + (f
 
     private static void ValidateBulkSalaryDate(string joiningDate, BulkSalaryPatch patch)
     {
-        if (DateTime.TryParse(joiningDate, CultureInfo.InvariantCulture, DateTimeStyles.None, out var joined) && joined.Date > patch.From)
+        if (!patch.IsRecurring && DateTime.TryParse(joiningDate, CultureInfo.InvariantCulture, DateTimeStyles.None, out var joined) && joined.Date > patch.From)
             throw new InvalidOperationException($"Salary Effective From cannot be earlier than the employee's joining date ({joined:yyyy-MM-dd}).");
     }
 
@@ -516,7 +557,8 @@ FROM employees WHERE ClientId=@clientId AND Id IN @ids" + (tx is null ? "" : " F
     private static async Task ReviewBulkSalaryAsync(MySqlConnection db, MySqlTransaction? tx, int clientId, EmployeeImportWorkbook workbook,
         List<List<string>> rows, Dictionary<string, int> map, List<Employee> employees, List<EmployeeImportPreflightRow> reviews, string importMode)
     {
-        if (!HasHeader(map, AssignSalaryOnly) && !HasHeader(map, SalaryInputDate) && !rows[0].Any(header => header.Contains(SalaryInputMarker, StringComparison.OrdinalIgnoreCase))) return;
+        var hasRecurring = HasHeader(map, SalaryApplyMode);
+        if (!HasHeader(map, AssignSalaryOnly) && !HasHeader(map, SalaryInputDate) && !hasRecurring && !rows[0].Any(header => header.Contains(SalaryInputMarker, StringComparison.OrdinalIgnoreCase))) return;
         List<SalaryInputColumn> columns;
         try { columns = ReadSalaryInputColumns(rows[0]); }
         catch (InvalidOperationException error)
@@ -532,7 +574,8 @@ FROM employees WHERE ClientId=@clientId AND Id IN @ids" + (tx is null ? "" : " F
             .Append(review.MatchedEmployeeId ?? 0)).Where(id => id > 0).Distinct().ToArray();
         var isPolicy = HasHeader(map, AssignTemplatePolicy) || HasHeader(map, ApplyTemplateForward);
         var history = (isPolicy ? [] : await ReadBulkSalaryHistoryAsync(db, tx, clientId, ids)).ToLookup(item => item.EmployeeId);
-        var policies = isPolicy ? await ReadTemplatePoliciesAsync(db, clientId, ids, tx) : [];
+        var policies = isPolicy || hasRecurring ? await ReadTemplatePoliciesAsync(db, clientId, ids, tx) : [];
+        var recurring = hasRecurring ? await ReadRecurringSalaryAsync(db, tx, clientId, ids) : [];
         if (workbook.CleanupActor is not null)
         {
             if (templateIds.Length != 1)
@@ -582,6 +625,13 @@ FROM employees WHERE ClientId=@clientId AND Id IN @ids" + (tx is null ? "" : " F
                         return changes;
                     }
                     var versions = history[id].ToList();
+                    if (patch.IsRecurring)
+                    {
+                        var state = recurring.GetValueOrDefault(id);
+                        var policy = policies.GetValueOrDefault(id);
+                        workbook.SalaryWitnesses[id] = RecurringSalaryWitness(employee, versions, policy, state);
+                        return BulkSalaryChanges(prior, RecurringSalaryBasis(employee, versions, policy, state), patch, rules);
+                    }
                     workbook.SalaryWitnesses[id] = BulkSalaryWitness(employee, versions);
                     if (AlreadyAssignedAtDate(versions, patch)) return [];
                     var basis = BulkSalaryBasis(employee, versions, patch, out var gapEnd);
@@ -594,6 +644,15 @@ FROM employees WHERE ClientId=@clientId AND Id IN @ids" + (tx is null ? "" : " F
                     TestPayslips = review.MatchedEmployeeId is { } target ? workbook.TestPayrollReviews.GetValueOrDefault(target)?.Payslips : null,
                     CandidateEmployees = review.CandidateEmployees?.Select(candidate => candidate with { Changes = Changes(candidate.EmployeeId, candidate.Changes) }).ToList()
                 };
+                if (patch.IsRecurring) reviews[i] = reviews[i] with { SalaryChangesCurrentPay = true };
+                else if (!patch.IsPolicy && review.MatchedEmployeeId is { } salaryEmployeeId)
+                {
+                    var until = BulkSalaryEffectiveTo(history[salaryEmployeeId], patch.From);
+                    reviews[i] = reviews[i] with {
+                        SalaryEffectiveFrom = patch.From, SalaryEffectiveTo = until,
+                        SalaryChangesCurrentPay = patch.From <= EmployeeEmploymentRules.Today && (until is null || until >= EmployeeEmploymentRules.Today)
+                    };
+                }
             }
             catch (InvalidOperationException error) { reviews[i] = BlockSalaryRow(review, error.Message); }
         }
@@ -619,11 +678,13 @@ FROM employees WHERE ClientId=@clientId AND Id IN @ids" + (tx is null ? "" : " F
     {
         var employee = draft.Employee;
         var patch = draft.SalaryPatch!;
-        var rules = (await ReadBulkSalaryRulesAsync(db, tx, employee.ClientId, [patch.TemplateId], true))[patch.TemplateId]
-            .GroupBy(rule => rule.ComponentId).Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
-        if (rules.Count == 0 || patch.Inputs.Keys.Any(id => !rules.TryGetValue(id, out var rule) || !rule.Editable)
+        var ctcOnly = patch.IsRecurring && patch.TemplateId.Length == 0 && patch.Inputs.Count == 0 && patch.AnnualCtc.HasValue;
+        var rules = ctcOnly ? new Dictionary<string, BulkSalaryRule>() :
+            (await ReadBulkSalaryRulesAsync(db, tx, employee.ClientId, [patch.TemplateId], true))[patch.TemplateId]
+                .GroupBy(rule => rule.ComponentId).Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
+        if (!ctcOnly && (rules.Count == 0 || patch.Inputs.Keys.Any(id => !rules.TryGetValue(id, out var rule) || !rule.Editable)
             || !workbook.SalaryTemplateWitnesses.TryGetValue(patch.TemplateId, out var templateWitness)
-            || templateWitness != SalaryTemplateWitness(rules.Values))
+            || templateWitness != SalaryTemplateWitness(rules.Values)))
             throw new InvalidOperationException("The selected salary template or an input changed. Review the workbook again.");
         ValidateBulkSalaryDate(employee.DateOfJoining, patch);
         var isNew = employee.Id == 0;
@@ -631,6 +692,11 @@ FROM employees WHERE ClientId=@clientId AND Id IN @ids" + (tx is null ? "" : " F
             ? (await ReadTemplateAssignmentTargetsAsync(db, employee.ClientId, [employee.Id], tx, patch.IsPolicy)).SingleOrDefault()
                 ?? throw new InvalidOperationException("This employee is no longer in the selected client.")
             : isNew ? employee : await ReadExcelMasterTargetAsync(db, tx, employee.Id, employee.ClientId, lockRow: true);
+        if (patch.IsRecurring)
+        {
+            await SaveRecurringSalaryDraftAsync(db, tx, draft, workbook, infotypes, current, rules);
+            return;
+        }
         if (patch.AssignmentOnly)
         {
             if (isNew || !current.EmployeeCode.Equals(employee.EmployeeCode, StringComparison.OrdinalIgnoreCase) ||
@@ -689,9 +755,7 @@ FROM employees WHERE ClientId=@clientId AND Id IN @ids" + (tx is null ? "" : " F
             return;
         }
 
-        var next = history.Where(item => item.EffectiveFrom > patch.From).Select(item => (DateTime?)item.EffectiveFrom).Min();
-        var end = next?.AddDays(-1);
-        if (effective?.EffectiveTo is { } priorEnd && (!end.HasValue || priorEnd < end)) end = priorEnd;
+        var end = BulkSalaryEffectiveTo(history, patch.From);
         var args = new { Action = BulkSalaryAction, HistoryId = effective?.Id, EmployeeId = salary.Id, salary.ClientId, salary.EmployeeCode, patch.From, End = end,
             Until = patch.From.AddDays(-1), Status = end is null ? "Active" : "Historical",
             salary.SalaryStructureId, salary.AnnualCtc, salary.SalaryJson, draft.ChangeReason, Actor = actor };

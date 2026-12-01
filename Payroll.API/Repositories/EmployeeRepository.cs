@@ -81,7 +81,7 @@ ORDER BY u.DisplayName,u.Email", new { ClientId = clientId });
             employee = BankInfotypeState(await LoadEmployeeAsync(db, employee.Id, tx)
                 ?? throw new InvalidOperationException("Employee not found."), employee);
         if (employee.Id > 0 && !personalOnly && !bankOnly &&
-            await PrepareDirectorySalaryEditAsync(db, tx, employee, infotypeCode, changedBy))
+            await PrepareDirectorySalaryEditAsync(db, tx, employee, infotypeCode, changedBy, changeReason))
         {
             var receipt = await ReadSavedEmployeeCodeAsync(db, tx, employee.Id, employee.ClientId);
             await tx.CommitAsync();
@@ -191,15 +191,42 @@ UNIQUE KEY UX_employee_tax_regime (employee_id, financial_year));");
     {
         await using var db = Connection(); await db.OpenAsync(); await EnsureEmployeeInfotypeTablesAsync(db);
         var filter = activeOnly ? "AND t.Status='Active'" : "";
-        return await db.QueryAsync<EmployeeInfotypeRecord>($@"{InfotypeUnionSql($"t.EmployeeId=@employeeId {filter}")}
-ORDER BY EffectiveFrom DESC, Id DESC", new { employeeId });
+        var rows = await db.QueryAsync<EmployeeInfotypeRecord>(InfotypeHistorySql($"t.EmployeeId=@employeeId {filter}"),
+            new { employeeId, Action = RecurringSalaryAction });
+        return WithCurrentBasicPay(rows, activeOnly).OrderByDescending(row => row.EffectiveFrom)
+            .ThenByDescending(row => row.CreatedAt).ThenByDescending(row => Math.Abs(row.Id));
     }
 
     public async Task<IEnumerable<EmployeeInfotypeRecord>> GetActiveInfotypesAsync(int clientId)
     {
         await using var db = Connection(); await db.OpenAsync(); await EnsureEmployeeInfotypeTablesAsync(db);
-        return await db.QueryAsync<EmployeeInfotypeRecord>($@"{InfotypeUnionSql("t.ClientId=@clientId AND t.Status='Active' AND e.IsActive=TRUE")}
-ORDER BY EmployeeCode, InfotypeCode", new { clientId });
+        var rows = await db.QueryAsync<EmployeeInfotypeRecord>(InfotypeHistorySql("t.ClientId=@clientId AND t.Status='Active' AND e.IsActive=TRUE"),
+            new { clientId, Action = RecurringSalaryAction });
+        return WithCurrentBasicPay(rows, activeOnly: true).OrderBy(row => row.EmployeeCode).ThenBy(row => row.InfotypeCode);
+    }
+
+    private static string InfotypeHistorySql(string where) => $@"{InfotypeUnionSql(where)}
+UNION ALL
+SELECT -CAST(t.Id AS SIGNED), t.EmployeeId,t.ClientId,e.EmployeeCode,CONCAT(e.FirstName,' ',e.LastName),
+    t.InfotypeCode,t.InfotypeName,t.ActionType,t.EffectiveFrom,t.EffectiveTo,t.Status,
+    JSON_REMOVE(t.DataJson,'$.RecurringInputs'),t.ChangeReason,t.CreatedBy,t.CreatedAt
+FROM employee_infotype_records t JOIN employees e ON e.Id=t.EmployeeId AND e.ClientId=t.ClientId
+WHERE t.InfotypeCode='0008' AND t.ActionType=@Action AND {where}";
+
+    private static IEnumerable<EmployeeInfotypeRecord> WithCurrentBasicPay(IEnumerable<EmployeeInfotypeRecord> rows, bool activeOnly)
+    {
+        var today = EmployeeEmploymentRules.Today;
+        var records = rows.ToList();
+        foreach (var group in records.Where(row => row.InfotypeCode == "0008" && row.Status == "Active")
+            .GroupBy(row => (row.ClientId, row.EmployeeId)))
+        {
+            // The recurring entry owns today's Basic Pay view. Dated rows still supply historical payroll.
+            var ordered = group.OrderByDescending(row => row.ActionType == RecurringSalaryAction)
+                .ThenByDescending(row => row.EffectiveFrom <= today && (row.EffectiveTo is null || row.EffectiveTo >= today))
+                .ThenByDescending(row => row.EffectiveFrom).ThenByDescending(row => row.CreatedAt).ThenByDescending(row => Math.Abs(row.Id));
+            foreach (var row in ordered.Skip(1)) row.Status = "Historical";
+        }
+        return activeOnly ? records.Where(row => row.Status == "Active") : records;
     }
 
     public async Task<IEnumerable<EmployeeAuditTrail>> GetAuditTrailAsync(int employeeId)
@@ -409,7 +436,7 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
         // infotype workbooks retain their established Employee Code contract.
         if (HasDataSheet(workbook, "0001 Org Assignment", "0002 Personal Data", "0006 Addresses", "0008 Basic Pay", "0009 Bank Details"))
         {
-            if (workbook.Sheets.Values.Any(sheet => sheet.FirstOrDefault()?.Any(h => Norm(h) == Norm(SalaryInputDate) || Norm(h) == Norm(AssignSalaryOnly) || h.Contains(SalaryInputMarker, StringComparison.OrdinalIgnoreCase)) == true))
+            if (workbook.Sheets.Values.Any(sheet => sheet.FirstOrDefault()?.Any(h => Norm(h) == Norm(SalaryInputDate) || Norm(h) == Norm(SalaryApplyMode) || Norm(h) == Norm(AssignSalaryOnly) || h.Contains(SalaryInputMarker, StringComparison.OrdinalIgnoreCase)) == true))
                 return new(token, totalRows, false, false, [new(1, "Employees", "", "Blocked", null, null, null, [],
                     ["Import mapped salary inputs in a flat Employees worksheet without additional infotype sheets."], [])], expiresAt);
             var payRows = GetSheet(workbook, "0008 Basic Pay");
@@ -598,7 +625,7 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
                     if (fieldChoices.GetValueOrDefault("salaryTemplateId") == "keepExisting" || !removePayslips && selectedChanges.All(change => change.Field != "salaryTemplateId"))
                         skipRows.Add(reviewRow.RowNumber);
                 }
-                else if (HasHeader(map, SalaryInputDate))
+                else if (HasHeader(map, SalaryInputDate) || Cell(rows[reviewRow.RowNumber - 1], map, SalaryApplyMode).Length > 0)
                 {
                     var source = rows[reviewRow.RowNumber - 1];
                     var mapped = ReadSalaryInputColumns(rows[0]);
@@ -615,7 +642,8 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
                         && mapped.All(column => string.IsNullOrWhiteSpace(source.ElementAtOrDefault(column.Index))))
                     {
                         BlankImportField(source, map, "salaryTemplateId");
-                        SetImportCell(source, map, SalaryInputDate, "");
+                        if (HasHeader(map, SalaryInputDate)) SetImportCell(source, map, SalaryInputDate, "");
+                        if (HasHeader(map, SalaryApplyMode)) SetImportCell(source, map, SalaryApplyMode, "");
                     }
                 }
                 EnsureImportHeader(rows, map, "Employee ID");
@@ -1343,7 +1371,8 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
                 if (rows.Count < 2) return;
                 var map = HeaderMap(rows[0]);
                 var salaryColumns = ReadSalaryInputColumns(rows[0]);
-                var mappedSalary = salaryColumns.Count > 0 || HasHeader(map, SalaryInputDate) || HasHeader(map, AssignSalaryOnly);
+                var hasRecurringHeader = HasHeader(map, SalaryApplyMode);
+                var mappedSalary = salaryColumns.Count > 0 || HasHeader(map, SalaryInputDate) || HasHeader(map, AssignSalaryOnly) || hasRecurringHeader;
                 var salaryRules = mappedSalary ? await ReadBulkSalaryRulesAsync(db, null, clientId,
                     rows.Skip(1).Select(row => Cell(row, map, "Salary Template Id")).Where(id => id.Length > 0).Distinct().ToArray()) : null;
                 var writesActions = HasAnyHeader(map, It0000ImportHeaders);
@@ -1373,6 +1402,10 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
                     if (string.IsNullOrWhiteSpace(code) && !employeeId.HasValue) { errors.Add($"Employees row {rowNumber}: Employee Code or Employee ID is required."); continue; }
                     if (!string.IsNullOrWhiteSpace(code) && !seenCodes.Add(code)) { errors.Add($"Employees row {rowNumber}: Employee Code \"{code}\" is duplicated in this sheet."); continue; }
                     var draft = DraftFor(code, rowNumber, "Employees", employeeId); if (draft is null) continue;
+                    var usesMappedSalary = mappedSalary && (!hasRecurringHeader || HasHeader(map, AssignSalaryOnly)
+                        || Cell(row, map, SalaryApplyMode).Length > 0 || Cell(row, map, SalaryInputDate).Length > 0
+                        || Cell(row, map, "Salary Template Id").Length > 0
+                        || salaryColumns.Any(column => !string.IsNullOrWhiteSpace(row.ElementAtOrDefault(column.Index))));
                     draft.CustomValues.AddRange(customHeaders.Select(column => new EmployeeFieldInput(column.Code, column.Index < row.Count ? row[column.Index] : "")));
                     var employee = draft.Employee;
                     var personal = employee.PersonalDetails ?? new EmployeePersonalDetails(); employee.PersonalDetails = personal;
@@ -1420,7 +1453,7 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
                         SetIfAny(value => personal.State = value, Cell(row, map, "State"));
                         Mark(draft, "0006", reason);
                     }
-                    if (mappedSalary)
+                    if (usesMappedSalary)
                     {
                         try
                         {
@@ -1429,12 +1462,12 @@ ORDER BY EmployeeCode, InfotypeCode", new { clientId });
                         }
                         catch (InvalidOperationException error) { errors.Add($"Employees row {rowNumber}: {error.Message}"); }
                     }
-                    if (mappedSalary)
+                    if (usesMappedSalary)
                     {
                         draft.ScopedSalaryImport = true;
                         if (!string.IsNullOrWhiteSpace(reason)) draft.ChangeReason = reason;
                     }
-                    if (writesPay && !mappedSalary)
+                    if (writesPay && !usesMappedSalary && (!hasRecurringHeader || It0008ImportHeaders.Any(header => Cell(row, map, header).Length > 0)))
                     {
                         var template = HasAnyHeader(map, "Salary Template Id", "Salary Template") ? ResolveSalaryTemplate(Cell(row, map, "Salary Template Id"), Cell(row, map, "Salary Template"), salaryTemplateById, salaryTemplateByName, errors, "Employees", rowNumber) : null;
                         if (template is not null) employee.SalaryStructureId = template.Id;
@@ -2301,6 +2334,9 @@ public record EmployeeImportPreflightRow(
     bool CanForceSalaryAssignment = false)
 {
     public IReadOnlyList<EmployeeTestPayslip>? TestPayslips { get; init; }
+    public DateTime? SalaryEffectiveFrom { get; init; }
+    public DateTime? SalaryEffectiveTo { get; init; }
+    public bool? SalaryChangesCurrentPay { get; init; }
     public bool CanGenerateEmployeeCode { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public EmployeeImportDuplicateGroup? DuplicateGroup { get; init; }
@@ -2318,6 +2354,7 @@ public record EmployeeImportPreflightResult(
     [System.Text.Json.Serialization.JsonPropertyName("supportsDatedSalaryInputs")]
     public bool SupportsDatedSalaryInputs => true;
     public bool SupportsEmployeeSalaryTemplatePolicy => true;
+    public bool SupportsRecurringSalaryInputs => true;
     public bool SupportsTestPayrollRemoval => true;
 }
 public record EmployeeImportResult(

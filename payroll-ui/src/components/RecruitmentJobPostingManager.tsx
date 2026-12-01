@@ -23,12 +23,12 @@ import { getClients } from '../services/payrollService'
 import {
   closeRecruitmentJobPosting, deleteRecruitmentJobPosting, getRecruitmentJobDescriptions,
   getRecruitmentJobPosting, getRecruitmentJobPostings, getRecruitmentOrchestrationLookups, getPublicCareerJob,
-  getRecruitmentPositionPipelineAssignment, normalizePublicCareerUrl, publishRecruitmentJobPosting, saveRecruitmentJobPosting, updateRecruitmentJobPostingAutomation,
+  normalizePublicCareerUrl, publishRecruitmentJobPosting, saveRecruitmentJobPosting, updateRecruitmentJobPostingAutomation,
 } from '../services/recruitmentOrchestrationService'
 import type { Client } from '../types/payroll'
 import type {
   DynamicFormDefinition, RecruitmentJobDescriptionVersion, RecruitmentJobPosting, RecruitmentOrchestrationLookups,
-  RecruitmentPositionOption, RecruitmentPositionPipelineAssignment,
+  RecruitmentPositionOption,
 } from '../types/recruitmentOrchestration'
 import { recruitmentStageColor } from '../utils/recruitmentStage'
 import './RecruitmentOrchestration.css'
@@ -71,8 +71,6 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
   const [draftRequests, setDraftRequests] = useState<RecruitmentRequisition[]>([])
   const [editor, setEditor] = useState<RecruitmentJobPosting | null>(null)
   const [jobDescriptions, setJobDescriptions] = useState<RecruitmentJobDescriptionVersion[]>([])
-  const [pipelineVersionId, setPipelineVersionId] = useState<number>()
-  const [pipelineAssignment, setPipelineAssignment] = useState<RecruitmentPositionPipelineAssignment | null>(null)
   const [listStatus, setListStatus] = useRecruitmentPreference('jobs:listStatus', 'All')
   const [search, setSearch] = useRecruitmentPreference('jobs:search', '')
   const [jobFilters, setJobFilters] = useRecruitmentPreference<Record<string, string>>('jobs:jobFilters', {})
@@ -173,7 +171,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
     const preferred = postingRows.find(row => row.id === preferredPostingId)
     if (preferred) await choosePosting(preferred, lookupRows.positions)
     else if (!editor || editor.clientId !== scope) {
-      setEditor(null); setJobDescriptions([]); setPipelineVersionId(undefined); setPipelineAssignment(null)
+      setEditor(null); setJobDescriptions([])
       if (initialPositionId && lookupRows.positions.some(row => row.id === initialPositionId)) {
         const existing = postingRows.find(row => row.positionId === initialPositionId && ['Published', 'Draft'].includes(row.status))
         if (existing) await choosePosting(existing, lookupRows.positions)
@@ -196,12 +194,8 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
   async function loadPositionContext(positionId: number, allPositions = positions) {
     const position = allPositions.find(row => row.id === positionId)
     const descriptionPromise = position?.requisitionId ? getRecruitmentJobDescriptions(position.requisitionId) : Promise.resolve([])
-    const [descriptionRows, assignment] = await Promise.all([
-      descriptionPromise, getRecruitmentPositionPipelineAssignment(positionId),
-    ])
+    const descriptionRows = await descriptionPromise
     setJobDescriptions(descriptionRows.filter(row => row.status === 'Approved'))
-    setPipelineAssignment(assignment)
-    setPipelineVersionId(assignment?.pipelineVersionId || undefined)
     return descriptionRows
   }
 
@@ -226,7 +220,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
     if (existing) { await choosePosting(existing, allLookups.positions); return }
     const position = allLookups.positions.find(row => row.id === positionId)
     setEditor(blankPosting(clientId, positionId, position?.positionTitle ?? ''))
-    setJobDescriptions([]); setPipelineVersionId(undefined); setPipelineAssignment(null)
+    setJobDescriptions([])
     if (positionId) {
       const descriptions = await loadPositionContext(positionId, allLookups.positions)
       const approved = descriptions.find(row => row.status === 'Approved')
@@ -291,10 +285,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
 
   async function publishFromCard(row: RecruitmentJobPosting) {
     setQuickPublishingId(row.id)
-    const [detailed, assignment] = await Promise.all([
-      getRecruitmentJobPosting(row.id),
-      getRecruitmentPositionPipelineAssignment(row.positionId),
-    ])
+    const detailed = await getRecruitmentJobPosting(row.id)
     setQuickPublishingId(0)
     if (!detailed) return void report('error', 'Job could not be loaded', 'Refresh the Jobs page and try again.')
     const scopedForms = lookups.forms.some(row => formDefinitionBelongsToClient(row, detailed.clientId))
@@ -304,8 +295,6 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
     const publishable = detailed.applicationFormVersionId || !defaultFormVersionId
       ? detailed
       : { ...detailed, applicationFormVersionId: defaultFormVersionId }
-    setPipelineAssignment(assignment)
-    setPipelineVersionId(assignment?.pipelineVersionId || undefined)
     setQuickPublishTarget(withPublishDates(publishable, lookups.positions))
     setConfirmationError('')
     setConfirmationAction('publish')
@@ -383,8 +372,12 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
       setConfirmationError(error)
       return
     }
+    // Retain the saved identity if publication needs a retry; do not create another draft.
+    setQuickPublishTarget(saved.data)
+    setPostings(current => [saved.data!, ...current.filter(row => row.id !== saved.data!.id)])
+    if (editor) setEditor(saved.data)
     const targetUrl = normalizePublicCareerUrl(saved.data.publicUrl, saved.data.publicSlug)
-    const issues = validatePublishing(saved.data, pipelineAssignment, pipelineVersionId, targetUrl)
+    const issues = validatePublishing(saved.data, targetUrl)
     if (issues.length) {
       setActionBusy(false)
       setEditor(saved.data)
@@ -392,7 +385,9 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
       setConfirmationError(issues.join(' '))
       return
     }
-    setActionFeedback({ type: 'info', message: 'Publishing job posting...', description: 'Waiting for the server to activate the public careers page.' })
+    // The publish endpoint reuses the hiring journey or links the unique published
+    // hiring pipeline. A stale UI assignment must not prevent that server operation.
+    setActionFeedback({ type: 'info', message: 'Publishing job posting...', description: 'Checking the hiring pipeline and activating the public careers page.' })
     const response = await publishRecruitmentJobPosting(saved.data.id)
     if (!response.ok || !response.data) {
       const error = response.error || 'The server did not return the published posting.'
@@ -699,8 +694,6 @@ function validatePosting(row: RecruitmentJobPosting, publishing: boolean) {
 
 function validatePublishing(
   row: RecruitmentJobPosting,
-  assignment: RecruitmentPositionPipelineAssignment | null,
-  selectedPipelineVersionId: number | undefined,
   publicUrl: string,
 ) {
   const issues: string[] = []
@@ -712,7 +705,6 @@ function validatePublishing(
   if (!row.applicationFormVersionId) issues.push('Select a published candidate application form.')
   if (row.opensAtUtc && row.closesAtUtc && !dayjs(row.closesAtUtc).isAfter(dayjs(row.opensAtUtc))) issues.push('Closing date must be after the opening date.')
   if (row.closesAtUtc && !dayjs(row.closesAtUtc).isAfter(dayjs())) issues.push('Closing date must be in the future.')
-  if (!assignment?.isActive || !selectedPipelineVersionId || assignment.pipelineVersionId !== selectedPipelineVersionId) issues.push('Assign the selected published hiring pipeline.')
   if (!row.candidatePortalReady || !publicUrl) issues.push('Enable the candidate portal and configure a valid public HTTP or HTTPS base URL.')
   if (row.candidateProofReady === false) issues.push(row.candidateProofValidationMessage || 'Add each configured certification proof upload to exactly one published candidate form.')
   return issues

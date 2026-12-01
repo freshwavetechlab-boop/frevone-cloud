@@ -1,4 +1,4 @@
-import { apiRequest, apiUrl, deleteJson, getJson, getJsonResult, postFormWithProgress, postJson, putJson, readError } from './apiClient'
+import { apiRequest, apiUrl, deleteJson, getJson, getJsonResult, postFormWithProgress, postJson, putJson, readError, type ApiOptions } from './apiClient'
 import { currentRecruitmentJobPostings } from './recruitmentJobVersions'
 import type { RecruitmentOpenPosition, WorkLocation } from '../types/payroll'
 export { normalizePublicCareerUrl } from './publicCareerUrl'
@@ -66,24 +66,24 @@ export const getRecruitmentForm = (id: number, base = internalBase) =>
 export const createSimilarRecruitmentForm = (definitionId: number, request: { sourceVersionId?: number; targetClientId: number; formName: string; formCode: string }) =>
   postJson(`${internalBase}/forms/${definitionId}/create-similar`, request, null as { definition: DynamicFormDefinition; version: DynamicFormVersion; warnings: string[] } | null, { successMessage: 'Form copied. Review the draft before publishing.' })
 
-export const saveRecruitmentFormDefinition = (definition: SaveDynamicFormDefinition, base = internalBase) =>
-  postJson(`${base}/forms`, definition, null as DynamicFormDefinition | null, { successMessage: base === internalBase ? 'Form definition saved.' : undefined })
+export const saveRecruitmentFormDefinition = (definition: SaveDynamicFormDefinition, base = internalBase, options: ApiOptions = {}) =>
+  postJson(`${base}/forms`, definition, null as DynamicFormDefinition | null, { successMessage: base === internalBase ? 'Form definition saved.' : undefined, ...options })
 
 export const deleteRecruitmentFormDefinition = (id: number, clientId?: number) =>
   deleteJson(`${internalBase}/forms/${id}${clientId ? `?clientId=${clientId}` : ''}`, null, { successMessage: 'Form definition deleted.' })
 
-export const saveRecruitmentFormVersion = (definitionId: number, version: DynamicFormVersion, base = internalBase, clientId?: number) =>
+export const saveRecruitmentFormVersion = (definitionId: number, version: DynamicFormVersion, base = internalBase, clientId?: number, options: ApiOptions = {}) =>
   postJson(`${base}/forms/${definitionId}/versions${base === internalBase && clientId ? `?clientId=${clientId}` : ''}`, {
     id: version.id,
     formDefinitionId: definitionId,
     sections: version.sections,
-  }, null as DynamicFormVersion | null, { successMessage: base === internalBase ? 'Form draft saved.' : undefined })
+  }, null as DynamicFormVersion | null, { successMessage: base === internalBase ? 'Form draft saved.' : undefined, ...options })
 
-export const publishRecruitmentFormVersion = (versionId: number, base = internalBase, definitionId?: number, clientId?: number) => {
+export const publishRecruitmentFormVersion = (versionId: number, base = internalBase, definitionId?: number, clientId?: number, options: ApiOptions = {}) => {
   const query = new URLSearchParams()
   if (definitionId) query.set('definitionId', String(definitionId))
   if (base === internalBase && clientId) query.set('clientId', String(clientId))
-  return postJson(`${base}/form-versions/${versionId}/publish${query.size ? `?${query}` : ''}`, {}, null as DynamicFormVersion | null, { successMessage: base === internalBase ? 'Form version published.' : undefined })
+  return postJson(`${base}/form-versions/${versionId}/publish${query.size ? `?${query}` : ''}`, {}, null as DynamicFormVersion | null, { successMessage: base === internalBase ? 'Form version published.' : undefined, ...options })
 }
 
 export const loadInternalSelectOptions = (sourceCode: string, search: string, clientId: number) => {

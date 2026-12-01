@@ -2441,6 +2441,7 @@ LIMIT 1;", new { request.ClientId, GroupIds = groupIds }, transaction) ?? string
         public decimal AnnualCtc { get; set; }
         public string SalaryJson { get; set; } = "{}";
         public bool IsBulkSalaryInput { get; set; }
+        public string ActionType { get; set; } = "";
     }
     private sealed record EmployeePersonalPayrollRow(int EmployeeId, string State, string PanNumber, string UanNumber, string EsicNumber, decimal EsicEmployee, decimal PtLwfWorkmenComp, decimal Tds, decimal Recovery);
     private sealed record EmployeePaymentPayrollRow(int EmployeeId, string BankAccountNo, string IfscCode);
@@ -2579,8 +2580,11 @@ WHERE e.ClientId=@ClientId AND e.Id IN @EmployeeIds", new { ClientId = clientId,
         var salaryRows = (await connection.QueryAsync<EmployeeSalaryTableRow>("SELECT EmployeeId,ComponentId,Amount FROM employeesalarycomponents WHERE EmployeeId IN @EmployeeIds", new { EmployeeIds = employeeIds }, transaction)).GroupBy(row => row.EmployeeId).ToDictionary(group => group.Key, group => group.ToDictionary(row => row.ComponentId, row => row.Amount, StringComparer.OrdinalIgnoreCase));
         var periodStart = PayPeriodStart(payPeriod);
         var periodEnd = periodStart.AddMonths(1).AddDays(-1);
+        var recurringSalary = applyTemplatePolicy
+            ? await EmployeeRepository.ReadRecurringSalaryAsync(connection, transaction, employees[0].ClientId, employeeIds)
+            : [];
         var basicPayRows = (await connection.QueryAsync<EmployeeBasicPayInfotypeRow>($@"
-SELECT Id, EmployeeId, SalaryStructureId, AnnualCtc, CAST(SalaryJson AS CHAR) SalaryJson, {EmployeeRepository.IsBulkSalaryInputSql} IsBulkSalaryInput
+SELECT Id, EmployeeId, SalaryStructureId, AnnualCtc, ActionType, CAST(SalaryJson AS CHAR) SalaryJson, {EmployeeRepository.IsBulkSalaryInputSql} IsBulkSalaryInput
 FROM employee_it0008_basic_pay h
 WHERE EmployeeId IN @EmployeeIds
   AND EffectiveFrom <= @PeriodEnd
@@ -2654,6 +2658,20 @@ LEFT JOIN (
                 }
                 employee.SalaryInputTemplateId = employee.SalaryStructureId ?? "";
                 employee.SalaryStructureId = policy;
+            }
+            if (basicPay?.ActionType != "Closed Excel Salary" && recurringSalary.TryGetValue(employee.Id, out var recurring))
+            {
+                var recurringTemplate = EmployeeRepository.RecurringSalaryTemplate(recurring, employee.SalaryStructureId, policy);
+                if (recurringTemplate != employee.SalaryStructureId)
+                {
+                    employee.SalaryInputTemplateId ??= employee.SalaryStructureId ?? "";
+                    employee.SalaryStructureId = recurringTemplate;
+                }
+                employee.AnnualCtc = recurring.AnnualCtc ?? employee.AnnualCtc;
+                var basis = employee.SalaryComponents.Count > 0 ? employee.SalaryComponents : ParseSalaryComponentMap(employee.SalaryJson);
+                employee.SalaryComponents = EmployeeRepository.ApplyRecurringSalaryAmounts(basis, recurring);
+                employee.SalaryJson = JsonSerializer.Serialize(employee.SalaryComponents);
+                employee.IsBulkSalaryInput = true;
             }
             if (personalRows.TryGetValue(employee.Id, out var personal))
             {

@@ -27,7 +27,7 @@ import {
 } from '../utils/smartBulkImport'
 import './SmartBulkUploadMapper.css'
 
-type ImportMode = 'mapped' | 'template'
+type ImportMode = 'mapped' | 'template' | 'payroll'
 type Connector = { code: string; path: string; color: string }
 type SheetNameSplit = Omit<MaterializedBulkImportNameSplit, 'sheet'> & { originalSheet: ImportPreviewSheet }
 
@@ -36,8 +36,10 @@ type Props = {
   definition: BulkImportDefinition
   onCancel: () => void
   onPrepared: (result: PreparedBulkImport) => void | Promise<void>
-  onTemplateFile?: (file: File, operation: BulkImportOperation, salaryContext?: { templateId: string; effectiveFrom: string }) => void | Promise<void>
+  onTemplateFile?: (file: File, operation: BulkImportOperation, salaryContext?: { templateId: string }) => void | Promise<void>
   onDownloadTemplate?: (operation?: BulkImportOperation, selectedFieldCodes?: string[], salaryTemplateId?: string) => void
+  onDownloadPayrollTemplate?: (operation: BulkImportOperation, templateId: string) => Promise<void>
+  onPayrollTemplateFile?: (file: File, operation: BulkImportOperation, salaryContext: { templateId: string }) => Promise<void>
   onCreateSalaryTemplate?: () => void
   clientCode?: string
   clientId?: number
@@ -56,8 +58,8 @@ export default function SmartBulkUploadMapper(p: Props) {
   const [operation, setOperation] = useState<BulkImportOperation>(p.resolveEmployeeCodesOnReview ? 'upsert' : p.initialOperation ?? 'insert')
   const [sourceFile, setSourceFile] = useState<File | null>(null)
   const [templateFile, setTemplateFile] = useState<File | null>(null)
+  const [payrollFile, setPayrollFile] = useState<File | null>(null)
   const [salaryTemplateId, setSalaryTemplateId] = useState<string>()
-  const [salaryEffectiveFrom, setSalaryEffectiveFrom] = useState('')
   const [sourceSheets, setSourceSheets] = useState<ImportSourceSheet[]>([])
   const [sheets, setSheets] = useState<ImportPreviewSheet[]>([])
   const [activeSheetIndex, setActiveSheetIndex] = useState(0)
@@ -103,8 +105,6 @@ export default function SmartBulkUploadMapper(p: Props) {
   const salarySetupPending = onboarding && p.salaryLoading
   const missingSalarySetup = onboarding && !p.salaryLoading && !availableSalaryTemplates.length
   const salaryIntakeBlocked = onboarding && (p.salaryLoading || !salaryTemplate)
-  const salaryFieldsMapped = !!salaryTemplate && Object.keys(mappings).some(code => code === 'AnnualCtc' || code === 'MonthlyCtc' || code.startsWith('SALARY_INPUT:'))
-  const missingSalaryDate = !!salaryTemplate && (onboarding || salaryFieldsMapped) && !salaryEffectiveFrom
   const suggestionContext = useRef({ open: p.open, clientId: p.clientId, sourceFile, sheet: activeSheet, definition, salaryTemplateId, operation, mode })
   suggestionContext.current = { open: p.open, clientId: p.clientId, sourceFile, sheet: activeSheet, definition, salaryTemplateId, operation, mode }
 
@@ -130,8 +130,8 @@ export default function SmartBulkUploadMapper(p: Props) {
     setOperation(p.resolveEmployeeCodesOnReview ? 'upsert' : p.initialOperation ?? 'insert')
     setSourceFile(null)
     setTemplateFile(null)
+    setPayrollFile(null)
     setSalaryTemplateId(undefined)
-    setSalaryEffectiveFrom('')
     setSourceSheets([])
     setSheets([])
     setActiveSheetIndex(0)
@@ -161,6 +161,7 @@ export default function SmartBulkUploadMapper(p: Props) {
     if (p.open && !wasOpenRef.current) reset()
     wasOpenRef.current = p.open
   }, [p.open, reset])
+  useEffect(() => { setPayrollFile(null) }, [operation, salaryTemplateId, p.clientId])
 
   useEffect(() => {
     const key = salaryTemplate ? String(salaryTemplate.id) : ''
@@ -189,7 +190,7 @@ export default function SmartBulkUploadMapper(p: Props) {
   const missingRequired = useMemo(() => definition.fields.filter(field => field.required && !(field.requiredForNew && operation === 'update') && mappings[field.code] === undefined && !(field.code === 'EmployeeCode' && !chooseEmployeeCodeSource && (p.resolveEmployeeCodesOnReview || generateEmployeeCodes && operation !== 'update'))), [generateEmployeeCodes, chooseEmployeeCodeSource, mappings, operation, definition.fields, p.resolveEmployeeCodesOnReview])
   const salaryReviewProblem = salaryIntakeBlocked
     ? p.salaryLoading ? 'Wait for this client’s salary templates to finish loading.' : 'Choose a saved salary template before reviewing these employees.'
-    : missingSalaryDate ? 'Enter the salary effective date before reviewing these salary inputs.' : ''
+    : ''
   // A row count is not readiness. The button, handler and visible status use the same prerequisites.
   const mappedReviewProblem = busy ? 'Preparing the spreadsheet for review…'
     : suggesting ? 'Mapping suggestions are still being checked. Wait, or cancel the AI check to review the current mappings.'
@@ -200,7 +201,12 @@ export default function SmartBulkUploadMapper(p: Props) {
   const templateReviewProblem = busy ? 'Preparing the spreadsheet for review…'
     : salaryReviewProblem || (!templateFile ? 'Choose the completed HRMS template to review.'
       : !p.onTemplateFile ? 'Template review is not available in this import.' : '')
-  const reviewProblem = mode === 'mapped' ? mappedReviewProblem : templateReviewProblem
+  const payrollReviewProblem = busy ? 'Preparing payroll data…'
+    : p.salaryLoading ? 'Wait for this client’s salary templates to load.'
+      : !salaryTemplate ? 'Choose the saved salary template for payroll data.'
+        : !payrollFile ? 'Choose the completed payroll-related template.'
+          : !p.onPayrollTemplateFile ? 'Payroll template review is unavailable.' : ''
+  const reviewProblem = mode === 'mapped' ? mappedReviewProblem : mode === 'payroll' ? payrollReviewProblem : templateReviewProblem
   const sourceColumns = useMemo(() => (activeSheet?.headers ?? []).map((header, index) => ({
     index,
     header: header.trim() || `Unnamed column ${index + 1}`,
@@ -326,11 +332,7 @@ export default function SmartBulkUploadMapper(p: Props) {
         options={availableSalaryTemplates.map(template => ({ value: String(template.id), label: template.name }))}
         notFoundContent={p.salaryLoading ? 'Loading templates…' : 'No matching saved salary template'} />
     </label>
-    {salaryTemplate && <>
-      <label><span>Salary effective from</span><Input aria-label="Salary effective from" type="date" value={salaryEffectiveFrom}
-        required={salaryFieldsMapped} onChange={event => setSalaryEffectiveFrom(event.target.value)} /></label>
-      <small>{operation !== 'update' && 'Choose an effective date to give new employees this template and its defaults. '}Map recurring amounts per employee. A blank keeps the saved amount or uses the template default. Enter 0 to pay zero.</small>
-    </>}
+    {salaryTemplate && <small>Map recurring amounts per employee. A blank keeps the saved amount or uses the template default. Enter 0 to pay zero.</small>}
   </div>
 
   const mapColumn = (sourceIndex: number, targetCode: string) => {
@@ -472,7 +474,7 @@ export default function SmartBulkUploadMapper(p: Props) {
     setBusy(true); setError('')
     try { await p.onPrepared(prepareMappedBulkImport(sourceFile, activeSheet, definition, mappings, {
       operation,
-      employeeSalaryContext: salaryTemplate ? { templateId: String(salaryTemplate.id), effectiveFrom: salaryEffectiveFrom } : undefined,
+      employeeSalaryContext: salaryTemplate ? { templateId: String(salaryTemplate.id) } : undefined,
       employeeCodeGeneration: { enabled: !p.resolveEmployeeCodesOnReview && generateEmployeeCodes, prefix: p.clientCode ?? '', digits: employeeCodeDigits, existingCodes: p.existingEmployeeCodes ?? [] },
       preTransformedRows: activeNameSplit?.splitRows,
       sourceColumnTransforms: activeNameSplit ? {
@@ -487,19 +489,34 @@ export default function SmartBulkUploadMapper(p: Props) {
   const reviewTemplate = async () => {
     if (!templateFile || !p.onTemplateFile || templateReviewProblem) return
     setBusy(true); setError('')
-    try { await p.onTemplateFile(templateFile, operation, salaryTemplate ? { templateId: String(salaryTemplate.id), effectiveFrom: salaryEffectiveFrom } : undefined) }
+    try { await p.onTemplateFile(templateFile, operation, salaryTemplate ? { templateId: String(salaryTemplate.id) } : undefined) }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Template could not be prepared.') }
+    finally { setBusy(false) }
+  }
+  const downloadPayrollTemplate = async () => {
+    if (busy || p.salaryLoading || !salaryTemplate || !p.onDownloadPayrollTemplate) return
+    setBusy(true); setError('')
+    try { await p.onDownloadPayrollTemplate(operation, String(salaryTemplate.id)) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Payroll template could not be downloaded.') }
+    finally { setBusy(false) }
+  }
+  const reviewPayrollTemplate = async () => {
+    if (payrollReviewProblem || !payrollFile || !salaryTemplate || !p.onPayrollTemplateFile) return
+    setBusy(true); setError('')
+    try { await p.onPayrollTemplateFile(payrollFile, operation, { templateId: String(salaryTemplate.id) }) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Payroll template could not be prepared.') }
     finally { setBusy(false) }
   }
   const cancel = () => { cancelSuggestions(); setSourcePreviewOpen(false); p.onCancel() }
 
   const footer = <div className="smart-bulk-footer">
-    <div><b>{mode === 'mapped' ? `${Object.keys(mappings).length} fields mapped` : templateFile?.name || 'No template selected'}</b><span id={reviewStatusId} role="status">{reviewProblem || (mode === 'mapped' && activeSheet ? `${activeSheet.rows.length} data rows loaded. Review validates these rows before the final import confirmation.` : 'Nothing is imported until the final preview is confirmed.')}</span></div>
+    <div><b>{mode === 'mapped' ? `${Object.keys(mappings).length} fields mapped` : (mode === 'payroll' ? payrollFile : templateFile)?.name || 'No template selected'}</b><span id={reviewStatusId} role="status">{reviewProblem || (mode === 'mapped' && activeSheet ? `${activeSheet.rows.length} data rows loaded. Review validates these rows before the final import confirmation.` : 'Nothing is imported until the final preview is confirmed.')}</span></div>
     <Space wrap>
       <Button disabled={busy} onClick={cancel}>Cancel</Button>
       {mode === 'mapped'
         ? <Button data-testid="smart-bulk-continue" type="primary" loading={busy} disabled={Boolean(mappedReviewProblem)} aria-describedby={reviewStatusId} onClick={() => void prepare()}>Review mapped data</Button>
-        : <Button data-testid="smart-bulk-template-continue" type="primary" loading={busy} disabled={Boolean(templateReviewProblem)} aria-describedby={reviewStatusId} onClick={() => void reviewTemplate()}>Review template</Button>}
+        : mode === 'payroll' ? <Button data-testid="smart-bulk-payroll-continue" type="primary" loading={busy} disabled={Boolean(payrollReviewProblem)} aria-describedby={reviewStatusId} onClick={() => void reviewPayrollTemplate()}>Review payroll {operation === 'update' ? 'update' : 'upload'}</Button>
+          : <Button data-testid="smart-bulk-template-continue" type="primary" loading={busy} disabled={Boolean(templateReviewProblem)} aria-describedby={reviewStatusId} onClick={() => void reviewTemplate()}>Review template</Button>}
     </Space>
   </div>
 
@@ -517,16 +534,17 @@ export default function SmartBulkUploadMapper(p: Props) {
     <div className="smart-bulk-shell" data-testid="smart-bulk-drawer">
       <section className="smart-bulk-operation" data-testid="smart-bulk-operation">
         <div><b>{p.resolveEmployeeCodesOnReview ? 'Compare client employee list' : 'What should this import do?'}</b><span>{p.resolveEmployeeCodesOnReview ? 'Review existing, new and missing employees before saving any changes.' : 'Choose explicitly so blank cells never erase existing employee data.'}</span></div>
-        <Select value={operation} disabled={p.resolveEmployeeCodesOnReview} onChange={value => { if (!p.resolveEmployeeCodesOnReview) { cancelSuggestions(); setOperation(value) } }} options={[
+        <Select value={operation} disabled={busy || p.resolveEmployeeCodesOnReview} onChange={value => { if (!p.resolveEmployeeCodesOnReview) { cancelSuggestions(); setOperation(value) } }} options={[
           { value: 'insert', label: 'Add new employees only' },
           { value: 'update', label: 'Update existing employees only' },
           { value: 'upsert', label: 'Add new + update existing' }
         ]} />
       </section>
       {operation === 'update' && <Alert type="info" showIcon message="Bulk update existing employees" description="Map the existing Employee Code from your spreadsheet or use the HRMS update workbook. Employee ID is optional. Blank cells keep current values. Grades must exist in the Employee Grade master. Valid categories are Highly skilled, Skilled, Semi-skilled and Unskilled." />}
-      <div className="smart-bulk-mode-tabs" role="tablist" aria-label="Bulk upload method">
-        <button type="button" role="tab" aria-selected={mode === 'mapped'} className={mode === 'mapped' ? 'active' : ''} onClick={() => { cancelSuggestions(); setMode('mapped') }}><LinkOutlined /><span><b>Map any spreadsheet</b><small>Upload different column names and connect them to HRMS fields.</small></span><em>Recommended</em></button>
-        <button type="button" role="tab" aria-selected={mode === 'template'} className={mode === 'template' ? 'active' : ''} onClick={() => { cancelSuggestions(); setMode('template') }}><CloudUploadOutlined /><span><b>Use HRMS template</b><small>Upload the standard employee template without manual mapping.</small></span></button>
+      <div className={`smart-bulk-mode-tabs${p.onPayrollTemplateFile ? ' has-payroll' : ''}`} role="tablist" aria-label="Bulk upload method">
+        <button type="button" role="tab" disabled={busy} aria-selected={mode === 'mapped'} className={mode === 'mapped' ? 'active' : ''} onClick={() => { cancelSuggestions(); setMode('mapped') }}><LinkOutlined /><span><b>Map any spreadsheet</b><small>Upload different column names and connect them to HRMS fields.</small></span><em>Recommended</em></button>
+        <button type="button" role="tab" disabled={busy} aria-selected={mode === 'template'} className={mode === 'template' ? 'active' : ''} onClick={() => { cancelSuggestions(); setMode('template') }}><CloudUploadOutlined /><span><b>Use HRMS template</b><small>Upload the standard employee template without manual mapping.</small></span></button>
+        {p.onPayrollTemplateFile && <button type="button" role="tab" aria-selected={mode === 'payroll'} disabled={busy} data-testid="smart-bulk-payroll-tab" className={mode === 'payroll' ? 'active' : ''} onClick={() => { cancelSuggestions(); setMode('payroll') }}><CloudUploadOutlined /><span><b>Payroll-related data</b><small>Simple employee details and salary inputs.</small></span></button>}
       </div>
 
       {error && <Alert type="error" showIcon closable message="Spreadsheet needs attention" description={error} onClose={() => setError('')} />}
@@ -534,7 +552,14 @@ export default function SmartBulkUploadMapper(p: Props) {
       {missingSalarySetup && <Alert type="warning" showIcon message="Kindly add salary template first" description="Create a saved salary template for this client before adding employees in bulk." action={p.onCreateSalaryTemplate ? <Button data-testid="smart-bulk-create-salary-template" disabled={busy} onClick={p.onCreateSalaryTemplate}>Add salary template</Button> : undefined} />}
       {!missingSalarySetup && salaryMappingControls}
       {onboarding && !p.salaryLoading && availableSalaryTemplates.length > 0 && !salaryTemplate && <Alert type="info" showIcon message="Choose the salary template for these employees before uploading." />}
-      {mode === 'template' ? <TemplateUploadPanel file={templateFile} busy={busy || salaryIntakeBlocked} operation={operation} definition={definition} selectedFields={templateFields} onSelectedFields={chooseTemplateFields} onFile={file => { if (!salaryIntakeBlocked && !busy) setTemplateFile(file) }} onDownload={p.onDownloadTemplate ? (operation, fields) => { if (!salaryIntakeBlocked && !busy) p.onDownloadTemplate?.(operation, fields, salaryTemplate ? String(salaryTemplate.id) : undefined) } : undefined} /> : <>
+      {mode === 'payroll' ? <section className="smart-bulk-template-panel" data-testid="smart-bulk-payroll-panel">
+        <div><h3>Payroll-related data · {operation === 'update' ? 'Update' : 'Upload'}</h3>
+          <p>{operation === 'update' ? 'Download existing employees and their saved amounts. Blank cells keep existing values; 0 sets an amount to zero.' : operation === 'upsert' ? 'Fill employee codes and salary amounts. Existing codes update; new codes add employees.' : 'Download a blank template and fill new employees with their salary amounts.'}</p>
+          <p>Employee Code, Emp Name, Email, Mobile, Location, Monthly CTC and salary input columns. Calculated components stay in the salary template.</p>
+          <Button data-testid="smart-bulk-payroll-download" icon={<DownloadOutlined />} disabled={busy || p.salaryLoading || !salaryTemplate || !p.onDownloadPayrollTemplate} onClick={() => void downloadPayrollTemplate()}>Download payroll {operation === 'update' ? 'update' : 'upload'} template</Button>
+        </div>
+        <FileDropZone testId="smart-bulk-payroll-file-input" title={payrollFile ? payrollFile.name : 'Upload completed payroll-related data'} detail={payrollFile ? formatBytes(payrollFile.size) : 'Plain Excel or CSV. Matching headings are read automatically.'} busy={busy || p.salaryLoading || !salaryTemplate} onFile={setPayrollFile} />
+      </section> : mode === 'template' ? <TemplateUploadPanel file={templateFile} busy={busy || salaryIntakeBlocked} operation={operation} definition={definition} selectedFields={templateFields} onSelectedFields={chooseTemplateFields} onFile={file => { if (!salaryIntakeBlocked && !busy) setTemplateFile(file) }} onDownload={p.onDownloadTemplate ? (operation, fields) => { if (!salaryIntakeBlocked && !busy) p.onDownloadTemplate?.(operation, fields, salaryTemplate ? String(salaryTemplate.id) : undefined) } : undefined} /> : <>
         <SourceUploadPanel file={sourceFile} busy={busy || salaryIntakeBlocked} onFile={file => void loadSourceFile(file)} onPreview={activeSheet ? () => setSourcePreviewOpen(true) : undefined} />
         {activeSheet && <>
           <section className="smart-bulk-summary" aria-label="Mapping summary">

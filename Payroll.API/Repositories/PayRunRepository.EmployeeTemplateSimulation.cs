@@ -49,11 +49,14 @@ WHERE e.Id=@EmployeeId AND e.ClientId=@ClientId", new { request.EmployeeId, requ
         if (employee is null) throw new InvalidOperationException("This employee does not belong to the selected client.");
         var start = PayPeriodStart(request.PayPeriod);
         var history = await db.QuerySingleOrDefaultAsync<EmployeeBasicPayInfotypeRow>(new CommandDefinition($@"
-SELECT Id,EmployeeId,SalaryStructureId,AnnualCtc,CAST(SalaryJson AS CHAR) SalaryJson, {EmployeeRepository.IsBulkSalaryInputSql} IsBulkSalaryInput
+SELECT Id,EmployeeId,SalaryStructureId,AnnualCtc,ActionType,CAST(SalaryJson AS CHAR) SalaryJson, {EmployeeRepository.IsBulkSalaryInputSql} IsBulkSalaryInput
 FROM employee_it0008_basic_pay h
 WHERE EmployeeId=@EmployeeId AND EffectiveFrom<=@PeriodEnd AND (EffectiveTo IS NULL OR EffectiveTo>=@PeriodStart)
 ORDER BY EffectiveFrom DESC,Id DESC LIMIT 1", new { EmployeeId = employee.Id, PeriodStart = start, PeriodEnd = start.AddMonths(1).AddDays(-1) }, tx, cancellationToken: token));
-        var hasPolicy = (await EmployeeRepository.ReadTemplatePoliciesAsync(db, request.ClientId, [employee.Id], tx)).ContainsKey(employee.Id);
+        var policy = (await EmployeeRepository.ReadTemplatePoliciesAsync(db, request.ClientId, [employee.Id], tx)).GetValueOrDefault(employee.Id);
+        var hasPolicy = policy is not null;
+        var recurringSalary = history?.ActionType == "Closed Excel Salary" ? null :
+            (await EmployeeRepository.ReadRecurringSalaryAsync(db, tx, request.ClientId, [employee.Id])).GetValueOrDefault(employee.Id);
         var otherSalaryPeriod = hasPolicy && history is null && await db.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT EXISTS(SELECT 1 FROM employee_it0008_basic_pay WHERE EmployeeId=@Id)", new { employee.Id }, tx, cancellationToken: token));
         var salary = history is null ? new Dictionary<string, decimal>() : ParseSalaryComponentMap(history.SalaryJson);
@@ -70,6 +73,11 @@ ORDER BY EffectiveFrom DESC,Id DESC LIMIT 1", new { EmployeeId = employee.Id, Pe
                 .ToDictionary(group => group.Key, group => group.First().Amount, StringComparer.OrdinalIgnoreCase);
             if (salary.Count == 0) salary = ParseSalaryComponentMap(employee.SalaryJson);
             salarySource = "Current Employee Master amount (temporary scenario)";
+        }
+        if (recurringSalary is not null)
+        {
+            salary = EmployeeRepository.ApplyRecurringSalaryAmounts(salary, recurringSalary);
+            salarySource = "Employee recurring salary inputs (temporary scenario)";
         }
 
         PayRunAttendance? attendance = null;
@@ -88,16 +96,20 @@ ORDER BY EffectiveFrom DESC,Id DESC LIMIT 1", new { EmployeeId = employee.Id, Pe
         var usableAttendance = string.IsNullOrWhiteSpace(attendanceError) ? attendance : null;
         var (divisor, divisorSource) = InteractiveSimulationDivisor(request, attendance);
 
-        var annual = request.ClearAnnualCtc ? null : request.AnnualCtc
+        var annual = request.ClearAnnualCtc ? null : request.AnnualCtc ?? recurringSalary?.AnnualCtc
             ?? (history is not null ? history.AnnualCtc > 0 || history.IsBulkSalaryInput || hasPolicy ? history.AnnualCtc : (decimal?)null
                 : !otherSalaryPeriod && (employee.AnnualCtc > 0 || hasPolicy) ? employee.AnnualCtc : null);
         var annualSource = request.ClearAnnualCtc ? "Cleared temporary input" : request.AnnualCtc.HasValue ? "Temporary what-if input"
+            : recurringSalary?.AnnualCtc.HasValue == true ? "Employee recurring annual CTC (temporary scenario)"
             : annual.HasValue ? history is null ? "Current Employee Master annual CTC (temporary scenario)" : "Effective Basic Pay annual CTC (temporary scenario)" : "Not supplied";
         var savedSetup = ReadPayrollSetup(await PayrollDataTableStore.GetSetupJsonAsync(db, tx));
         var savedComponents = savedSetup.Components;
         var sourceTemplateId = usedCurrentSalary ? employee.SalaryStructureId : history!.SalaryStructureId;
-        var sourceStructure = savedSetup.Structures.FirstOrDefault(s => s.Id == sourceTemplateId && s.ClientId.Split([';', ',', '|'])
-            .Any(value => value.Split(':')[0].Trim() == request.ClientId.ToString(CultureInfo.InvariantCulture)));
+        if (recurringSalary is not null)
+            sourceTemplateId = EmployeeRepository.RecurringSalaryTemplate(recurringSalary, policy ?? sourceTemplateId, policy);
+        var sourceStructure = savedSetup.Structures.FirstOrDefault(s => s.Id == sourceTemplateId
+            && (s.ClientId.Split([';', ',', '|']).Any(value => value.Split(':')[0].Trim() == request.ClientId.ToString(CultureInfo.InvariantCulture))
+                || recurringSalary is not null && IsSharedSalaryTemplate(s)));
         // A stored daily rate and a stored monthly amount have different units.
         // Confirm that unit against the persisted master before using an exact alias
         // in a draft whose calculation style may have been edited temporarily.
