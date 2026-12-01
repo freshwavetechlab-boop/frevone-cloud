@@ -98,6 +98,7 @@ LEFT JOIN recruitment_templates t ON t.Id=r.TemplateId WHERE r.ClientId=@ClientI
             if (row.ProfileStatus == "Archived") row.DocumentIssues.Add("The linked profile is archived");
             if (row.WorkLocationId.HasValue && location is null) row.DocumentIssues.Add("The linked work location is unavailable or inactive");
         }
+        await ApplyRosterMailStatusesAsync(db,clientId,rows);
         return rows;
     }
     private static Dictionary<string, string> ReadValues(string json) => new(JsonSerializer.Deserialize<Dictionary<string, string>>(json, Json) ?? [], StringComparer.OrdinalIgnoreCase);

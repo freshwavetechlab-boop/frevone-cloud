@@ -61,6 +61,10 @@ public sealed class RecruitmentDocumentRosterRow
     public int? WorkLocationId { get; set; }
     public string OfferNumber { get; set; } = "";
     public bool HasUnreleasedChanges { get; set; }
+    public string OfferMailStatus { get; set; } = "Unknown";
+    public string OfferMailMessage { get; set; } = "Email history has not been checked.";
+    public bool CanEmailOffer { get; set; }
+    public DateTime? OfferMailSentAtUtc { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string ReleasedInputsHash { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore] public string ReleasedTemplateHash { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore] public string ReleasedLocationHash { get; set; } = "";

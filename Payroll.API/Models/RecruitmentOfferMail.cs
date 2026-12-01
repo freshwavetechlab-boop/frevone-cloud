@@ -8,6 +8,9 @@ public sealed class RecruitmentOfferMailRequest
     public Dictionary<string,long> ReleaseIds { get; set; } = [];
     public List<RecruitmentRequestedDocument>? DocumentRequests { get; set; }
     public RecruitmentOfferMailCompose? Compose { get; set; }
+    public bool ReleaseBeforeSend { get; set; }
+    public bool ApplySignature { get; set; } = true;
+    public Dictionary<string,string>? Revisions { get; set; }
 }
 
 public sealed class RecruitmentOfferMailCompose
@@ -35,6 +38,9 @@ public sealed class RecruitmentOfferMailItem
     public string Message { get; set; } = "";
     public string SentCopyStatus { get; set; } = "Unknown";
     public string DeliveryStatus { get; set; } = "";
+    public string Revision { get; set; } = "";
+    public bool NeedsRelease { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public string ReleasedSignatureHash { get; set; } = "";
 }
 
 public sealed class RecruitmentOfferMailJob

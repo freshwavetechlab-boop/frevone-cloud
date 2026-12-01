@@ -97,6 +97,11 @@
 .attendance-row-issue { color: #9a6700; }
 .attendance-pending-value { color: #7d899b; }
 .attendance-day-input { min-width: 76px; }
+.monthly-attendance-day-cell { min-width: 0; }
+.monthly-attendance-day-cell > small { display: block; margin-top: 4px; color: #b42318; font-size: 11px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.monthly-attendance-day-cell input[aria-invalid="true"] { border-color: #d92d20 !important; }
+.monthly-attendance-day-cell > .monthly-attendance-cell-saving { color: #0b6fad; }
+.monthly-attendance-day-cell > .monthly-attendance-cell-saved { color: #15803d; }
 .attendance-database-details { margin-top: 4px; font-size: 11px; }
 .attendance-database-details > summary { cursor: pointer; }
 @media (max-width: 820px) {

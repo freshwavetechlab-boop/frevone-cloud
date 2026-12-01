@@ -272,28 +272,30 @@ function monthly(meta = [row(1, { nativePart: false, usesEmployeeTemplatePolicy:
     '../utils/xlsx': () => ({ downloadXlsx: (...args) => downloads.push(args) }),
     '../services/settingsService': () => ({ getWorkLocationsResult: extras.locationRead || (async () => ({ ok: true, data: extras.locations || [{ id: 10, clientId: 7, name: 'Synthetic HQ', state: 'Delhi' }] })) }),
   })
-  return Object.assign(h, { loads, saves, messages, downloads, load: async (rows = [monthlyRow(1)]) => { loads.at(-1).resolve({ ok: true, data: rows }); await flush(h) }, table: () => h.one(p => p.fillHeight && p.columns), day: (id, field) => h.one(p => p.fillHeight && p.columns).columns.find(c => c.key === field).render(h.one(p => p.fillHeight && p.columns).rows.find(r => r.employeeId === id)) })
+  const table = () => h.one(p => p.fillHeight && p.columns)
+  const cell = (id, field) => table().columns.find(c => c.key === field).render(table().rows.find(r => r.employeeId === id))
+  const input = node => Array.isArray(node) ? node.map(input).find(Boolean) : node?.props?.type === 'number' ? node : node?.props ? input(node.props.children) : undefined
+  return Object.assign(h, { loads, saves, messages, downloads, load: async (rows = [monthlyRow(1)]) => { loads.at(-1).resolve({ ok: true, data: rows }); await flush(h) }, table,
+    day: (id, field) => input(cell(id, field)), cellText: (id, field) => text(cell(id, field)), status: id => table().columns.find(c => c.key === 'status').value(table().rows.find(r => r.employeeId === id)) })
 }
 
 test('monthly day edits save explicit zero and balanced LOP through the existing monthly endpoint only', async () => {
   const h = monthly(); await h.load()
   for (const field of ['presentDays', 'payableDays']) { h.day(1, field).props.onChange({ target: { value: '0' } }); h.render() }
-  h.one(p => p['data-testid'] === 'monthly-attendance-review').onClick(); h.render()
   assert.equal(h.saves.length, 0)
-  h.one(p => p['data-testid'] === 'monthly-attendance-apply').onClick(); await flush(h)
+  h.day(1, 'payableDays').props.onBlur(); await flush(h)
   assert.equal(h.saves.length, 1); assert.deepEqual(h.saves[0].slice(0, 2), [7, '2026-09'])
   assert.deepEqual(h.saves[0][2].map(r => [r.employeeId, r.workingDays, r.presentDays, r.payableDays, r.lopDays]), [[1, 30, 0, 0, 30]])
   assert.equal(h.table().rows[0].payableDays, 0)
 })
 
-test('editing monthly Present fills Payable including zero and clearing, with LOP derived at review', async () => {
+test('editing monthly Present fills Payable including zero and clearing, with LOP derived on blur', async () => {
   const h = monthly(); await h.load()
   h.day(1, 'presentDays').props.onChange({ target: { value: '19.5' } }); h.render()
   assert.equal(h.day(1, 'payableDays').props.value, '19.5')
-  h.one(p => p['data-testid'] === 'monthly-attendance-review').onClick(); h.render()
-  const review = h.one(p => p.title === 'Review monthly attendance')
-  assert.equal(review.open, true); assert.equal(h.saves.length, 0)
-  h.one(p => p['data-testid'] === 'monthly-attendance-apply').onClick(); await flush(h)
+  assert.equal(h.one(p => p['data-testid'] === 'monthly-attendance-review'), undefined)
+  assert.equal(h.one(p => p.title === 'Review monthly attendance').open, false); assert.equal(h.saves.length, 0)
+  h.day(1, 'presentDays').props.onBlur(); await flush(h)
   assert.deepEqual(h.saves[0][2].map(row => [row.presentDays, row.payableDays, row.lopDays]), [[19.5, 19.5, 10.5]])
   h.day(1, 'presentDays').props.onChange({ target: { value: '0' } }); h.render()
   assert.equal(h.day(1, 'payableDays').props.value, '0')
@@ -304,12 +306,12 @@ test('editing monthly Present fills Payable including zero and clearing, with LO
 test('saved paid leave or weekly-off totals stay intact and Payable can be explicitly adjusted after entering Present', async () => {
   const h = monthly(); await h.load([monthlyRow(1, { presentDays: 25, payableDays: 30 })])
   assert.equal(h.day(1, 'presentDays').props.value, '25'); assert.equal(h.day(1, 'payableDays').props.value, '30')
-  assert.equal(h.one(p => p['data-testid'] === 'monthly-attendance-review').disabled, true)
+  h.day(1, 'payableDays').props.onBlur(); await flush(h)
+  assert.equal(h.saves.length, 0)
   h.day(1, 'presentDays').props.onChange({ target: { value: '19' } }); h.render()
   assert.equal(h.day(1, 'payableDays').props.value, '19')
   h.day(1, 'payableDays').props.onChange({ target: { value: '23' } }); h.render()
-  h.one(p => p['data-testid'] === 'monthly-attendance-review').onClick(); h.render()
-  h.one(p => p['data-testid'] === 'monthly-attendance-apply').onClick(); await flush(h)
+  h.day(1, 'payableDays').props.onBlur(); await flush(h)
   assert.deepEqual(h.saves[0][2].map(row => [row.presentDays, row.payableDays, row.lopDays]), [[19, 23, 7]])
 })
 
@@ -320,7 +322,7 @@ test('old source days never become current monthly inputs when saved monthly att
   assert.equal(h.day(1, 'payableDays').props.value, '')
   assert.equal(h.table().columns.find(c => c.key === 'status').value(h.table().rows[0]), 'Pending days')
   assert.equal(h.table().rows[0].workingDays, 0); assert.equal(h.saves.length, 0)
-  assert.equal(h.one(p => p['data-testid'] === 'monthly-attendance-review').disabled, true)
+  h.day(1, 'payableDays').props.onBlur(); await flush(h); assert.equal(h.saves.length, 0)
 })
 
 test('monthly unknown presence stays blank, missing inputs cannot become zero and saved payroll locks are retained', async () => {
@@ -328,13 +330,13 @@ test('monthly unknown presence stays blank, missing inputs cannot become zero an
   assert.equal(h.day(1, 'presentDays').props.value, '')
   assert.equal(h.day(1, 'payableDays').props.value, '')
   h.day(1, 'payableDays').props.onChange({ target: { value: '0' } }); h.render()
-  h.one(p => p['data-testid'] === 'monthly-attendance-review').onClick(); h.render()
-  assert.match(h.text(), /enter payroll, present and payable days/); assert.equal(h.saves.length, 0)
+  h.day(1, 'payableDays').props.onBlur(); h.render()
+  assert.match(h.cellText(1, 'presentDays'), /verified Present days/); assert.equal(h.saves.length, 0)
   const locked = monthly([row(1, { nativePart: false, lockedPayRunId: 81 })]); await locked.load()
   assert.equal(locked.day(1, 'presentDays').props.disabled, true)
   locked.day(1, 'presentDays').props.onChange({ target: { value: '1' } }); locked.render()
-  locked.one(p => p['data-testid'] === 'monthly-attendance-review').onClick(); locked.render()
-  assert.equal(locked.saves.length, 0); assert.match(locked.text(), /locked by saved payroll/)
+  locked.day(1, 'presentDays').props.onBlur(); locked.render()
+  assert.equal(locked.saves.length, 0); assert.equal(locked.day(1, 'presentDays').props.value, '30')
 })
 
 test('monthly view shows saved location totals read-only and rejects edits or upload that would replace their allocations', async () => {
@@ -343,8 +345,8 @@ test('monthly view shows saved location totals read-only and rejects edits or up
   assert.equal(h.day(1, 'presentDays').props.disabled, true)
   assert.equal(h.table().columns.find(c => c.key === 'status').value(h.table().rows[0]), 'Edit dates in Location calendar')
   h.day(1, 'presentDays').props.onChange({ target: { value: '30' } }); h.render()
-  h.one(p => p['data-testid'] === 'monthly-attendance-review').onClick(); h.render()
-  assert.match(h.text(), /Edit dates in Location calendar/)
+  h.day(1, 'presentDays').props.onBlur(); h.render()
+  assert.match(h.status(1), /Edit dates in Location calendar/); assert.equal(h.day(1, 'presentDays').props.value, '19')
   assert.equal(h.one(p => p.title === 'Review monthly attendance').open, false)
   const upload = monthly(); await upload.load([monthlyRow(1, { sourceType: 'ManualLocation' })])
   const sheet = { name: 'Attendance', headers: ['EmployeeCode', 'WorkingDays', 'PresentDays', 'PayableDays', 'LopDays'], rows: [['EMP1', '30', '30', '30', '0']] }
@@ -375,13 +377,12 @@ test('monthly uploads report busy during parsing, dirty through review, and unlo
 test('monthly scope changes ignore stale reads, save results and notifications without widening an empty roster', async () => {
   const pending = deferred(), h = monthly(undefined, { save: () => pending.promise }); await h.load()
   h.day(1, 'presentDays').props.onChange({ target: { value: '19' } }); h.render()
-  h.one(p => p['data-testid'] === 'monthly-attendance-review').onClick(); h.render()
-  h.one(p => p['data-testid'] === 'monthly-attendance-apply').onClick(); h.render()
+  h.day(1, 'presentDays').props.onBlur(); h.render()
   h.render({ clientId: 8, metadata: [] }); await flush(h)
   h.loads.at(-1).resolve({ ok: true, data: [monthlyRow(999)] }); await flush(h)
   pending.resolve({ ok: true, data: [monthlyRow(1)] }); await flush(h)
   assert.deepEqual(h.table().rows, []); assert.deepEqual(h.messages, [])
-  assert.equal(h.one(p => p['data-testid'] === 'monthly-attendance-review').disabled, true)
+  assert.equal(h.one(p => p['data-testid'] === 'monthly-attendance-review'), undefined)
   const stale = monthly(); stale.render({ reviewMonth: '2026-10' }); await flush(stale)
   stale.loads.at(-1).resolve({ ok: true, data: [monthlyRow(1, { month: '2026-10' })] }); await flush(stale)
   stale.loads[0].reject(Error('old month failed')); await flush(stale)
@@ -402,15 +403,15 @@ test('monthly template upload reuses the scoped monthly importer and requires re
   assert.equal(h.saves[0][2][0].presentDays, 0); assert.equal(h.saves[0][2][0].lopDays, 30)
 })
 
-test('monthly divisor and stored day precision are validated before review; fetch failures can refresh', async () => {
+test('monthly divisor and stored day precision are validated on blur; fetch failures can refresh', async () => {
   const h = monthly(); await h.load()
   h.day(1, 'workingDays').props.onChange({ target: { value: '30.5' } }); h.render()
-  h.one(p => p['data-testid'] === 'monthly-attendance-review').onClick(); h.render()
-  assert.match(h.text(), /whole payroll divisor/); assert.equal(h.saves.length, 0)
+  h.day(1, 'workingDays').props.onBlur(); h.render()
+  assert.match(h.cellText(1, 'workingDays'), /whole payroll divisor/); assert.equal(h.saves.length, 0)
   h.day(1, 'workingDays').props.onChange({ target: { value: '30' } }); h.render()
   h.day(1, 'presentDays').props.onChange({ target: { value: '19.125' } }); h.render()
-  h.one(p => p['data-testid'] === 'monthly-attendance-review').onClick(); h.render()
-  assert.match(h.text(), /two decimals/); assert.equal(h.saves.length, 0)
+  h.day(1, 'presentDays').props.onBlur(); h.render()
+  assert.match(h.cellText(1, 'presentDays'), /two decimals/); assert.equal(h.saves.length, 0)
   const retry = monthly(); retry.loads[0].reject(Error('temporary failure')); await flush(retry)
   retry.one(p => p.children === 'Refresh review').onClick(); await flush(retry)
   await retry.load(); assert.equal(retry.table().rows.length, 1); assert.doesNotMatch(retry.text(), /temporary failure/)
@@ -451,4 +452,168 @@ test('monthly State export does not silently download after failed master read o
   stale.render({ clientId: 8 })
   pending.resolve({ ok: true, data: [{ id: 10, clientId: 7, state: 'Delhi' }] }); await download
   assert.equal(stale.downloads.length, 0)
+})
+
+const editMonthlyDay = (h, id, field, value) => { h.day(id, field).props.onChange({ target: { value } }); h.render() }
+const blurMonthlyDay = (h, id, field) => { h.day(id, field).props.onBlur(); h.render() }
+
+test('typing 2 then 23 stays local until blur and repeated unchanged blur never posts twice', async () => {
+  const h = monthly(); await h.load()
+  editMonthlyDay(h, 1, 'payableDays', '2'); assert.equal(h.saves.length, 0)
+  editMonthlyDay(h, 1, 'payableDays', '23'); assert.equal(h.saves.length, 0)
+  assert.equal(h.status(1), 'Unsaved changes')
+  blurMonthlyDay(h, 1, 'payableDays'); await flush(h)
+  assert.equal(h.saves.length, 1); assert.equal(h.saves[0][2][0].payableDays, 23)
+  assert.deepEqual(h.saves[0][3], { background: true })
+  assert.equal(h.status(1), 'Saved'); assert.equal(h.loads.length, 1)
+  blurMonthlyDay(h, 1, 'payableDays'); await flush(h); assert.equal(h.saves.length, 1)
+})
+
+test('invalid or blank cells remain editable with an inline error and post only after correction', async () => {
+  const h = monthly(); await h.load()
+  for (const invalid of ['-1', '31', '19.125', 'Infinity', 'letters', '']) {
+    editMonthlyDay(h, 1, 'payableDays', invalid); blurMonthlyDay(h, 1, 'payableDays'); await flush(h)
+    assert.equal(h.saves.length, 0); assert.equal(h.day(1, 'payableDays').props['aria-invalid'], true)
+    assert.equal(h.day(1, 'payableDays').props.value, invalid); assert.equal(h.day(1, 'payableDays').props.disabled, false)
+  }
+  editMonthlyDay(h, 1, 'payableDays', '20.5'); blurMonthlyDay(h, 1, 'payableDays'); await flush(h)
+  assert.equal(h.saves.length, 1); assert.equal(h.table().rows[0].lopDays, 9.5)
+  assert.equal(h.day(1, 'payableDays').props['aria-invalid'], false)
+})
+
+test('failed auto-save keeps the typed days and retries only after the user leaves the cell again', async () => {
+  let attempts = 0
+  const h = monthly(undefined, { save: (...args) => Promise.resolve(++attempts === 1 ? { ok: false, error: 'Synthetic save unavailable' } : { ok: true, data: args[2] }) }); await h.load()
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays'); await flush(h)
+  assert.equal(h.status(1), 'Not saved'); assert.match(h.cellText(1, 'payableDays'), /save unavailable/)
+  assert.equal(h.day(1, 'payableDays').props.value, '23'); assert.equal(h.saves.length, 1)
+  await flush(h); assert.equal(h.saves.length, 1)
+  blurMonthlyDay(h, 1, 'payableDays'); await flush(h)
+  assert.equal(h.status(1), 'Saved'); assert.equal(h.saves.length, 2)
+})
+
+test('an unconfirmed save response never marks different persisted days as Saved', async () => {
+  const h = monthly(undefined, { save: () => Promise.resolve({ ok: true, data: [monthlyRow(1, { payableDays: 22 })] }) }); await h.load()
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays'); await flush(h)
+  assert.equal(h.status(1), 'Not saved'); assert.equal(h.day(1, 'payableDays').props.value, '23')
+  assert.equal(h.table().rows[0].payableDays, 30); assert.match(h.cellText(1, 'payableDays'), /did not confirm/)
+})
+
+test('a slow response never overwrites newer typing or saves it before its own blur', async () => {
+  const first = deferred()
+  const h = monthly(undefined, { save: (...args) => args[2][0].payableDays === 23 ? first.promise : Promise.resolve({ ok: true, data: args[2] }) }); await h.load()
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays')
+  assert.equal(h.day(1, 'payableDays').props.disabled, false)
+  editMonthlyDay(h, 1, 'payableDays', '2'); editMonthlyDay(h, 1, 'payableDays', '24')
+  first.resolve({ ok: true, data: h.saves[0][2] }); await flush(h)
+  assert.equal(h.day(1, 'payableDays').props.value, '24'); assert.equal(h.saves.length, 1)
+  assert.equal(h.table().rows[0].payableDays, 23); assert.equal(h.status(1), 'Unsaved changes')
+  blurMonthlyDay(h, 1, 'payableDays'); await flush(h)
+  assert.equal(h.saves.length, 2); assert.equal(h.table().rows[0].payableDays, 24); assert.equal(h.status(1), 'Saved')
+})
+
+test('quick repeated edits serialize writes and discard queued values superseded while focused', async () => {
+  const first = deferred(), second = deferred()
+  const h = monthly(undefined, { save: () => h.saves.length === 1 ? first.promise : second.promise }); await h.load()
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays')
+  editMonthlyDay(h, 1, 'payableDays', '24'); blurMonthlyDay(h, 1, 'payableDays')
+  editMonthlyDay(h, 1, 'payableDays', '25'); assert.equal(h.saves.length, 1)
+  blurMonthlyDay(h, 1, 'payableDays'); assert.equal(h.saves.length, 1)
+  first.resolve({ ok: true, data: h.saves[0][2] }); await flush(h)
+  assert.deepEqual(h.saves.map(call => call[2][0].payableDays), [23, 25])
+  assert.equal(h.day(1, 'payableDays').props.value, '25')
+  second.resolve({ ok: true, data: h.saves[1][2] }); await flush(h)
+  assert.equal(h.status(1), 'Saved'); assert.equal(h.table().rows[0].payableDays, 25)
+})
+
+test('returning to the original days while a different value is saving queues the intended correction', async () => {
+  const first = deferred()
+  const h = monthly(undefined, { save: (...args) => args[2][0].payableDays === 23 ? first.promise : Promise.resolve({ ok: true, data: args[2] }) }); await h.load()
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays')
+  editMonthlyDay(h, 1, 'payableDays', '30'); blurMonthlyDay(h, 1, 'payableDays')
+  first.resolve({ ok: true, data: h.saves[0][2] }); await flush(h)
+  assert.deepEqual(h.saves.map(call => call[2][0].payableDays), [23, 30])
+  assert.equal(h.table().rows[0].payableDays, 30); assert.equal(h.status(1), 'Saved')
+})
+
+test('per-cell save applies only its employee even when the server returns the whole client cohort', async () => {
+  const first = deferred(), h = monthly([row(1), row(2)], { save: (...args) => args[2][0].employeeId === 1 ? first.promise : Promise.resolve({ ok: true, data: args[2] }) })
+  await h.load([monthlyRow(1), monthlyRow(2)])
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays')
+  editMonthlyDay(h, 2, 'payableDays', '17')
+  first.resolve({ ok: true, data: [h.saves[0][2][0], monthlyRow(2, { payableDays: 0 }), monthlyRow(999)] }); await flush(h)
+  assert.equal(h.day(2, 'payableDays').props.value, '17'); assert.equal(h.table().rows[1].payableDays, 30)
+  assert.deepEqual(h.table().rows.map(row => row.employeeId), [1, 2]); assert.equal(h.saves.length, 1)
+  blurMonthlyDay(h, 2, 'payableDays'); await flush(h)
+  assert.deepEqual(h.saves.map(call => call[2].map(row => row.employeeId)), [[1], [2]])
+  assert.equal(h.table().rows[1].payableDays, 17)
+})
+
+test('changing client cancels queued cell writes and ignores the prior in-flight response', async () => {
+  const first = deferred(), h = monthly([row(1), row(2)], { save: () => first.promise })
+  await h.load([monthlyRow(1), monthlyRow(2)])
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays')
+  editMonthlyDay(h, 2, 'payableDays', '17'); blurMonthlyDay(h, 2, 'payableDays')
+  assert.equal(h.saves.length, 1)
+  h.render({ clientId: 8, metadata: [] }); h.loads.at(-1).resolve({ ok: true, data: [] }); await flush(h)
+  first.resolve({ ok: true, data: h.saves[0][2] }); await flush(h)
+  assert.equal(h.saves.length, 1); assert.deepEqual(h.table().rows, []); assert.deepEqual(h.messages, [])
+})
+
+test('returning to the same client cannot reuse a previous visit save response or event handler', async () => {
+  const first = deferred(), meta = [row(1)]
+  const h = monthly(meta, { save: (...args) => args[2][0].payableDays === 23 ? first.promise : Promise.resolve({ ok: true, data: args[2] }) }); await h.load()
+  const staleCell = h.day(1, 'payableDays').props
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays')
+  h.render({ clientId: 8, metadata: [] }); await h.load([])
+  h.render({ clientId: 7, metadata: meta }); await h.load()
+  editMonthlyDay(h, 1, 'payableDays', '24')
+  staleCell.onChange({ target: { value: '2' } }); staleCell.onBlur(); h.render()
+  first.resolve({ ok: true, data: h.saves[0][2] }); await flush(h)
+  assert.equal(h.day(1, 'payableDays').props.value, '24'); assert.equal(h.status(1), 'Unsaved changes')
+  assert.equal(h.table().rows[0].payableDays, 30); assert.equal(h.saves.length, 1)
+  blurMonthlyDay(h, 1, 'payableDays'); await flush(h)
+  assert.equal(h.table().rows[0].payableDays, 24); assert.equal(h.saves.length, 2)
+})
+
+test('a failed older request does not leave a newer queued correction showing an old failure', async () => {
+  const first = deferred(), second = deferred(), h = monthly(undefined, { save: () => h.saves.length === 1 ? first.promise : second.promise }); await h.load()
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays')
+  editMonthlyDay(h, 1, 'payableDays', '24'); blurMonthlyDay(h, 1, 'payableDays')
+  first.resolve({ ok: false, error: 'Earlier save rejected' }); await flush(h)
+  assert.equal(h.saves.length, 2); assert.equal(h.status(1), 'Saving…')
+  assert.equal(h.day(1, 'payableDays').props['aria-invalid'], false)
+  second.resolve({ ok: true, data: h.saves[1][2] }); await flush(h)
+  assert.equal(h.status(1), 'Saved'); assert.equal(h.table().rows[0].payableDays, 24)
+})
+
+test('reverting an employee queued behind another employee removes the obsolete queued write', async () => {
+  const first = deferred(), h = monthly([row(1), row(2)], { save: () => first.promise }); await h.load([monthlyRow(1), monthlyRow(2)])
+  editMonthlyDay(h, 1, 'payableDays', '23'); blurMonthlyDay(h, 1, 'payableDays')
+  editMonthlyDay(h, 2, 'payableDays', '17'); blurMonthlyDay(h, 2, 'payableDays')
+  editMonthlyDay(h, 2, 'payableDays', '30'); blurMonthlyDay(h, 2, 'payableDays')
+  first.resolve({ ok: true, data: h.saves[0][2] }); await flush(h)
+  assert.equal(h.saves.length, 1); assert.equal(h.table().rows[1].payableDays, 30)
+})
+
+test('Enter leaves the number input and commits the final value once', async () => {
+  const h = monthly(); await h.load()
+  editMonthlyDay(h, 1, 'payableDays', '23')
+  let prevented = 0, blurred = 0
+  h.day(1, 'payableDays').props.onKeyDown({ key: 'Enter', preventDefault() { prevented++ }, currentTarget: { blur() { blurred++; h.day(1, 'payableDays').props.onBlur() } } })
+  await flush(h)
+  assert.equal(prevented, 1); assert.equal(blurred, 1); assert.equal(h.saves.length, 1); assert.equal(h.saves[0][2][0].payableDays, 23)
+})
+
+test('background attendance transport uses the existing endpoint without a page loader or toast', async () => {
+  const calls = [], service = {}
+  new Function('exports', 'require', compile('../src/services/leaveAttendanceService.ts'))(service, name => {
+    assert.equal(name, './apiClient')
+    return { postJson: (...args) => { calls.push(args); return Promise.resolve({ ok: true, data: args[1].rows }) } }
+  })
+  await service.saveMonthlyAttendance(7, '2026-09', [monthlyRow(1)], { background: true })
+  await service.saveMonthlyAttendance(7, '2026-09', [monthlyRow(1)])
+  assert.equal(calls[0][0], '/api/leave-attendance/attendance/monthly')
+  assert.equal(calls[0][3].loader, false); assert.equal(calls[0][3].toast, false)
+  assert.equal(calls[1][3].loader, undefined); assert.equal(calls[1][3].toast, undefined)
 })

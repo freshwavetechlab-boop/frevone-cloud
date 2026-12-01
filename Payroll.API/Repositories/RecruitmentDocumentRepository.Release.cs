@@ -174,9 +174,16 @@ ON DUPLICATE KEY UPDATE FileName=VALUES(FileName),ContentType=VALUES(ContentType
         IssueAccess(user, clientId); ValidateIds(request.Ids);
         if (request.Revisions is { Count: > 200 }) throw new InvalidOperationException("Select fewer rows to release.");
         await using var db = Db(); await db.OpenAsync(); await EnsureAsync(db);
-        var allowed = await RecruitmentAccessScope.WorkLocationsAsync(db, user, clientId);
         await using var tx = await db.BeginTransactionAsync();
         await db.ExecuteScalarAsync<int>("SELECT Id FROM clients WHERE Id=@ClientId AND IsActive=TRUE FOR UPDATE",new {ClientId=clientId},tx);
+        var results = await ReleaseDocumentsInTransactionAsync(db, tx, clientId, request, user);
+        await tx.CommitAsync();
+        return results;
+    }
+    private async Task<List<ReleasedDocument>> ReleaseDocumentsInTransactionAsync(MySqlConnection db, MySqlTransaction tx, int clientId, RecruitmentRosterReleaseSelection request, AuthUser user)
+    {
+        IssueAccess(user, clientId); ValidateIds(request.Ids);
+        var allowed = await RecruitmentAccessScope.WorkLocationsAsync(db, user, clientId, tx);
         var rows = (await db.QueryAsync<RecruitmentDocumentRosterRow>("""
 SELECT r.*,CAST(r.ValuesJson AS CHAR) ValuesJson,c.CandidateCode,TRIM(CONCAT(c.FirstName,' ',c.LastName)) CandidateName,c.Email,c.Phone,COALESCE(r.EmployeeId,c.EmployeeId) EmployeeId
 FROM recruitment_document_roster r JOIN recruitment_candidates c ON c.Id=r.CandidateId AND c.ClientId=r.ClientId AND c.ProfileStatus<>'Archived'
@@ -224,7 +231,7 @@ VALUES(@Id,@ClientId,@OfferNumber,@RevisionKey,@TemplateHash,@InputsHash,@Locati
             size += receipt.Bytes.Length; if (size > 32 * 1024 * 1024) throw new InvalidOperationException("Release fewer letters at a time (32 MB limit).");
             results.Add(new(row.Id, receipt.Bytes, receipt.FileName, client.Name));
         }
-        await tx.CommitAsync(); return results;
+        return results;
     }
     private static void PrepareReleaseValues(RecruitmentDocumentRosterRow row,Dictionary<string,string> values,string clientName,string organizationName,string offerNumber)
     {

@@ -3,6 +3,7 @@ using System.Globalization;
 using Dapper;
 using Payroll.API.Models;
 using Payroll.API.Services;
+using MySqlConnector;
 
 namespace Payroll.API.Repositories;
 
@@ -20,6 +21,14 @@ public sealed partial class RecruitmentDocumentRepository
         await db.OpenAsync();
         await db.ExecuteAsync("SET TRANSACTION READ ONLY");
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.RepeatableRead);
+        var result = await PreflightReleaseInTransactionAsync(db, tx, clientId, request, user);
+        await tx.CommitAsync();
+        return result;
+    }
+
+    private async Task<RecruitmentRosterReleasePreflight> PreflightReleaseInTransactionAsync(MySqlConnection db, MySqlTransaction tx, int clientId, RecruitmentRosterReleaseSelection request, AuthUser user)
+    {
+        IssueAccess(user, clientId); ValidateIds(request.Ids);
         var allowed = await RecruitmentAccessScope.WorkLocationsAsync(db, user, clientId, tx);
         var rows = (await db.QueryAsync<RecruitmentDocumentRosterRow>("""
 SELECT r.*,CAST(r.ValuesJson AS CHAR) ValuesJson,c.CandidateCode,TRIM(CONCAT(c.FirstName,' ',c.LastName)) CandidateName,c.Email,c.Phone,COALESCE(r.EmployeeId,c.EmployeeId) EmployeeId
@@ -84,7 +93,6 @@ WHERE r.ClientId=@ClientId AND r.Id IN @Ids ORDER BY r.Id
             { check.Issues.Add(error.Message); }
         }
         if (bytes > 32 * 1024 * 1024) result.Issues.Add("Release fewer letters at a time (32 MB limit).");
-        await tx.CommitAsync();
         return result;
     }
 }

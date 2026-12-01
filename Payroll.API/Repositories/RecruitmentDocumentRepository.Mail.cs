@@ -50,7 +50,7 @@ VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - 
         await using var db=Db();await db.OpenAsync();await EnsureAsync(db);
         await using var tx=await db.BeginTransactionAsync();
         await db.ExecuteScalarAsync<int>("SELECT Id FROM clients WHERE Id=@Id AND IsActive=TRUE FOR UPDATE",new{Id=clientId},tx);
-        return await ReviewOfferMailAsync(db,tx,clientId,request,user);
+        return await ReviewReleaseAndEmailAsync(db,tx,clientId,request,user);
     }
 
     public async Task<RecruitmentOfferMailJob> SubmitOfferMailAsync(int clientId,RecruitmentOfferMailRequest request,AuthUser user)
@@ -60,12 +60,16 @@ VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - 
         if(!Guid.TryParse(request.RequestId,out var requestId)) throw new InvalidOperationException("Supply a unique request ID for this send action.");
         if(request.ReleaseIds is null || request.ReleaseIds.Count!=request.Ids.Count || request.Ids.Any(id=>!request.ReleaseIds.ContainsKey(id.ToString())))
             throw new InvalidOperationException("Review the selected released letters before sending.");
+        if(request.ReleaseBeforeSend && (request.Revisions is null || request.Revisions.Count!=request.Ids.Count || request.Ids.Any(id=>!request.Revisions.ContainsKey(id.ToString()))))
+            throw new InvalidOperationException("Review the current offer details before releasing and emailing.");
         if(request.DocumentRequests is null || request.DocumentRequests.Any(document=>document is null))
             throw new InvalidOperationException("Select the documents to request before sending offer letters.");
         if(documentCollections is not null)
             await documentCollections.ValidateSelectionsAsync(clientId,request.DocumentRequests,user);
         var id=requestId.ToString("N");
-        var fingerprint=Hash(JsonSerializer.Serialize(new{ClientId=clientId,Ids=request.Ids.Order().ToArray(),request.RetryFailed,ReleaseIds=request.ReleaseIds.OrderBy(pair=>pair.Key).ToArray(),DocumentRequests=request.DocumentRequests?.OrderBy(document=>document.FieldConfigurationId).ToArray(),Compose=compose},Json));
+        var fingerprint=request.ReleaseBeforeSend
+            ?Hash(JsonSerializer.Serialize(new{ClientId=clientId,Ids=request.Ids.Order().ToArray(),request.RetryFailed,ReleaseIds=request.ReleaseIds.OrderBy(pair=>pair.Key).ToArray(),DocumentRequests=request.DocumentRequests?.OrderBy(document=>document.FieldConfigurationId).ToArray(),Compose=compose,request.ReleaseBeforeSend,request.ApplySignature,Revisions=request.Revisions!.OrderBy(pair=>pair.Key).ToArray()},Json))
+            :Hash(JsonSerializer.Serialize(new{ClientId=clientId,Ids=request.Ids.Order().ToArray(),request.RetryFailed,ReleaseIds=request.ReleaseIds.OrderBy(pair=>pair.Key).ToArray(),DocumentRequests=request.DocumentRequests?.OrderBy(document=>document.FieldConfigurationId).ToArray(),Compose=compose},Json));
         await using var db=Db();await db.OpenAsync();await EnsureAsync(db);
         await CommunicationRepository.EnsureRecruitmentMailSchemaAsync(db);
         if(documentCollections is not null) await RecruitmentDocumentCollectionRepository.EnsureSchemaAsync(db);
@@ -80,9 +84,25 @@ VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - 
             await RequireMailLocationsAsync(db,clientId,restored,user,tx);
             return await BuildStoredMailJobAsync(db,previous,tx);
         }
-        var items=await ReviewOfferMailAsync(db,tx,clientId,request,user);
+        var items=await ReviewReleaseAndEmailAsync(db,tx,clientId,request,user);
+        if(request.ReleaseBeforeSend)
+        {
+            foreach(var item in items.Where(item=>item.Status=="Ready"))
+                if(item.ReleaseId.GetValueOrDefault()!=request.ReleaseIds[item.RosterId.ToString()] || item.Revision!=request.Revisions![item.RosterId.ToString()])
+                    throw new InvalidOperationException("An offer changed after review. Refresh the email preview before sending.");
+            if(items.Any(item=>item.Status is not("Ready" or "Skipped")))
+                throw new InvalidOperationException("One or more offers need attention. Refresh the email preview and review the listed details before sending.");
+            var releaseIds=items.Where(item=>item.Status=="Ready"&&item.NeedsRelease).Select(item=>item.RosterId).ToList();
+            if(releaseIds.Count>0)
+            {
+                await ReleaseDocumentsInTransactionAsync(db,tx,clientId,new(){Ids=releaseIds,ApplySignature=request.ApplySignature,Revisions=request.Revisions},user);
+                items=await ReviewOfferMailAsync(db,tx,clientId,request,user);
+                if(items.Any(item=>item.Status is not("Ready" or "Skipped")))
+                    throw new InvalidOperationException("The current offer could not be released for email. Refresh and review its details before sending.");
+            }
+        }
         var attachmentIds=items.Any(item=>item.Status=="Ready")?await CommunicationRepository.ResolveOfferDraftAttachmentsAsync(db,tx,compose.DraftId,clientId,user.Id):[];
-        if(items.Any(item=>item.ReleaseId.GetValueOrDefault()!=request.ReleaseIds[item.RosterId.ToString()]))
+        if(!request.ReleaseBeforeSend && items.Any(item=>item.ReleaseId.GetValueOrDefault()!=request.ReleaseIds[item.RosterId.ToString()]))
             throw new InvalidOperationException("A released letter changed after review. Refresh the email preview before sending.");
         NotificationTemplate? template=null;
         if(items.Any(item=>item.Status=="Ready"))
@@ -150,30 +170,21 @@ WHERE r.ClientId=@ClientId AND r.Id IN @Ids ORDER BY r.Id
         var items=new List<RecruitmentOfferMailItem>();
         foreach(var row in rows)
         {
-            var item=new RecruitmentOfferMailItem{RosterId=row.Id,WorkLocationId=row.WorkLocationId,CandidateCode=row.CandidateCode,CandidateName=row.CandidateName,Email=row.Email};items.Add(item);
-            var release=await db.QueryFirstOrDefaultAsync<RosterMailRelease>("SELECT Id ReleaseId,RosterId,InputsHash,TemplateHash,LocationHash FROM recruitment_document_roster_releases WHERE RosterId=@Id AND ClientId=@ClientId ORDER BY ReleasedAt DESC,Id DESC LIMIT 1",new{row.Id,ClientId=clientId},tx);
+            var item=new RecruitmentOfferMailItem{RosterId=row.Id,WorkLocationId=row.WorkLocationId,CandidateCode=row.CandidateCode,CandidateName=row.CandidateName,Email=row.Email,Revision=RowRevision(row.ValuesJson,row.WorkLocationId)};items.Add(item);
+            var release=await db.QueryFirstOrDefaultAsync<RosterMailRelease>("SELECT Id ReleaseId,RosterId,InputsHash,TemplateHash,LocationHash,SignatureHash FROM recruitment_document_roster_releases WHERE RosterId=@Id AND ClientId=@ClientId ORDER BY ReleasedAt DESC,Id DESC LIMIT 1",new{row.Id,ClientId=clientId},tx);
             item.ReleaseId=release?.ReleaseId;
+            item.ReleasedSignatureHash=release?.SignatureHash??"";
+            if(!ExcelPayslipRepository.TryEmail(row.Email,out var recipient))
+            {item.Status="Missing email";item.Message="Add one valid candidate email address before emailing the offer.";continue;}
+            item.Email=recipient;
+            var previous=release is null?null:await PreviousRosterMailAsync(db,tx,clientId,OfferDeliveryKey(release.ReleaseId,recipient));
+            if(ApplyPreviousRosterMail(item,previous,request.RetryFailed))continue;
             var location=locations.FirstOrDefault(location=>location.Id==row.WorkLocationId);
             var template=await db.QuerySingleOrDefaultAsync<RecruitmentTemplate>("SELECT * FROM recruitment_templates WHERE Id=@Id AND ClientId IN (0,@ClientId) AND IsActive=TRUE",new{Id=row.TemplateId,ClientId=clientId},tx);
             var values=ReadValues(row.ValuesJson);if(location is not null)ApplyLocationValues(values,location);
             PrepareReleaseValues(row,values,clientName,organizationName,row.OfferNumber);
             if(release is null || location is null || row.ProfileStatus=="Archived" || template is null || Hash(SerializeValues(values))!=release.InputsHash || Hash(template.BodyTemplate)!=release.TemplateHash || Hash(JsonSerializer.Serialize(location,Json))!=release.LocationHash)
             {item.Status="Not released";item.Message="Release the current offer details before emailing. Draft or outdated PDFs are not sent.";continue;}
-            if(!ExcelPayslipRepository.TryEmail(row.Email,out var recipient))
-            {item.Status="Missing email";item.Message="Add one valid candidate email address, then release the updated letter before sending.";continue;}
-            item.Email=recipient;
-            var previous=await db.QueryFirstOrDefaultAsync<RosterMailQueue>("""
-SELECT q.*,(SELECT MAX(l.CreatedAt) FROM notification_logs l WHERE l.QueueId=q.Id AND l.Status='Sent') LastSentAt
-FROM recruitment_document_mail_deliveries d LEFT JOIN notification_queue q ON q.Id=d.QueueId AND q.ClientId=d.ClientId
-WHERE d.ClientId=@ClientId AND d.DeliveryKey=@Key ORDER BY d.Id DESC LIMIT 1
-""",new{ClientId=clientId,Key=OfferDeliveryKey(release.ReleaseId,recipient)},tx);
-            if(previous is not null)
-            {
-                if(previous.SentAt.HasValue || previous.LastSentAt.HasValue || previous.Status=="Sent" || IsOfferPending(previous.Status))
-                {item.Status="Skipped";item.Message="This released letter is already sent or queued to this recipient. No duplicate email will be sent.";continue;}
-                if(previous.Status!="Failed" || !request.RetryFailed)
-                {item.Status=previous.Status=="Failed"?"Failed":"Unknown";item.Message=previous.Status=="Failed"?"Previous delivery failed. Use Retry failed after reviewing the recipient.":"Previous delivery cannot be verified; review its notification log before retrying.";continue;}
-            }
             item.Status="Ready";item.Message="Ready to email the saved released PDF.";
         }
         return items;
@@ -268,7 +279,7 @@ WHERE d.ClientId=@ClientId AND d.DeliveryKey=@Key ORDER BY d.Id DESC LIMIT 1
     }
     private sealed class RosterMailRelease
     {
-        public long ReleaseId{get;set;}public long RosterId{get;set;}public string InputsHash{get;set;}="";public string TemplateHash{get;set;}="";public string LocationHash{get;set;}="";public string PdfHash{get;set;}="";public string FileName{get;set;}="";public string OfferNumber{get;set;}="";
+        public long ReleaseId{get;set;}public long RosterId{get;set;}public string InputsHash{get;set;}="";public string TemplateHash{get;set;}="";public string LocationHash{get;set;}="";public string SignatureHash{get;set;}="";public string PdfHash{get;set;}="";public string FileName{get;set;}="";public string OfferNumber{get;set;}="";
     }
-    internal sealed class RosterMailQueue : NotificationQueueItem { public DateTime? LastSentAt{get;set;} }
+    internal class RosterMailQueue : NotificationQueueItem { public DateTime? LastSentAt{get;set;} }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Radio, Select } from 'antd'
+import { CheckCircleOutlined } from '@ant-design/icons'
 import type { Employee } from '../types/payroll'
 import './RegularPayrollEmployeePicker.css'
 
@@ -13,12 +14,15 @@ type Props = {
   disabled?: boolean
   loading?: boolean
   savedRunId?: number | null
+  payrollReadyCount?: number
+  onSelectPayrollReady?: () => void
+  selectingPayrollReady?: boolean
 }
 type SelectionMode = 'one' | 'multiple'
 type EmployeeOption = { value: number; label: string; searchText: string }
 
 /** Uses the eligible policy/location roster supplied by the payroll workspace. */
-export default function RegularPayrollEmployeePicker({ clientId, employees, includedIds, onChange, disabled = false, loading = false, savedRunId }: Props) {
+export default function RegularPayrollEmployeePicker({ clientId, employees, includedIds, onChange, disabled = false, loading = false, savedRunId, payrollReadyCount, onSelectPayrollReady, selectingPayrollReady = false }: Props) {
   const [mode, setMode] = useState<SelectionMode>(includedIds.length > 1 ? 'multiple' : 'one')
   const eligible = useMemo(() => {
     const seen = new Set<number>()
@@ -79,6 +83,10 @@ export default function RegularPayrollEmployeePicker({ clientId, employees, incl
           mode="multiple" maxTagCount="responsive" placeholder="Select one or more employees by name or code" value={selectedIds}
           onChange={values => { if (Array.isArray(values)) emit(values) }} />}
       <div className="regular-employee-picker-actions">
+        {onSelectPayrollReady && <Button size="small" type="primary" icon={<CheckCircleOutlined />} data-testid="regular-select-payroll-ready"
+          loading={selectingPayrollReady} disabled={blocked || !eligibleIds.length} onClick={() => { if (!current.current.blocked && current.current.scope === selectionScope) onSelectPayrollReady() }}>
+          Select payroll-ready employees{payrollReadyCount != null ? ` (${payrollReadyCount})` : ''}
+        </Button>}
         {mode === 'multiple' && <Button size="small" disabled={blocked || !eligibleIds.length} onClick={() => { if (eligibleIds.length) emit(eligibleIds) }}>Select all ({eligibleIds.length})</Button>}
         <Button size="small" disabled={blocked || !includedIds.length} onClick={() => emit([])}>Clear selection</Button>
       </div>
