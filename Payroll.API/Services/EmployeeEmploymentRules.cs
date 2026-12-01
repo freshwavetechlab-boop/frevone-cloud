@@ -35,9 +35,9 @@ AND futureExit.EffectiveFrom>DATE({dateExpression}))";
     internal static string EligibleInMonth(string alias, string monthExpression) =>
         $"({EligibleOn(alias, $"STR_TO_DATE(CONCAT({monthExpression},'-01'),'%Y-%m-%d')", true)} OR EXISTS(SELECT 1 FROM employee_it0000_actions monthRehire WHERE monthRehire.EmployeeId={alias}.Id AND monthRehire.ClientId={alias}.ClientId AND monthRehire.ActionType='Rehire' AND monthRehire.Status IN ('Active','Historical') AND DATE_FORMAT(monthRehire.EffectiveFrom,'%Y-%m')={monthExpression} AND {EligibleOn(alias, "monthRehire.EffectiveFrom", true)}))";
 
-    internal static string EligibleInRange(string alias, string startExpression, string endExpression)
+    internal static string EligibleInRange(string alias, string startExpression, string endExpression, string? effectiveJoiningDate = null)
     {
-        var eligibleStart = $"GREATEST({startExpression},COALESCE(DATE({alias}.DateOfJoining),{startExpression}))";
+        var eligibleStart = $"GREATEST({startExpression},COALESCE({effectiveJoiningDate ?? $"DATE({alias}.DateOfJoining)"},{startExpression}))";
         return $"({startExpression} IS NOT NULL AND {endExpression} IS NOT NULL AND DATEDIFF({endExpression},{startExpression}) BETWEEN 0 AND 30 AND {eligibleStart}<={endExpression} AND ({EligibleOn(alias, eligibleStart, true)} OR EXISTS(SELECT 1 FROM employee_it0000_actions cycleRehire WHERE cycleRehire.EmployeeId={alias}.Id AND cycleRehire.ClientId={alias}.ClientId AND cycleRehire.ActionType='Rehire' AND cycleRehire.Status IN ('Active','Historical') AND cycleRehire.EffectiveFrom BETWEEN {eligibleStart} AND {endExpression} AND {EligibleOn(alias, "cycleRehire.EffectiveFrom", true)})))";
     }
 
@@ -56,10 +56,11 @@ AND futureExit.EffectiveFrom>DATE({dateExpression}))";
             $"DATE_ADD({month},INTERVAL (LEAST({endDay},DAY(LAST_DAY({month})))-1) DAY)");
     }
 
-    internal static string EligibleInPolicyCycle(string alias, string monthExpression)
+    internal static string EligibleInPolicyCycle(string alias, string monthExpression, bool includeBeforeJoiningDate = false)
     {
         var range = PolicyCycleSql(alias, monthExpression);
-        return EligibleInRange(alias, range.Start, range.End);
+        var joining = AttendanceJoiningDateOverride.EffectiveJoiningSql(alias, monthExpression, range.Start, includeBeforeJoiningDate);
+        return EligibleInRange(alias, range.Start, range.End, joining);
     }
 
     internal static DateTime InactiveFrom(string lastWorkingDate) => DateTime.TryParseExact(lastWorkingDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) && date.Year is >= 1900 and < 9999

@@ -10,6 +10,25 @@ public partial class SettingsRepository(IConfiguration configuration)
     public async Task<string> GetAsync() { await using var db = Connection(); await db.OpenAsync(); return await PayrollDataTableStore.GetSetupJsonAsync(db); }
     public async Task SaveAsync(string json) { await using var db = Connection(); await db.OpenAsync(); await PayrollDataTableStore.SaveSetupJsonAsync(db, json); }
 
+    // Employee amount editing needs only this client's templates and their component masters.
+    public async Task<string> GetEmployeeSalaryInputSetupAsync(int clientId)
+    {
+        var current = JsonNode.Parse(await GetAsync())?.AsObject() ?? new JsonObject();
+        var scoped = ProjectSelectedClientSetup(current, clientId);
+        var templates = scoped["salaryStructures"] as JsonArray ?? [];
+        var componentIds = templates.OfType<JsonObject>()
+            .SelectMany(template => (template["lines"] as JsonArray ?? []).OfType<JsonObject>())
+            .Select(line => line["componentId"]?.ToString() ?? "").ToHashSet(StringComparer.Ordinal);
+        var components = (scoped["salaryComponents"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(component => componentIds.Contains(component["id"]?.ToString() ?? ""))
+            .Select(component => component.DeepClone()).ToArray();
+        return new JsonObject
+        {
+            ["salaryStructures"] = templates.DeepClone(),
+            ["salaryComponents"] = new JsonArray(components)
+        }.ToJsonString();
+    }
+
     public async Task<string> GetForClientAsync(int clientId)
     {
         await using var db = Connection();

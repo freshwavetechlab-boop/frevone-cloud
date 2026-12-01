@@ -46,15 +46,16 @@ const emptyLookups: RecruitmentOrchestrationLookups = {
   lookupSources: [], attachmentConfigurations: [], attachmentFieldConfigurations: [], workflows: [], forms: [], positions: [], atsProfiles: [],
 }
 
-export const getRecruitmentOrchestrationLookups = async (clientId = 0, base = internalBase) => {
-  const response = await getJson<RecruitmentOrchestrationLookups>(`${base}/lookups?clientId=${clientId}`, emptyLookups)
-  return {
+export const normalizeRecruitmentOrchestrationLookups = (response: RecruitmentOrchestrationLookups, clientId: number): RecruitmentOrchestrationLookups => ({
+    ...emptyLookups,
     ...response,
-    workflows: (response.workflows ?? []).filter(row => row.isActive && (row.clientId == null || row.clientId === clientId)),
-    attachmentFieldConfigurations: response.attachmentConfigurations ?? [],
-    atsProfiles: (response.atsScoringProfiles ?? []).map(row => ({ id: row.id, profileCode: row.positionCategory || `PROFILE_${row.id}`, profileName: row.profileName, isActive: row.isActive })),
-  }
-}
+    workflows: (response.workflows ?? []).filter(row => row.isActive && (!row.clientId || row.clientId === clientId)),
+    attachmentFieldConfigurations: response.attachmentFieldConfigurations ?? response.attachmentConfigurations ?? [],
+    atsProfiles: response.atsProfiles ?? (response.atsScoringProfiles ?? []).map(row => ({ id: row.id, profileCode: row.positionCategory || `PROFILE_${row.id}`, profileName: row.profileName, isActive: row.isActive })),
+  })
+
+export const getRecruitmentOrchestrationLookups = async (clientId = 0, base = internalBase) =>
+  normalizeRecruitmentOrchestrationLookups(await getJson<RecruitmentOrchestrationLookups>(`${base}/lookups?clientId=${clientId}`, emptyLookups), clientId)
 
 export const getRecruitmentForms = (clientId = 0, base = internalBase) =>
   getJson<DynamicFormDefinition[]>(`${base}/forms${clientId || base !== internalBase ? `?clientId=${clientId}` : ''}`, [])

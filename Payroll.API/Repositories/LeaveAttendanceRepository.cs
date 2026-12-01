@@ -840,7 +840,7 @@ WHERE b.client_id=@ClientId
         };
     }
 
-    public async Task<IEnumerable<EmployeeMonthlyAttendance>> GetMonthlyAttendanceAsync(int clientId, string month, int? workLocationId = null, int? reportingManagerUserId = null)
+    public async Task<IEnumerable<EmployeeMonthlyAttendance>> GetMonthlyAttendanceAsync(int clientId, string month, int? workLocationId = null, int? reportingManagerUserId = null, bool includeBeforeJoiningDate = false)
     {
         if (!IsValidMonth(month)) return [];
         await using var connection = CreateConnection();
@@ -870,21 +870,22 @@ LEFT JOIN (
     GROUP BY age.employee_id
 ) employee_group ON employee_group.employee_id=e.Id
 LEFT JOIN attendance_groups g ON g.id=employee_group.group_id
-WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@Month") + @"
+WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@Month", includeBeforeJoiningDate) + @"
   AND (@ReportingManagerUserId IS NULL OR e.ReportingManagerUserId=@ReportingManagerUserId)
   AND (@WorkLocationId <= 0 OR e.WorkLocationId=@WorkLocationId)
 ORDER BY e.FirstName, e.LastName, e.EmployeeCode;", new { ClientId = clientId, Month = month, WorkLocationId = locationId, ReportingManagerUserId = reportingManagerUserId });
     }
 
-    public async Task<(IEnumerable<EmployeeMonthlyAttendance>? Rows, string? Error)> SaveMonthlyAttendanceAsync(SaveMonthlyAttendanceRequest request)
+    public async Task<(IEnumerable<EmployeeMonthlyAttendance>? Rows, string? Error)> SaveMonthlyAttendanceAsync(SaveMonthlyAttendanceRequest request, int actorId = 0)
     {
         var error = ValidateMonthlyAttendance(request);
         if (error is not null) return (null, error);
+        if (request.AllowBeforeJoiningDate && actorId <= 0) return (null, "Sign in again before confirming attendance before the recorded joining date.");
         await using var connection = CreateConnection();
         await connection.OpenAsync();
-        var employmentError = await EmployeeAttendanceEligibility.ValidateMonthlyWithOptionalPresenceAsync(connection, null, request.ClientId, request.Month, request.Rows.Select(row => (row.EmployeeId, row.PresentDays, row.PayableDays)));
+        var employmentError = await EmployeeAttendanceEligibility.ValidateMonthlyWithOptionalPresenceAsync(connection, null, request.ClientId, request.Month, request.Rows.Select(row => (row.EmployeeId, row.PresentDays, row.PayableDays)), allowBeforeJoiningDate: request.AllowBeforeJoiningDate);
         if (employmentError is not null) return (null, employmentError);
-        var validEmployeeIds = (await connection.QueryAsync<int>("SELECT e.Id FROM employees e WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@Month"), new { request.ClientId, request.Month })).ToHashSet();
+        var validEmployeeIds = (await connection.QueryAsync<int>("SELECT e.Id FROM employees e WHERE e.ClientId=@ClientId AND " + EmployeeEmploymentRules.EligibleInPolicyCycle("e", "@Month", request.AllowBeforeJoiningDate), new { request.ClientId, request.Month })).ToHashSet();
         var rows = request.Rows.Where(row => validEmployeeIds.Contains(row.EmployeeId)).Select(row =>
         {
             var working = Math.Max(0, row.WorkingDays);
@@ -914,10 +915,12 @@ OR EXISTS(SELECT 1 FROM employee_payroll_location_assignments WHERE client_id=@C
 AND status='Active' AND configuration_effective_from<=LAST_DAY(CONCAT(@Month,'-01')))",
                 new { request.ClientId, request.Month, Ids = legacyEmployeeIds }, transaction) != 0)
             return (null, "Use Policy + Location attendance for these employees. Their location wages and monthly totals must stay together.");
-        employmentError = await EmployeeAttendanceEligibility.ValidateMonthlyAsync(connection, transaction, request.ClientId, request.Month, rows.Select(row => (row.EmployeeId, row.PresentDays, row.PayableDays)));
+        employmentError = await EmployeeAttendanceEligibility.ValidateMonthlyAsync(connection, transaction, request.ClientId, request.Month, rows.Select(row => (row.EmployeeId, row.PresentDays, row.PayableDays)), allowBeforeJoiningDate: request.AllowBeforeJoiningDate);
         if (employmentError is not null) return (null, employmentError);
         var lockedError = await WeeklyOffAttendanceService.ValidateMonthlyChangesAsync(connection, transaction, request.ClientId, rows.Select(row => row.EmployeeId).Distinct().ToArray(), request.Month);
         if (lockedError is not null) return (null, lockedError);
+        if (request.AllowBeforeJoiningDate)
+            await AttendanceJoiningDateOverride.SaveAsync(connection, transaction, request.ClientId, request.Month, rows.Select(row => row.EmployeeId), actorId);
         await connection.ExecuteAsync(@"INSERT INTO employee_monthly_attendance (client_id, employee_id, attendance_month, working_days, present_days, payable_days, lop_days, source_type, remarks)
 VALUES (@ClientId, @EmployeeId, @Month, @WorkingDays, @PresentDays, @PayableDays, @LopDays, 'Monthly', @Remarks)
 ON DUPLICATE KEY UPDATE working_days=VALUES(working_days), present_days=VALUES(present_days), payable_days=VALUES(payable_days), lop_days=VALUES(lop_days), source_type='Monthly', remarks=VALUES(remarks);", rows, transaction);

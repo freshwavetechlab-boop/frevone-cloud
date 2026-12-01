@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Alert, Button, Drawer, Input, Space, Tag } from 'antd'
+import { Alert, Button, Checkbox, Drawer, Input, Space, Tag } from 'antd'
 import { CalendarOutlined, CloseOutlined, DownloadOutlined, EnvironmentOutlined, ReloadOutlined, SaveOutlined, UndoOutlined, UploadOutlined } from '@ant-design/icons'
 import DataTable from './DataTable'
 import AttendanceApprovalNotice from './AttendanceApprovalNotice'
@@ -20,7 +20,7 @@ type Props = { clientId: number; reviewMonth?: string; onReviewMonthChange?: (mo
 type DayField = 'workingDays' | 'presentDays' | 'payableDays'
 type Inputs = Record<DayField, string>
 type CellSaveState = { status: 'editing' | 'saving' | 'saved' | 'error'; field?: DayField; message?: string }
-type CellSaveJob = { scope: string; generation: number; clientId: number; month: string; row: EmployeeMonthlyAttendance; version: number; field: DayField }
+type CellSaveJob = { scope: string; generation: number; clientId: number; month: string; row: EmployeeMonthlyAttendance; version: number; field: DayField; allowBeforeJoiningDate: boolean }
 
 export default function MonthlyAttendanceInputs(p: Props) {
   const [month, setMonth] = useState(p.reviewMonth || new Date().toISOString().slice(0, 7))
@@ -30,6 +30,8 @@ export default function MonthlyAttendanceInputs(p: Props) {
   const [uploading, setUploading] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [autoSaving, setAutoSaving] = useState(false), [cellSaves, setCellSaves] = useState<Record<number, CellSaveState>>({})
+  const [allowBeforeJoiningDate, setAllowBeforeJoiningDate] = useState(false)
+  const earlierJoining = useRef(false)
   const rowValues = useRef(rows), editValues = useRef(edits)
   rowValues.current = rows; editValues.current = edits
   const editVersions = useRef<Record<number, number>>({})
@@ -60,6 +62,7 @@ export default function MonthlyAttendanceInputs(p: Props) {
   useEffect(() => {
     const requested = scope, id = ++sequence.current
     activeScope.current = requested
+    earlierJoining.current = false; setAllowBeforeJoiningDate(false)
     cellQueue.current.clear(); editVersions.current = {}; rowValues.current = []
     setLoading(true); setRows([]); updateEdits({}); setCellSaves({}); setDraft(null); setError(''); setUploading(false); setDownloading(false); updateAutoSaving()
     void getMonthlyAttendanceResult(p.clientId, month, p.navigationLocationId).then(result => {
@@ -102,7 +105,7 @@ export default function MonthlyAttendanceInputs(p: Props) {
         inFlight.current = job; updateAutoSaving()
         if (editVersions.current[employeeId] === job.version) setCellSaves(current => ({ ...current, [employeeId]: { status: 'saving', field: job.field } }))
         try {
-          const result = await saveMonthlyAttendance(job.clientId, job.month, [job.row], { background: true })
+          const result = await saveMonthlyAttendance(job.clientId, job.month, [job.row], { background: true, allowBeforeJoiningDate: job.allowBeforeJoiningDate })
           if (!currentCellJob(job)) continue
           if (!result.ok) throw Error(result.error || 'Save could not be confirmed. Leave this cell again to retry.')
           const saved = result.data.find(row => row.employeeId === employeeId && row.month === job.month && row.workLocationId === job.row.workLocationId)
@@ -137,7 +140,7 @@ export default function MonthlyAttendanceInputs(p: Props) {
         setCellSaves(current => ({ ...current, [employeeId]: { status: 'saved', field } })); updateAutoSaving(); return
       }
     }
-    cellQueue.current.set(employeeId, { scope: cellScope, generation, clientId: p.clientId, month, row: checked.row, version, field })
+    cellQueue.current.set(employeeId, { scope: cellScope, generation, clientId: p.clientId, month, row: checked.row, version, field, allowBeforeJoiningDate: earlierJoining.current })
     setCellSaves(current => ({ ...current, [employeeId]: { status: 'saving', field } })); updateAutoSaving()
     void drainCellSaves()
   }
@@ -146,7 +149,7 @@ export default function MonthlyAttendanceInputs(p: Props) {
     const requested = activeScope.current
     busy.current = true; setSaving(true); setError('')
     try {
-      const result = await saveMonthlyAttendance(p.clientId, month, draft)
+      const result = await saveMonthlyAttendance(p.clientId, month, draft, { allowBeforeJoiningDate: earlierJoining.current })
       if (activeScope.current !== requested) return
       if (!result.ok) throw Error(result.error || 'Save could not be confirmed. Refresh before retrying.')
       const ids = new Set(p.metadata.map(row => row.employeeId))
@@ -216,6 +219,31 @@ export default function MonthlyAttendanceInputs(p: Props) {
     const state = cellSaves[row.employeeId]?.status
     return state === 'saving' ? 'Saving…' : state === 'error' ? 'Not saved' : state === 'editing' ? 'Unsaved changes' : state === 'saved' ? 'Saved' : row.presentDays == null || row.workingDays <= 0 ? 'Pending days' : 'Recorded'
   }
+  const confirmEarlierJoining = async (checked: boolean) => {
+    if (loading || saving || pendingCellSave() || uploading) return
+    earlierJoining.current = checked; setAllowBeforeJoiningDate(checked)
+    if (!checked) return
+    const requested = activeScope.current, generation = sequence.current
+    setLoading(true); setError('')
+    try {
+      const result = await getMonthlyAttendanceResult(p.clientId, month, p.navigationLocationId, true)
+      if (activeScope.current !== requested || sequence.current !== generation) return
+      if (!result.ok) throw Error(result.error || 'Earlier-joining employees could not be loaded. Retry this option.')
+      const ids = new Set(p.metadata.map(row => row.employeeId))
+      const refreshed = result.data.filter(row => ids.has(row.employeeId) && row.month === month)
+      rowValues.current = refreshed; setRows(refreshed)
+    } catch (failure) {
+      if (activeScope.current === requested && sequence.current === generation) {
+        earlierJoining.current = false; setAllowBeforeJoiningDate(false)
+        setError(failure instanceof Error ? failure.message : 'Earlier-joining employees could not be loaded.')
+      }
+    } finally { if (activeScope.current === requested && sequence.current === generation) setLoading(false) }
+  }
+  const joiningDateControl = () => <div style={{ marginBlock: 8 }}>
+    <span onMouseDown={event => event.preventDefault()}><Checkbox checked={allowBeforeJoiningDate} disabled={loading || saving || autoSaving || uploading}
+      onChange={event => { void confirmEarlierJoining(event.target.checked) }}>Allow attendance before recorded joining date</Checkbox></span>
+    <small style={{ display: 'block', color: 'var(--hrms-muted, #756e85)', marginTop: 4 }}>Confirm the employee actually worked earlier. Applies only to saved employee rows in {month}; the recorded joining date stays unchanged.</small>
+  </div>
   const toolbar = <div className="attendance-review-toolbar">
     <AttendancePayrollNavigation headerSlot={p.headerControlsSlot === 'attendance-review-page-controls' ? 'attendance-review-navigation-controls' : undefined} onNavigate={p.onPayrollNavigate} month={month} workLocationId={p.navigationLocationId} employeeIds={rows.map(row => row.employeeId)} busy={saving || autoSaving || uploading} canContinue={!loading && !!rows.length} hasUnsavedChanges={changes.length > 0 || !!draft} />
     <div className="attendance-review-controls">{p.clientControl}<label className="attendance-review-field attendance-review-month"><span><CalendarOutlined /> Payroll month</span><Input type="month" disabled={saving || autoSaving || uploading} value={month} onChange={event => setMonth(event.target.value)} /></label>
@@ -230,6 +258,7 @@ export default function MonthlyAttendanceInputs(p: Props) {
     <AttendanceApprovalNotice clientId={p.clientId} month={month} />
     {p.headerControlsSlot ? <PageHeaderPortal slot={p.headerControlsSlot}>{toolbar}</PageHeaderPortal> : toolbar}
     <div className="attendance-review-readiness"><strong>{rows.length} employees</strong><span>Monthly attendance</span><span className="attendance-review-edit-hint">Leave a cell to save. Present fills Payable; LOP is calculated.</span></div>
+    {joiningDateControl()}
     {error && <Alert type="error" showIcon message={error} />}
     <DataTable rows={rows} fillHeight hideExport loading={loading} getRowId={row => row.employeeId} rowLabel="employees" emptyText={error ? 'Attendance could not be loaded. Review the message above.' : 'No employees belong to this attendance scope.'} columns={[
       { key: 'employeeName', label: 'Employee', width: 220, value: row => `${row.employeeName} ${row.employeeCode}`, render: row => <>{row.employeeName}<small>{row.employeeCode}</small></> },
@@ -243,7 +272,7 @@ export default function MonthlyAttendanceInputs(p: Props) {
     ]} />
     <Drawer title="Review monthly attendance" open={!!draft} width="min(820px,96vw)" onClose={() => { if (!saving) setDraft(null) }} closable={!saving} maskClosable={!saving}
       footer={<Space><Button icon={<CloseOutlined />} disabled={saving} onClick={() => setDraft(null)}>Close</Button><Button icon={<SaveOutlined />} data-testid="monthly-attendance-apply" type="primary" disabled={!draft || saving} loading={saving} onClick={() => void apply()}>Apply attendance ({draft?.length || 0})</Button></Space>}>
-      <p>{month} · {draft?.length || 0} reviewed employee monthly totals.</p>{error && <Alert type="error" showIcon message={error} />}
+      <p>{month} · {draft?.length || 0} reviewed employee monthly totals.</p>{joiningDateControl()}{error && <Alert type="error" showIcon message={error} />}
       <DataTable rows={draft || []} getRowId={row => row.employeeId} hideExport columns={[{ key: 'employeeName', label: 'Employee' }, { key: 'employeeCode', label: 'Code' }, { key: 'workingDays', label: 'Payroll days' }, { key: 'presentDays', label: 'Present' }, { key: 'payableDays', label: 'Payable' }, { key: 'lopDays', label: 'LOP' }]} />
     </Drawer>
   </section>

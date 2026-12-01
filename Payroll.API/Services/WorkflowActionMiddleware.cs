@@ -18,6 +18,13 @@ public class WorkflowActionMiddleware(RequestDelegate next, ILogger<WorkflowActi
 
     public async Task InvokeAsync(HttpContext context, WorkflowRepository workflows, NotificationRepository notifications)
     {
+        if (context.GetEndpoint()?.Metadata.GetMetadata<PayrollRunRestartWorkflowReset>() is not null)
+        {
+            // Restart closes its approval in the payroll transaction. A generic AfterSuccess
+            // rule must not immediately create a new task or deliver the superseded result.
+            await next(context);
+            return;
+        }
         if (IsCalculationOnlyRequest(context.Request.Method, context.Request.Path.Value)
             || HttpMethods.IsPost(context.Request.Method) && (context.GetEndpoint()?.Metadata.GetMetadata<CalculationOnlyPayrollReview>() is not null
                 || context.GetEndpoint()?.Metadata.GetMetadata<PayrollReferenceMetadataOnly>() is not null

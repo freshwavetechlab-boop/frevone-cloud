@@ -9,7 +9,7 @@ public static class LocationSalaryRules
     public const string ModuleCode = "payroll-location-salary-rules";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly HashSet<string> ReadPermissions = new(StringComparer.OrdinalIgnoreCase)
-        { "settings.manage", "client.settings.manage", "payroll.run", "payroll.approve" };
+        { "settings.manage", "client.settings.manage", "employees.manage", "payroll.run", "payroll.approve" };
 
     public static bool CanRead(AuthUser actor, int clientId) => actor.Id > 0 && actor.IsActive && !actor.MustChangePassword
         && SelectedClientAccess.Allows(actor, clientId) && actor.Permissions.Any(ReadPermissions.Contains);

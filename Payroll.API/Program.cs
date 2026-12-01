@@ -3728,8 +3728,16 @@ SalaryTemplateEndpoints.Map(app, CurrentUser, CanAccessClient);
 LocationSalaryRulesEndpoints.Map(app, CurrentUser, CanAccessClient);
 SalaryComponentEndpoints.Map(app, context => HasPermission(context, "settings.manage") && !SelectedClientAccess.IsSelected(CurrentUser(context)));
 
-app.MapGet("/api/setup", async (SettingsRepository repository, HttpContext context) =>
+app.MapGet("/api/setup", async (SettingsRepository repository, HttpContext context, int? clientId, bool? employeeSalaryInputs) =>
 {
+    if (employeeSalaryInputs == true)
+    {
+        if (clientId is not > 0) return Results.BadRequest(new { error = "Select a client." });
+        var actor = CurrentUser(context);
+        if (!actor.IsActive || actor.MustChangePassword || !HasPermission(context, "employees.manage") || !CanAccessClient(context, clientId.Value))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        return Results.Text(await repository.GetEmployeeSalaryInputSetupAsync(clientId.Value), "application/json");
+    }
     if (HasPermission(context, "settings.manage") && !SelectedClientAccess.IsSelected(CurrentUser(context)))
         return Results.Text(await repository.GetAsync(), "application/json");
     var user = CurrentUser(context);
@@ -4304,8 +4312,10 @@ app.MapDelete("/api/leave-attendance/groups/{id:int}", async (LeaveAttendanceRep
 .WithName("DeleteAttendanceGroup")
 .WithOpenApi();
 
-app.MapGet("/api/leave-attendance/attendance/monthly", async (LeaveAttendanceRepository repository, int clientId, string month, int? workLocationId, HttpContext context) =>
-    clientId <= 0 ? Results.BadRequest(new { error = "Select a client." }) : !(HasAttendanceManagement(context) || WorkspacePermissions.CanReadPayrollAttendance(CurrentUser(context))) || !CanAccessClient(context, clientId) ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(await repository.GetMonthlyAttendanceAsync(clientId, month, workLocationId)))
+app.MapGet("/api/leave-attendance/attendance/monthly", async (LeaveAttendanceRepository repository, int clientId, string month, int? workLocationId, bool? includeBeforeJoiningDate, HttpContext context) =>
+    clientId <= 0 ? Results.BadRequest(new { error = "Select a client." }) : !(HasAttendanceManagement(context) || WorkspacePermissions.CanReadPayrollAttendance(CurrentUser(context))) || !CanAccessClient(context, clientId)
+        || includeBeforeJoiningDate == true && !HasAttendanceManagement(context) ? Results.StatusCode(StatusCodes.Status403Forbidden)
+        : Results.Ok(await repository.GetMonthlyAttendanceAsync(clientId, month, workLocationId, includeBeforeJoiningDate: includeBeforeJoiningDate == true)))
 .WithName("GetMonthlyAttendance")
 .WithOpenApi();
 
@@ -4318,7 +4328,7 @@ app.MapPost("/api/leave-attendance/attendance/monthly", async (LeaveAttendanceRe
 {
     if (!HasAttendanceManagement(context) || !CanAccessClient(context, request.ClientId))
         return Results.StatusCode(StatusCodes.Status403Forbidden);
-    var (rows, error) = await repository.SaveMonthlyAttendanceAsync(request);
+    var (rows, error) = await repository.SaveMonthlyAttendanceAsync(request, CurrentUser(context).Id);
     return rows is null ? Results.BadRequest(new { error }) : Results.Ok(rows);
 })
 .WithName("SaveMonthlyAttendance")
@@ -5432,6 +5442,22 @@ app.MapPost("/api/pay-runs/{id:int}/recall", async (PayRunRepository repository,
 })
 .WithName("RecallPayRun")
 .WithOpenApi();
+
+app.MapPost("/api/pay-runs/{id:int}/restart", async (PayRunRepository repository, int id, HttpContext context) =>
+{
+    if (!HasPermission(context, "payroll.run")) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var existing = await repository.GetAsync(id);
+    if (existing is null) return Results.NotFound(new { error = "Pay run not found." });
+    if (!CanAccessClient(context, existing.ClientId)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var actor = CurrentUser(context);
+    try
+    {
+        var payRun = await repository.RestartAsync(id, existing.ClientId, actor.Id, actor.Email, HasPermission(context, "payroll.approve"));
+        return payRun is null ? Results.NotFound(new { error = "Pay run not found." }) : Results.Ok(payRun);
+    }
+    catch (UnauthorizedAccessException error) { return Results.Json(new { error = error.Message }, statusCode: StatusCodes.Status403Forbidden); }
+    catch (InvalidOperationException error) { return Results.Conflict(new { error = error.Message }); }
+}).WithMetadata(new PayrollRunRestartWorkflowReset()).WithName("RestartPayRun").WithOpenApi();
 
 app.MapPost("/api/pay-runs/{id:int}/payments", async (PayRunRepository repository, int id, RecordPaymentRequest request, HttpContext context) =>
 {

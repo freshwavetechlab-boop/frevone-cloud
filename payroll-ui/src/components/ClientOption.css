@@ -26,4 +26,5 @@
 .client-choice-popup .ant-select-item-option-selected .client-choice-label.has-data { background:#e4f3e9; box-shadow:inset 0 0 0 1px #b6ddc4; }
 .client-choice-popup .ant-select-item-option-selected .client-choice-label.is-empty { background:var(--hrms-panel,#fff); box-shadow:inset 0 0 0 1px var(--hrms-brand,#0b6fad); }
 .client-choice-popup .ant-select-item-option-state { align-self:center; color:#23744f; margin-right:6px; }
-.app-search-select.ant-select-single:has(.client-choice-label) .ant-select-selection-item { display:flex; align-items:center; min-width:0; line-height:normal; }
+.ant-select-single:has(.client-choice-label) .ant-select-selection-item { display:flex; align-items:center; min-width:0; line-height:normal; }
+.ant-select-single .client-choice-label.is-selected-label { width:100%; }

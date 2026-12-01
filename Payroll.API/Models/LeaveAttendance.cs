@@ -206,6 +206,7 @@ public class SaveMonthlyAttendanceRequest
     public int ClientId { get; set; }
     public string Month { get; set; } = string.Empty;
     public List<EmployeeMonthlyAttendance> Rows { get; set; } = [];
+    public bool AllowBeforeJoiningDate { get; set; }
 }
 
 public class EmployeeDailyAttendance

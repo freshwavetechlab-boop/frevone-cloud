@@ -2,7 +2,7 @@ import { clientChoice } from './ClientOption'
 import { usePayrollAgenticPage, usePayrollNativeTool, usePayrollNativeState } from './agentic/PayrollAgenticBridge'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MoreOutlined, RocketOutlined, WarningOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Alert, Button, Checkbox, Dropdown, Select } from 'antd'
+import { Alert, Button, Checkbox, Dropdown, Modal, Select } from 'antd'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getMonthlyAttendance, getMonthlyAttendanceResult } from '../services/leaveAttendanceService'
 import { cancelPayrollAdjustment, createPayRun, createSelectedPayRunDraft, deletePayRun, exportPayRunUrl, getPayRun, getPayRunDiagnostics, retryPayRun, runPayRunAction, savePayrollAdjustment } from '../services/payrollService'
@@ -153,6 +153,13 @@ export default function PayRunsPanel({ mode = 'payrun', initialRunType = 'Regula
   const payrollReadySelectionPending = useRef(false)
   const runOpenSequence = useRef(0)
   const selectedDraftPending = useRef(false)
+  const payrollActionPending = useRef(false)
+  const restartPending = useRef(false)
+  const restartDialogOpen = useRef(false)
+  const [restartingPayroll, setRestartingPayroll] = useState(false)
+  const [restartError, setRestartError] = useState('')
+  const mutationContext = useRef({ clientId, period, selectedId: selected?.id, userId: session?.user.id })
+  mutationContext.current = { clientId, period, selectedId: selected?.id, userId: session?.user.id }
   const retryPending = useRef(false)
   const [retryError, setRetryError] = useState<{ runId: number; message: string } | null>(null)
   const retryContext = useRef({ clientId, period, selected, busy, user: session?.user })
@@ -205,6 +212,7 @@ export default function PayRunsPanel({ mode = 'payrun', initialRunType = 'Regula
   }, [locationContext, workLocations, clientId])
   const selectedPayrollLocationId = locationOptions.some(option => option.value === payrollLocationId) ? payrollLocationId : 0
   const regularSelectionScope = JSON.stringify([clientId, period, attendancePolicyBatchId, selectedPayrollLocationId])
+  useEffect(() => { setRestartError('') }, [regularSelectionScope])
   const locationEmployeeIds = useMemo(() => new Set(locationContext?.rows.filter(row => !selectedPayrollLocationId || row.workLocationId === selectedPayrollLocationId).map(row => row.employeeId)), [locationContext, selectedPayrollLocationId])
   const locationDefaultScope = useRef('')
   const groupEmployeeIds = useMemo(() => new Set(selectedAttendanceGroups.flatMap(group => group.employeeIds ?? [])), [selectedAttendanceGroups])
@@ -280,7 +288,7 @@ export default function PayRunsPanel({ mode = 'payrun', initialRunType = 'Regula
   const rosterMismatch = includedIds.some(id => !regularEmployees.some(employee => employee.id === id))
   const attendanceIssues = missingAttendance + attendanceRows.filter(row => includedIds.includes(row.employeeId) && monthlyAttendanceHasIssue(row, clientId)).length + locationAttendanceIssues
   const attendanceReady = !locationLoading && !rosterMismatch && includedCount > 0 && attendanceRows.length > 0 && attendanceIssues === 0
-  const reviewRuns = useMemo(() => runs.filter(run => matchesPayRunReviewScope(run, {
+  const reviewRuns = useMemo(() => runs.filter(run => run.status !== 'Restarted' && matchesPayRunReviewScope(run, {
     clientId,
     offCycle: tab === 'Off-cycle Run',
     policyBatchId: selectedPolicyBatch?.id,
@@ -617,12 +625,26 @@ export default function PayRunsPanel({ mode = 'payrun', initialRunType = 'Regula
   }
 
   const action = async (path: string, success: string) => {
-    if (!selected) return
+    if (!selected || busy || payrollActionPending.current || restartPending.current) return
+    const run = selected, sequence = ++runOpenSequence.current
+    const current = () => sequence === runOpenSequence.current && mutationContext.current.clientId === run.clientId
+      && mutationContext.current.period === run.payPeriod && mutationContext.current.selectedId === run.id && mutationContext.current.userId === session?.user.id
+    payrollActionPending.current = true
     setBusy(true)
-    const response = await runPayRunAction(selected.id, path)
-    if (response.ok && response.data) { setSelected(response.data); setDiagnostics(await getPayRunDiagnostics(response.data.id)); setMessage(success); await load() }
-    if (!response.ok) setMessage(response.error || 'Payroll action failed.')
-    setBusy(false)
+    try {
+      const response = await runPayRunAction(run.id, path)
+      if (!current()) return
+      if (!response.ok || !response.data) throw Error(response.error || 'Payroll action could not be confirmed. Refresh this run before retrying.')
+      if (response.data.id !== run.id || response.data.clientId !== run.clientId || response.data.payPeriod !== run.payPeriod || !Array.isArray(response.data.employees))
+        throw Error('The action response did not match this payroll. Refresh the saved run to check its status.')
+      setSelected(response.data); setMessage(success)
+      const diagnosticRows = await getPayRunDiagnostics(run.id)
+      if (!current()) return
+      setDiagnostics(diagnosticRows)
+      await load()
+    } catch (error) {
+      if (current()) setMessage(error instanceof Error ? error.message : 'Payroll action failed. Refresh this run before retrying.')
+    } finally { payrollActionPending.current = false; setBusy(false) }
   }
 
   const chooseComponent = (id: number) => {
@@ -645,6 +667,51 @@ export default function PayRunsPanel({ mode = 'payrun', initialRunType = 'Regula
     if (selected?.id === run.id) { setSelected(null); setDiagnostics(null) }
     setMessage('Payroll run hard deleted.')
     await load()
+  }
+
+  const restartPayroll = (run: PayRun | null) => {
+    if (busy || restartPending.current || restartDialogOpen.current || payrollActionPending.current || selectedDraftPending.current
+      || !session?.user.isActive || !session.user.permissions.includes('payroll.run')) return
+    const context = mutationContext.current, sequence = runOpenSequence.current
+    const sameScope = () => mutationContext.current.clientId === context.clientId && mutationContext.current.period === context.period
+      && mutationContext.current.selectedId === context.selectedId && mutationContext.current.userId === context.userId && sequence === runOpenSequence.current
+    const resetScreen = () => {
+      ++runOpenSequence.current
+      setPreparingRegularScope(regularSelectionScope)
+      explicitAttendanceRosterScope.current = JSON.stringify([clientId, period, attendancePolicyBatchId])
+      setSelected(null); setDiagnostics(null); setIncludedIds([]); setRetryError(null)
+      setSelectedAdjustmentReview({ key: '', ids: [] })
+      setRestartError('')
+      setStage('Employees'); setRegularView('Run payroll')
+      setMessage('Payroll restarted. Saved salary and attendance inputs are retained. Update employee salary amounts, select payroll-ready employees, then choose Run payroll again.')
+    }
+    if (!run) { resetScreen(); return }
+    restartDialogOpen.current = true
+    Modal.confirm({
+      title: 'Restart payroll?', okText: 'Restart payroll', cancelText: 'Cancel', okButtonProps: { danger: true },
+      content: `Run #${run.id} · ${run.clientName} · ${run.payPeriod} · ${run.employeeCount} employees. This resets this run’s calculation, checks and approval. Employee salary and attendance inputs are retained. Other payroll runs are unchanged.`,
+      afterClose: () => { restartDialogOpen.current = false },
+      onOk: async () => {
+        if (!sameScope() || restartPending.current || payrollActionPending.current) return
+        restartPending.current = true; setRestartingPayroll(true); setRestartError(''); setBusy(true)
+        try {
+          const response = await runPayRunAction(run.id, 'restart')
+          if (!sameScope()) return
+          if (!response.ok || !response.data) throw Error(response.error || 'Payroll restart could not be confirmed. Refresh this run before retrying.')
+          if (response.data.id !== run.id || response.data.clientId !== run.clientId || response.data.payPeriod !== run.payPeriod || response.data.status !== 'Restarted')
+            throw Error('The restart response did not match this payroll. Refresh this run to check its saved status.')
+          setRuns(rows => rows.filter(row => row.id !== run.id))
+          explicitlyStartedRuns.current.delete(run.id)
+          resetScreen()
+          await load()
+        } catch (error) {
+          if (sameScope()) {
+            const detail = error instanceof Error ? error.message : 'Payroll could not be restarted. Refresh the saved run before retrying.'
+            setRestartError(detail); setMessage(detail)
+          }
+        } finally { restartPending.current = false; setRestartingPayroll(false); setBusy(false) }
+      },
+    })
   }
 
   const selectedReviewRun = selected && (scopedReviewRuns.some(run => run.id === selected.id) || selected.status === 'AwaitingProcessing' && selected.clientId === clientId && selected.payPeriod === period && canCreateSelectedDraft) ? selected : null
@@ -721,6 +788,7 @@ export default function PayRunsPanel({ mode = 'payrun', initialRunType = 'Regula
     const periodLabel = /^\d{4}-\d{2}$/.test(period) ? new Date(`${period}-01T12:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : period
     const processingPermitted = !!session?.user.isActive && session.user.clientId == null && !!session.user.roles.includes('super_admin') && !!session.user.permissions.includes('payroll.run')
     const canRun = !!session?.user.isActive && !!session.user.permissions.includes('payroll.run')
+    const restartTarget = run ?? scopedReviewRuns.find(saved => saved.clientId === clientId && saved.payPeriod === period) ?? null
     const locationOverview = regularPayrollLocations(clientId, period, workLocations, employees, locationContext, reviewRuns)
     const scopeLocationOptions = [{ value: 0, label: 'All locations', available: locationOverview.some(row => row.runIds.length > 0), count: new Set((locationContext?.rows ?? []).map(row => row.employeeId)).size || regularEmployees.length, hint: `${periodLabel} · all locations` }, ...locationOverview.filter(row => row.id > 0).map(row => ({ value: row.id, label: row.name, count: row.count, available: row.runIds.length > 0, hint: row.runIds.length ? `${row.runIds.length} saved payroll run${row.runIds.length === 1 ? '' : 's'} · ${periodLabel}` : `No saved payroll · ${periodLabel}` }))]
     const openLocation = (id: number) => { ++runOpenSequence.current; setPreparingRegularScope(''); setPayrollLocationId(id); setSelected(null); setDiagnostics(null); setMessage(''); const ids = new Set(locationContext?.rows.filter(row => !id || row.workLocationId === id).map(row => row.employeeId)); setIncludedIds(clientEmployees.filter(employee => groupEmployeeIds.has(employee.id) && (!id || ids.has(employee.id))).map(employee => employee.id)); setRegularView(id ? 'Run payroll' : 'Locations') }
@@ -747,13 +815,19 @@ export default function PayRunsPanel({ mode = 'payrun', initialRunType = 'Regula
       selectedDraftAdjustmentReview={canCreateSelectedDraft ? <SelectedDraftAdjustmentSelection rows={applicableSelectedAdjustments} selectedIds={selectedDraftAdjustmentIds} disabled={busy || selectedDraftUncertain} onSelect={ids => { if (!selectedDraftPending.current) setSelectedAdjustmentReview({ key: adjustmentReviewKey, ids }) }} sourceRequest={selectedDraftBase.request} sourceRequestKey={sourceReviewKey} onSourceReviewChange={choice => { if (!selectedDraftPending.current) setSelectedAdjustmentReview(current => current.key === adjustmentReviewKey ? { ...current, sourceReview: choice } : current) }} /> : undefined} />
     return <section className="regular-run-workspace">
       {clientControl}
-      <PageHeaderPortal slot="regular-payroll-page-controls"><nav className="regular-view-tabs" aria-label="Regular payroll workspace">{(['Run payroll', 'Employees', 'Locations', 'Review & correct', 'Run history'] as const).map(view => <button type="button" key={view} aria-current={regularView === view ? 'page' : undefined} onClick={() => setRegularView(view)}>{view}</button>)}</nav></PageHeaderPortal>
+      <PageHeaderPortal slot="regular-payroll-page-controls"><div className="regular-page-actions"><nav className="regular-view-tabs" aria-label="Regular payroll workspace">{(['Run payroll', 'Employees', 'Locations', 'Review & correct', 'Run history'] as const).map(view => <button type="button" key={view} aria-current={regularView === view ? 'page' : undefined} onClick={() => setRegularView(view)}>{view}</button>)}</nav>
+        <Button data-testid="restart-regular-payroll" icon={<ReloadOutlined />} danger loading={restartingPayroll}
+          disabled={busy || !canRun || !clientId || !!restartTarget && (['Paid', 'Partially Paid'].includes(restartTarget.status) || (restartTarget.employees ?? []).some(employee => employee.paymentStatus === 'Paid' || !!employee.paymentDate))}
+          title={restartTarget && ['Paid', 'Partially Paid'].includes(restartTarget.status) ? 'Payment has been recorded; this payroll cannot be restarted.' : 'Reset calculation and approval steps; retain saved employee salary and attendance inputs.'}
+          onClick={() => restartPayroll(restartTarget)}>Restart payroll</Button>
+      </div></PageHeaderPortal>
       <div className="regular-context-bar">
         <label>Pay period<input disabled={busy} type="month" value={period} onChange={event => changePeriod(event.target.value)} /></label>
         <label>Attendance policy<Select disabled={busy} className="app-search-select" showSearch optionFilterProp="label" value={attendancePolicyBatchId} onChange={value => changeAttendancePolicyBatch(String(value))} options={attendancePolicyOptions} /></label>
         <label>Location<PayrollScopeSelect ariaLabel="Location" availabilityKind="monthly-payroll" value={selectedPayrollLocationId} disabled={busy || locationLoading} options={scopeLocationOptions} onChange={value => openLocation(Number(value))} /></label>
         <Dropdown menu={{ items: tools }} trigger={['click']}><Button aria-label="Payroll tools" icon={<MoreOutlined />}>Tools</Button></Dropdown>
       </div>
+      {restartError && <Alert type="error" showIcon closable onClose={() => setRestartError('')} message={restartError} />}
       <div className="regular-workspace-content">
         {regularView === 'Run payroll' && <><RegularPayrollEmployeePicker key={regularSelectionScope} clientId={clientId} employees={regularEmployees} includedIds={includedIds} onChange={changeRegularEmployeeSelection} disabled={busy || !canRun || !!run && (processingStatuses.has(run.status) || run.status === 'AwaitingProcessing')} loading={locationLoading} savedRunId={run?.id}
           payrollReadyCount={readyEmployeeIds.length} onSelectPayrollReady={() => void selectPayrollReadyEmployees()} selectingPayrollReady={selectingPayrollReady} />

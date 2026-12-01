@@ -1,7 +1,7 @@
 import type { InlineWorkflowContext, InlineWorkflowResult } from '../inlineWorkflow'
 import { InlineWorkflowCancelled, inlineOperation } from '../inlineWorkflow'
 import { getJsonResult } from '../../../services/apiClient'
-import { createSimilarRecruitmentPipeline, saveRecruitmentPipelineConfiguration } from '../../../services/recruitmentOrchestrationService'
+import { createSimilarRecruitmentPipeline, normalizeRecruitmentOrchestrationLookups, saveRecruitmentPipelineConfiguration } from '../../../services/recruitmentOrchestrationService'
 import { validateRecruitmentPipelineConfiguration, recruitmentPipelineStageTypePatch } from '../../../utils/recruitmentPipelineValidation'
 import { pipelineOwnershipLegend } from '../../../utils/recruitmentPipelineOwnership'
 import type { AuthRole, AuthUser } from '../../../types/payroll'
@@ -134,7 +134,7 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
     }
   }
   if (version.pipelineDefinitionId && version.pipelineDefinitionId !== definition.id) throw new Error('The saved version does not belong to this process.')
-  const lookups = await read<RecruitmentOrchestrationLookups>(ctx, 'Loading existing forms, documents, workflows and templates…', `/api/recruitment-orchestration/lookups?clientId=${ctx.clientId}`)
+  const lookups = normalizeRecruitmentOrchestrationLookups(await read<RecruitmentOrchestrationLookups>(ctx, 'Loading existing forms, documents, workflows and templates…', `/api/recruitment-orchestration/lookups?clientId=${ctx.clientId}`), ctx.clientId)
   let security: { users: AuthUser[]; roles: AuthRole[] } | null = null
   const securityOptions = async () => {
     if (security) return security
@@ -218,7 +218,7 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
     if (version.slaMode === 'CumulativeFromAnchor') stage.targetOffsetMinutes = Math.round(await number(ctx, `${prefix()}: what is the cumulative target in days?`, (stage.targetOffsetMinutes || 0) / 1440, 0, 10000, 2) * 1440)
     else stage.slaDurationMinutes = Math.round(await number(ctx, `${prefix()}: complete within how many hours?`, stage.slaDurationMinutes / 60, 0, 100000, 2) * 60)
     const groups = await multi<string>(ctx, `${prefix()}: which additional settings would you like to review?`, [
-      { value: 'controls', label: 'SLA warnings, pause, approval and stage flags' }, { value: 'access', label: 'Responsible team and permitted roles/users' },
+      { value: 'controls', label: 'SLA warnings, pause, approval and stage flags' }, ...(ctx.permissions.includes('settings.manage') ? [{ value: 'access', label: 'Responsible team and permitted roles/users' }] : []),
       { value: 'purpose', label: `${stage.stageType} settings (ATS, form, interview or offer)` }, { value: 'documents', label: 'Required candidate and process documents' }, { value: 'actions', label: 'Stage actions and notification recipients' },
     ], stage.id < 0 && ['ATS', 'ExternalForm', 'Documents', 'PreOnboarding', 'Interview', 'Offer'].includes(stage.stageType) ? ['purpose'] : [])
     if (groups.includes('controls')) {
@@ -232,9 +232,7 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
       stage.allowSkip = await yes(ctx, `${prefix()}: allow controlled skipping?`, stage.allowSkip)
       stage.isActive = await yes(ctx, `${prefix()}: is this stage active?`, stage.isActive)
     }
-    if (groups.includes('access')) {
-      if (!ctx.permissions.includes('settings.manage')) ctx.say('The saved responsibility and access grants are retained. Platform settings administrators manage those grants.', 'info')
-      else {
+    if (groups.includes('access') && ctx.permissions.includes('settings.manage')) {
         const access = stage.accessPolicy || { ownerType: 'Unassigned' as const, departmentLabel: '', restricted: false, allowedRoleCodes: [], allowedUserIds: [] }
         access.ownerType = await choose(ctx, `${prefix()}: which team owns this stage?`, pipelineOwnershipLegend.map(row => ({ value: row.ownerType, label: row.label })), access.ownerType)
         access.departmentLabel = await text(ctx, `${prefix()}: what department/team label should appear?`, access.departmentLabel, false, 100)
@@ -245,7 +243,6 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext)
           access.allowedUserIds = await multi<number>(ctx, `${prefix()}: which users are allowed?`, [...security.users.map(row => ({ value: row.id, label: `${row.displayName} · ${row.email}` })), ...access.allowedUserIds.filter(value => !security.users.some(row => row.id === value)).map(value => ({ value, label: `Saved user #${value}` }))], access.allowedUserIds)
         }
         stage.accessPolicy = access
-      }
     }
     if (groups.includes('purpose')) {
       if (stage.stageType === 'ATS') {

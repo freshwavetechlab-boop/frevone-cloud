@@ -4,6 +4,8 @@
 .regular-header-client { display: flex; align-items: center; gap: 8px; width: 360px; min-width: 0; max-width: 100%; color: var(--hrms-muted, #736b85); font-size: 12px; }
 .regular-header-client .app-search-select { width: 320px !important; max-width: 100%; flex: 1; }
 #regular-payroll-page-controls { display: block; min-width: 0; max-width: 100%; }
+.regular-page-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; min-width: 0; }
+.regular-page-actions > .ant-btn { flex-shrink: 0; }
 .regular-view-tabs { display: flex; flex-wrap: wrap; gap: 6px 20px; min-width: 0; }
 .regular-view-tabs > button { background: transparent; color: #81788f; border: 0; border-radius: 0; padding: 10px 0; font-size: 12px; box-shadow: none; min-height: 32px; border-bottom: 2px solid transparent; }
 .regular-view-tabs > button[aria-current='page'] { color: #7756f5; border-bottom-color: #7756f5; }

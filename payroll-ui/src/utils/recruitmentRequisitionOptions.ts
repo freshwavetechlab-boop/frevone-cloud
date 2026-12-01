@@ -10,7 +10,7 @@ export function buildRecruitmentRequisitionOptions(clientId: number, dropdowns: 
     department: unique([...values('Department'), ...employees.filter(row => !clientId || row.clientId === clientId).map(row => row.department)]),
     businessUnit: unique(values('Business Unit')), costCenter: unique(values('Cost Center')),
     employmentType: unique([...values('Employment Type'), 'Contractual', 'Permanent', 'Contract', 'Intern']),
-    hiringType: unique([...values('Hiring Type'), ...masters.hiringTypes, 'Contractual']),
+    hiringType: unique([...values('Hiring Type'), ...masters.hiringTypes]),
     positionCategory: unique([...values('Position Category'), ...masters.positionCategories]),
     experienceRange: unique([...values('Experience Range'), ...masters.experienceRanges]),
     hiringPriority: unique([...values('Assignment Priority'), ...masters.priorities, 'Low', 'Normal', 'High', 'Critical']),

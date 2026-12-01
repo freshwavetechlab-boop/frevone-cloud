@@ -4,7 +4,7 @@ import dayjs from 'dayjs'
 import {
   AppstoreAddOutlined, ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, EditOutlined, FileAddOutlined, HolderOutlined, PlusOutlined,
 } from '@ant-design/icons'
-import { Alert, Button, Card, DatePicker, Drawer, Dropdown, Empty, Form, Input, InputNumber, List, Modal, Popconfirm, Select, Space, Switch, Tag, Tooltip, message } from 'antd'
+import { Alert, Button, Card, DatePicker, Drawer, Dropdown, Empty, Form, Input, InputNumber, List, Modal, Popconfirm, Select, Space, Switch, Tag, Tooltip, message as antMessage } from 'antd'
 import { useAuthSession } from './AuthGate'
 import { useToast } from './ToastProvider'
 import { getClients } from '../services/payrollService'
@@ -93,6 +93,10 @@ const validationRuleOptions = (fieldType: DynamicFormFieldTypeCode) => {
 export default function RecruitmentFormBuilder({ initialClientId = 0, clientScopeManaged = false, employeeMode = false, onSaved }: Props) {
   const session = useAuthSession()
   const toast = useToast()
+  const [modal, modalHolder] = Modal.useModal()
+  const [message, messageHolder] = antMessage.useMessage()
+  const [saveError, setSaveError] = useState('')
+  const failSave = (error: string) => { setSaveError(error); if (employeeMode) toast(error, 'error'); return false }
   const apiBase = employeeMode ? '/api/employees/field-configuration' : '/api/recruitment-orchestration'
   const canDelete = !employeeMode && Boolean(session?.user.permissions.includes('settings.manage'))
   const scopeUser = session?.originalUser || session?.user
@@ -242,6 +246,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
   const readOnly = version?.status === 'Published' || version?.status === 'Retired'
 
   const chooseForm = async (id: number) => {
+    setSaveError('')
     const requestId = ++selectionRequestRef.current
     setSelectingFormId(id)
     setDefinition(null); setVersion(null); setSelectedSectionId(null); setSelectedFieldId(null); setFieldDrawer(false); setSectionEditor(null)
@@ -271,6 +276,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
 
   const startNew = () => {
     if (!clientId) return message.warning('Select a client first.')
+    setSaveError('')
     selectionRequestRef.current += 1
     setSelectingFormId(null)
     setCopyWarnings([])
@@ -341,7 +347,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     setSectionEditor(null)
   }
 
-  const removeSection = (sectionId: number) => Modal.confirm({
+  const removeSection = (sectionId: number) => modal.confirm({
     title: 'Delete this section?', content: 'All draft fields inside this section will also be removed.', okText: 'Delete', okButtonProps: { danger: true },
     onOk: () => {
       const sections = version!.sections.filter(row => row.id !== sectionId).map((row, index) => ({ ...row, displayOrder: index + 1 }))
@@ -434,7 +440,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     setSelectedFieldId(null); setFieldDrawer(false)
   }
 
-  const confirmRemoveField = (field: DynamicFormField) => Modal.confirm({
+  const confirmRemoveField = (field: DynamicFormField) => modal.confirm({
     title: `Remove ${field.label}?`,
     content: 'This removes the field from the current draft form.',
     okText: 'Remove field',
@@ -531,8 +537,9 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
 
   const save = async (nextVersion = version) => {
     if (!definition || !nextVersion || readOnly || saving) return false
+    setSaveError('')
     const preparedVersion = withStableValidationReferences(nextVersion)
-    const error = validate(definition, preparedVersion); if (error) { if (employeeMode) toast(error, 'warning'); else message.warning(error); return false }
+    const error = validate(definition, preparedVersion); if (error) return failSave(error)
     if (employeeMode) {
       const names = preparedVersion.sections.flatMap(section => section.fields).filter(field => field.isActive).map(field => field.label.trim().toLowerCase())
       if (new Set(names).size !== names.length) { toast('A field with this name already exists.', 'warning'); return false }
@@ -544,40 +551,38 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
         formName: definition.formName.trim(), purposeCode: code(definition.purposeCode), entityType: code(definition.entityType), status: definition.status,
         requiresEmailVerification: definition.requiresEmailVerification,
       }, apiBase)
-      if (!definitionResponse.ok || !definitionResponse.data) return false
-      if (employeeMode) setDefinition(definitionResponse.data)
+      if (!definitionResponse.ok || !definitionResponse.data) return failSave(definitionResponse.error || 'The form could not be saved. Review its name and code.')
+      setDefinition(definitionResponse.data)
       const versionResponse = await saveRecruitmentFormVersion(definitionResponse.data.id, { ...preparedVersion, formDefinitionId: definitionResponse.data.id }, apiBase, employeeMode ? undefined : definition.clientId)
-      if (!versionResponse.ok || !versionResponse.data) return false
+      if (!versionResponse.ok || !versionResponse.data) return failSave(versionResponse.error || 'The form draft could not be saved. Your fields are retained; correct the reported details and retry.')
+      setVersion(versionResponse.data)
       if (employeeMode) {
         const published = await publishRecruitmentFormVersion(versionResponse.data.id, apiBase, definitionResponse.data.id)
-        if (!published.ok) return false
+        if (!published.ok) return failSave(published.error || 'Employee fields could not be published.')
         setFieldDrawer(false); employeeBeforeEdit.current = null
         toast('Employee fields saved.', 'success')
       }
       onSaved?.(definitionResponse.data); await load(definition.clientId, definitionResponse.data.id)
       if (!employeeMode) await chooseForm(definitionResponse.data.id)
       return true
-    } catch { if (employeeMode) toast('Unable to save. Please try again.', 'error'); else message.error('Unable to save. Please try again.'); return false }
+    } catch (error) { return failSave(error instanceof Error ? error.message : 'Unable to save. Please try again.') }
     finally { setSaving(false) }
   }
 
-  const publish = () => {
-    if (!definition || !version?.id || readOnly) return message.info('Save the draft before publishing.')
-    const error = validate(definition, version); if (error) return message.warning(error)
-    setPublishOpen(true)
+  const publish = async () => {
+    if (await save()) setPublishOpen(true)
   }
 
   const confirmPublish = async () => {
     if (!definition || !version?.id || publishing) return
-    setPublishing(true)
-    const response = await publishRecruitmentFormVersion(version.id, apiBase, definition!.id, employeeMode ? undefined : definition.clientId)
-    if (response.ok) {
-      setPublishOpen(false)
-      onSaved?.(definition)
-      await load(definition.clientId)
-      await chooseForm(definition.id)
-    }
-    setPublishing(false)
+    setPublishing(true); setSaveError('')
+    try {
+      const response = await publishRecruitmentFormVersion(version.id, apiBase, definition.id, employeeMode ? undefined : definition.clientId)
+      if (!response.ok) { failSave(response.error || 'The form could not be published.'); return }
+      setPublishOpen(false); onSaved?.(definition)
+      await load(definition.clientId); await chooseForm(definition.id)
+    } catch (error) { failSave(error instanceof Error ? error.message : 'The form could not be published.') }
+    finally { setPublishing(false) }
   }
 
   const removeDefinition = async (row: DynamicFormDefinition) => {
@@ -601,6 +606,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     const groups = forms.filter(row => row.purposeCode === `EMPLOYEE_INFOTYPE_${employeeType}`)
     const locked = !!selectedField && definition?.versions.some(version => ['Published', 'Retired'].includes(version.status) && version.sections.some(section => section.fields.some(field => field.stableFieldCode === selectedField.stableFieldCode)))
     return <section className="employee-fields-crud">
+      {modalHolder}{messageHolder}
       <Space wrap className="employee-fields-toolbar">
         <Select aria-label="Info type" disabled={saving || fieldDrawer} value={employeeType} options={employeeInfoTypes} onChange={setEmployeeType} />
         {groups.length > 1 && <Select aria-label="Field group" disabled={saving || fieldDrawer} value={definition?.id} options={groups.map(row => ({ value: row.id, label: row.formName }))} onChange={id => void chooseForm(id)} />}
@@ -618,6 +624,8 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
     </section>
   }
   return <section className={`orchestration-shell recruitment-form-builder${employeeMode ? ' employee-field-builder' : ''}`}>
+    {modalHolder}{messageHolder}
+    {saveError && <Alert type="error" showIcon message={saveError} closable onClose={() => setSaveError('')} />}
     <div className="orchestration-toolbar form-builder-page-toolbar">
       <Space wrap className="form-builder-top-actions"><span className="recruitment-command-label">Client</span><RecruitmentOfferClientSelect includeSetup aria-label="Candidate form client" data-testid="form-builder-client" disabled={clientScopeManaged || !!boundClientId} value={clientId || undefined} placeholder="Select client" options={clientOptions} onChange={value => setClientId(value || 0)} /><Button data-testid="form-builder-new" icon={<PlusOutlined />} type="primary" onClick={startNew}>New form</Button><Button data-testid="form-builder-create-similar" icon={<CopyOutlined />} onClick={() => openSimilar()}>Create similar</Button></Space>
     </div>
@@ -719,6 +727,7 @@ export default function RecruitmentFormBuilder({ initialClientId = 0, clientScop
       </Form>}
     </Modal>
     <Modal title="Publish this form version?" open={publishOpen} okText="Publish version" confirmLoading={publishing} onCancel={() => setPublishOpen(false)} onOk={() => void confirmPublish()}>
+      {saveError && <Alert type="error" showIcon message={saveError} />}
       Published versions are immutable. Existing application links keep their assigned version.
     </Modal>
     <Modal title="Section properties" open={!!sectionEditor} onCancel={() => setSectionEditor(null)} onOk={saveSectionEditor}>{sectionEditor && <Form layout="vertical"><Form.Item label="Section label" required><Input value={sectionEditor.sectionLabel} onChange={event => setSectionEditor({ ...sectionEditor, sectionLabel: event.target.value })} /></Form.Item><Form.Item label="Section code"><Input value={sectionEditor.sectionCode} onChange={event => setSectionEditor({ ...sectionEditor, sectionCode: code(event.target.value) })} /></Form.Item><Form.Item label="Description"><Input.TextArea value={sectionEditor.description} onChange={event => setSectionEditor({ ...sectionEditor, description: event.target.value })} /></Form.Item></Form>}</Modal>

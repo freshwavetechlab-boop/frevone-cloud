@@ -3,7 +3,7 @@ import { clientChoice } from './ClientOption'
 import RecruitmentOfferClientSelect from './RecruitmentOfferClientSelect'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ArrowDownOutlined, ArrowRightOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
-import { Alert, Button, Card, Checkbox, Collapse, Drawer, Empty, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Space, Switch, Tag, message } from 'antd'
+import { Alert, Button, Card, Checkbox, Collapse, Drawer, Empty, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Space, Switch, Tag, message as antMessage } from 'antd'
 import DataTable from './DataTable'
 import { useAuthSession } from './AuthGate'
 import { getClients } from '../services/payrollService'
@@ -37,6 +37,8 @@ type SimilarPipelineDraft = { sourceClientId: number; source: RecruitmentPipelin
 
 export default function RecruitmentPipelineDesigner({ initialClientId = 0, initialPipelineDefinitionId = 0, initialPipelineVersionId = 0, onSaved, dropdowns = [], onDropdownsChange = () => undefined }: Props) {
   const session = useAuthSession()
+  const [modal, modalHolder] = Modal.useModal()
+  const [message, messageHolder] = antMessage.useMessage()
   const canDelete = Boolean(session?.user.permissions.includes('settings.manage'))
   const scopeUser = session?.originalUser || session?.user
   const boundClientId = isSelectedClientUser(scopeUser) ? 0 : Number(scopeUser?.clientId || 0)
@@ -290,7 +292,16 @@ export default function RecruitmentPipelineDesigner({ initialClientId = 0, initi
     setStageDrawer(true)
     window.setTimeout(() => stageFlowRef.current?.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 0)
   }
-  const removeStage = (stageId: number) => Modal.confirm({ title: 'Remove pipeline stage?', content: 'Connected transitions will also be removed when you save. Stages used by existing jobs or candidate history are protected.', okText: 'Remove', okButtonProps: { danger: true }, onOk: () => { const stages = version!.stages.filter(row => row.id !== stageId).map((row, index) => ({ ...row, stageNumber: index + 1, displayOrder: index + 1 })); patchVersion({ stages, transitions: version!.transitions.filter(row => row.fromStageId !== stageId && row.toStageId !== stageId) }); setSelectedStageId(stages[0]?.id ?? null); setStageDrawer(false) } })
+  const removeStage = (stageId: number) => {
+    if (!version || readOnly) return
+    modal.confirm({ title: 'Remove pipeline stage?', content: 'Connected transitions will also be removed when you save. Stages used by existing jobs or candidate history are protected.', okText: 'Remove', okButtonProps: { danger: true }, onOk: () => {
+      const remaining = version.stages.filter(row => row.id !== stageId)
+      const initialId = remaining.find(row => row.isInitial)?.id ?? remaining.find(row => row.isActive)?.id
+      const stages = remaining.map((row, index) => ({ ...row, stageNumber: index + 1, displayOrder: index + 1, isInitial: row.id === initialId }))
+      patchVersion({ stages, transitions: version.transitions.filter(row => row.fromStageId !== stageId && row.toStageId !== stageId) })
+      setSelectedStageId(stages[0]?.id ?? null); setStageDrawer(false)
+    } })
+  }
   const moveStage = (stageId: number, delta: number) => { const rows = [...version!.stages]; const index = rows.findIndex(row => row.id === stageId); const target = index + delta; if (index < 0 || target < 0 || target >= rows.length) return; [rows[index], rows[target]] = [rows[target], rows[index]]; patchVersion({ stages: rows.map((row, rowIndex) => ({ ...row, stageNumber: rowIndex + 1, displayOrder: rowIndex + 1 })) }) }
   const setInitial = (stageId: number) => patchVersion({ stages: version!.stages.map(row => ({ ...row, isInitial: row.id === stageId })) })
   const addTransition = () => { if (!version || version.stages.length < 2 || readOnly) return; const from = selectedStage ?? version.stages[0]; const to = version.stages.find(row => row.id !== from.id)!; patchVersion({ transitions: [...version.transitions, newTransition(version.id, from, to, version.transitions.length + 1)] }) }
@@ -359,6 +370,7 @@ export default function RecruitmentPipelineDesigner({ initialClientId = 0, initi
   const hiringStages = version?.stages.filter(stage => stage.cardScope === 'Position').length ?? 0
   const candidateStages = version?.stages.filter(stage => stage.cardScope !== 'Position').length ?? 0
   return <section className={`orchestration-shell pipeline-manager-v2 ${definition ? 'has-editor' : ''}`}>
+    {modalHolder}{messageHolder}
     <div className="pipeline-manager-command">
       <div className="pipeline-manager-context"><label>Client<RecruitmentOfferClientSelect includeSetup aria-label="Pipeline configuration client" data-testid="pipeline-client" allowClear={!boundClientId} disabled={Boolean(boundClientId)} loading={!clients.length} value={clientId || undefined} placeholder="All accessible clients" options={clients.map(clientChoice)} onChange={value => { pendingDefinitionOpen.current = null; setLoadedClientId(-1); setClientId(Number(value || 0)); setLibraryOpen(true) }} /></label><label>Pipeline<Select aria-label="Selected pipeline definition" loading={libraryLoading} disabled={libraryLoading} value={definition?.id || undefined} placeholder="Choose a pipeline" options={pipelines.map(row => ({ value: row.id, label: `${row.pipelineName}${!clientId ? ` · ${row.clientName || clients.find(client => client.id === row.clientId)?.name || ''}` : ''}${pipelineScopes[row.id] ? ` · ${scopeLabel(pipelineScopes[row.id])}` : ''}` }))} onChange={id => void selectPipeline(id)} showSearch optionFilterProp="label" /></label></div>
       <Space wrap><Button onClick={() => setLibraryOpen(value => !value)}>{libraryOpen ? 'Hide library' : 'Browse pipelines'}</Button><Button data-testid="pipeline-competencies" disabled={!clientId} onClick={() => setCompetencyOpen(true)}>Score components</Button><Button data-testid="pipeline-create-similar-top" icon={<CopyOutlined />} disabled={copying} onClick={() => openSimilar()}>Create similar</Button><Button data-testid="pipeline-new" type="primary" icon={<PlusOutlined />} onClick={startNew}>New pipeline</Button></Space>
