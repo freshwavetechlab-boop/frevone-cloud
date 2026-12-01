@@ -13,7 +13,7 @@ const metadata = evaluate('services/clientMetadataService.ts', {
 const choices = evaluate('hooks/useClientMetadata.ts', { react: { createContext: value => ({ value }), useContext: context => context.value } })
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 const user = (extras = {}) => ({ id: 7, clientId: undefined, permissions: ['employees.view'], roles: [], ...extras })
-const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
+const flush = async () => { await new Promise(resolve => setImmediate(resolve)) }
 
 test('one metadata request pair serves concurrent consumers and navigation until expiry', async () => {
   let clock = 0, clients = 0, counts = 0

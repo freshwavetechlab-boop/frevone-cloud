@@ -80,3 +80,24 @@ its old downstream interview/offer IDs. Bulk resume receipts do not select the f
 New adapters must preserve native confirmations, approver ownership, failure/retry behavior
 and review eligibility; the guide cannot make an unauthorized or incomplete action valid.
 New chat tasks belong in the inline workflow dispatcher, not in a route or native-form launcher.
+
+## Browser recovery and employee import review
+
+The browser runner uses `createInlineResumeControllerAsync`. Small checkpoints keep the
+existing local journal format; larger checkpoints and quota failures use scoped IndexedDB
+recovery. Payroll chat/task locators have their own scoped recovery manifests, and must
+finish restoring before a saved task starts. No unrelated browser records are cleared.
+Files remain metadata-only and must be reattached after reload.
+
+Question drafts and reads can remain available in the current tab when persistence fails.
+Server mutations still require a durable write-ahead checkpoint. An uncertain request is
+never replayed automatically, and losing receipt storage after a successful request does
+not turn that success into a fresh write. Memory-only progress shows a save/recovery notice.
+
+Employee import mapping reports source rows as **loaded**, not ready merely because they
+exist. Its Review button, click handler and visible prerequisite message share one readiness
+rule. Each explicit reopen mounts a fresh mapper; AI, required-field, template and effective
+date checks still apply. Blank cells, explicit zero amounts and the final import confirmation
+retain their existing behavior. Browser re-upload and blank-preservation checks must be
+reported separately from source review; a disabled Review gate cannot be attributed to
+journal quota without evidence.

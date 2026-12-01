@@ -5,9 +5,15 @@
 .shared-attendance-calendar td[aria-disabled="true"] { cursor:default; }
 .shared-attendance-calendar td.cell-selected { box-shadow:inset 0 0 0 2px #754cff; }
 .shared-attendance-calendar .attendance-cell-label:disabled { opacity:1; cursor:default; }
-.payroll-attendance-page .manual-location-grid .shared-attendance-calendar { flex:1 0 150px; max-height:none !important; min-height:150px !important; }
-.payroll-attendance-page > .manual-attendance { overflow:auto!important; }
-.payroll-attendance-page .manual-attendance .shared-attendance-calendar { min-height:150px!important; max-height:none!important; }
+/* The page owns vertical scrolling; calendars keep their horizontal scroller
+   without squeezing the current page of employee rows into a small window. */
+.payroll-attendance-page .manual-location-grid .shared-attendance-calendar,
+.payroll-attendance-page .manual-attendance .shared-attendance-calendar { flex:none; height:auto!important; max-height:none!important; min-height:0!important; }
+.pay-runs.payroll-attendance-page > .manual-attendance { overflow:visible!important; }
+.payroll-attendance-page .manual-attendance .attendance-panel,
+.payroll-attendance-page .manual-attendance .attendance-panel > .ant-card-body { height:auto!important; max-height:none!important; overflow:visible!important; }
+.payroll-attendance-page .shared-attendance-calendar { overflow:visible!important; }
+.payroll-attendance-page .shared-attendance-calendar .attendance-calendar-window { flex:none!important; height:auto; max-height:none; overflow:auto!important; }
 .manual-location-grid .shared-attendance-calendar table { width:max-content !important; min-width:100% !important; }
 .manual-location-grid .shared-attendance-calendar :is(th,td):not(.employee-col) { min-width:86px !important; width:86px; padding:5px 8px !important; }
 .manual-location-grid .shared-attendance-calendar .employee-col { min-width:240px !important; max-width:280px !important; width:260px; }

@@ -5,6 +5,7 @@ import AgenticChat, { type AgenticChatMessage, type AgenticChatQuestion } from '
 import { useSessionPreference } from '../../hooks/useRecruitmentPreferences'
 import { loadRecruitmentConversationSnapshot } from '../../services/recruitmentAgenticConversation'
 import type { RecruitmentConversationSnapshot } from '../../utils/recruitmentAgenticConversation'
+import { matchRecruitmentWorkItems } from '../../utils/recruitmentAgenticConversation'
 import { ensureOfferSetupPipeline, getOfferSetupOptions, type OfferSetupOptions } from '../../services/recruitmentOfferSetupService'
 import type { RecruitmentAgenticContext, RecruitmentAgenticTaskId } from '../../utils/recruitmentAgentic'
 import type { AuthUser } from '../../types/payroll'
@@ -17,15 +18,17 @@ type ChoiceValue = string | number
 type NativeChoice = { title: string; description?: string; choices: Array<{ value: ChoiceValue; label: string; description?: string }>; initialValue?: ChoiceValue }
 type Receipt = { id?: string; task: RecruitmentAgenticTaskId; message: string; suggestNext?: boolean }
 type Phase = 'next' | 'process-method' | 'process-pick' | 'process-draft' | 'process-copy' | 'process-name' | 'process-review' | 'unavailable'
+  | 'work-search' | 'work-pick'
   | 'existing-stage' | 'job-action' | 'candidate-action' | 'selection-type' | 'interview-action' | 'offer-action' | 'joining-action' | 'bulk-stage' | 'bulk-candidates' | 'bulk-offers' | 'bulk-selection'
 type ProcessDraft = { mode: 'Standard' | 'Copy'; name: string; sourcePipelineId?: number; sourceVersionId?: number }
 type Props = {
   open: boolean; clientId: number; clientName: string; clients: Array<{ id: number; name: string; code?: string }>; scope: string
-  legacyScope?: string; conversationId?: string; history?: RecruitmentChatHistory[]; onNewConversation?: () => void; onSelectConversation?: (id: string) => void; onResumeTask?: () => void
+  legacyScope?: string; conversationId?: string; history?: RecruitmentChatHistory[]; onNewConversation?: () => void; onSelectConversation?: (id: string) => void; onResumeTask?: () => void; onExitTask?: (recordLabel?: string) => void
   permissions: readonly string[]; context: RecruitmentAgenticContext; available: Array<{ id: RecruitmentAgenticTaskId; title: string }>
   attempt: { token: number; id: RecruitmentAgenticTaskId; claimed: boolean } | null; choice: NativeChoice | null
   latestReceipt?: Receipt; error?: string; retryTask?: RecruitmentAgenticTaskId | null
   inlineTask?: RecruitmentInlineTask | null; user?: AuthUser; onInlineDone?: (result: InlineWorkflowResult) => void; onInlineCancel?: () => void
+  pausedTasks?: RecruitmentInlineTask[]; onResumePausedTask?: (sessionId: string) => void
   onStart: (task: RecruitmentAgenticTaskId, patch?: Partial<RecruitmentAgenticContext>) => void; onPatch: (context: Partial<RecruitmentAgenticContext>) => void
   onClientChange: (clientId: number) => void; onAnswerChoice: (value: ChoiceValue) => void; onCancelTask: () => void; onClose: () => void
 }
@@ -66,6 +69,7 @@ export default function RecruitmentAgenticConversation(props: Props) {
   const phaseRef = useRef(phase); phaseRef.current = phase
   const phaseSetter = useRef(setPhase); phaseSetter.current = setPhase
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [recordSearch, setRecordSearch] = useSessionPreference<string>(`${key}:record-search`, '', 'local')
   const [draft, setDraft] = useSessionPreference<ProcessDraft>(`${key}:process`, legacy<ProcessDraft>('process', { mode: 'Standard', name: '' }), 'local')
   const [snapshot, setSnapshot] = useState<RecruitmentConversationSnapshot | null>(null)
   const [copyOptions, setCopyOptions] = useState<OfferSetupOptions | null>(null)
@@ -89,17 +93,19 @@ export default function RecruitmentAgenticConversation(props: Props) {
     checking.current = { key: checkKey, request }
     setBusy(true); setLocalError('')
     try {
-      const next = await loadRecruitmentConversationSnapshot(current.clientId, current.context, current.permissions)
+      const next = await loadRecruitmentConversationSnapshot(current.clientId, current.context, current.permissions, current.user?.id)
       if (generation.current !== request) return
       setSnapshot(next); setCheckedKey(`${current.scope}:${current.clientId}`)
       lastReadAt.current = Date.now()
+      if (['work-search', 'work-pick', 'existing-stage'].includes(phaseRef.current)) return
       if (!force && ['process-name', 'process-review', 'process-copy'].includes(phaseRef.current)) {
         if (phaseRef.current === 'process-copy') { const options = await getOfferSetupOptions(current.clientId); if (generation.current === request && options.ok && options.data) setCopyOptions(options.data) }
         return
       }
       const published = next.pipelines.filter(item => item.status === 'Published' && item.versionId)
       const selected = published.find(item => item.id === current.context.pipelineDefinitionId)
-      if (next.pipelineState === 'unavailable') phaseSetter.current('unavailable')
+      if (next.nextTask && next.nextTask !== 'pipeline-setup') phaseSetter.current('next')
+      else if (next.pipelineState === 'unavailable') phaseSetter.current('unavailable')
       else if (!next.pipelines.length || next.pipelineState === 'missing') phaseSetter.current('process-method')
       else if (!published.length) phaseSetter.current('process-draft')
       else if (selected || published.length === 1) {
@@ -136,12 +142,16 @@ export default function RecruitmentAgenticConversation(props: Props) {
   const recommendation = props.latestReceipt?.suggestNext !== false && snapshot?.nextTask && props.available.some(item => item.id === snapshot.nextTask) ? snapshot.nextTask : undefined
   const pendingTask = props.latestReceipt?.suggestNext === false ? props.available.find(item => item.id === props.latestReceipt?.task) : undefined
   const bulkAvailable = props.available.some(item => ['resumes', 'bulk-resume-bank', 'bulk-ats', 'bulk-interviews', 'bulk-candidate-return', 'bulk-offer-import', 'bulk-offer-update', 'bulk-offer-release', 'profile-batches', 'roster-onboarding'].includes(item.id))
+  const matches = matchRecruitmentWorkItems(recordSearch, snapshot?.workItems || [])
+  const currentRecordLabel = (snapshot?.workItems || []).find(item => item.context.offerId && item.context.offerId === props.context.offerId || item.context.applicationId && item.context.applicationId === props.context.applicationId)?.label
   let question: AgenticChatQuestion | null = null
   if (!props.clientId) question = { id: 'client', title: 'Which client are we hiring for?', input: 'select', choices: props.clients.map(item => ({ value: item.id, label: `${item.name}${item.code ? ` · ${item.code}` : ''}` })) }
   else if (props.choice) question = { id: `native:${props.attempt?.token}:${props.choice.title}`, ...props.choice, input: props.choice.choices.length > 4 ? 'select' : undefined }
   else if (props.attempt) question = props.attempt.claimed ? { id: 'native-review', title: 'The existing review is open. Shall we return to it?', description: 'Finish or cancel that review to continue this conversation.', choices: [{ value: 'return', label: 'Return to review' }] } : null
   else if (!busy && snapshot) {
-    if (phase === 'process-method') question = { id: phase, title: `How should ${props.clientName || 'this client'} handle the complete hiring process?`, description: snapshot.pipelines.length ? 'Review the saved process or prepare another process here in this conversation.' : 'There is no saved hiring process for this client yet. We will set that up first.', choices: canConfigure ? [
+    if (phase === 'work-search') question = { id: phase, title: 'Which candidate, offer or request would you like to work on?', input: 'text', placeholder: 'For example: Aarav offer, or an offer reference', maximumLength: 200 }
+    else if (phase === 'work-pick') question = { id: phase, title: matches.length ? 'Which saved record should we continue?' : 'No matching authorized record was found for this client.', input: matches.length > 4 ? 'select' : undefined, choices: [...matches.map(item => ({ value: `work:${item.key}`, label: item.label, description: props.available.find(task => task.id === item.task)?.title })), { value: 'find', label: 'Search another name or reference' }] }
+    else if (phase === 'process-method') question = { id: phase, title: `How should ${props.clientName || 'this client'} handle the complete hiring process?`, description: snapshot.pipelines.length ? 'Review the saved process or prepare another process here in this conversation.' : 'There is no saved hiring process for this client yet. We will set that up first.', choices: canConfigure ? [
       { value: 'standard', label: 'Use the standard hiring process', description: 'Work order, hiring request, JD, candidates, interviews, offer and joining.', recommended: true },
       { value: 'copy', label: 'Copy an existing process' }, { value: 'custom', label: 'Create my own process' },
     ] : [...taskChoices(['hiring-request', 'resumes', 'approvals']), { value: 'retry', label: 'Check the saved setup again' }] }
@@ -161,7 +171,7 @@ export default function RecruitmentAgenticConversation(props: Props) {
     else if (phase === 'candidate-action') question = { id: phase, title: 'What would you like to do with the candidate data?', choices: taskChoices(['resumes', 'application', 'screening', 'candidate-journey']) }
     else if (phase === 'selection-type') question = { id: phase, title: 'Are we working on interviews or offer letters?', choices: [...(anyTask(['interview', 'feedback', 'interview-decision']) ? [{ value: 'interview-action', label: 'Interviews and decisions' }] : []), ...(anyTask(['offers', 'negotiation', 'offer-release', 'final-offer']) ? [{ value: 'offer-action', label: 'Negotiation and offer letters' }] : [])] }
     else if (phase === 'interview-action') question = { id: phase, title: 'Which interview step is ready?', choices: taskChoices(['interview', 'feedback', 'interview-decision', 'hiring-journey']) }
-    else if (phase === 'offer-action') question = { id: phase, title: 'Which part of the offer should we review?', choices: taskChoices(['negotiation', 'offers', 'offer-release', 'final-offer']) }
+    else if (phase === 'offer-action') question = { id: phase, title: 'Which part of the offer should we review?', choices: taskChoices(['negotiation', 'offers', 'offer-release', 'final-offer', 'offer-templates']) }
     else if (phase === 'joining-action') question = { id: phase, title: 'What is ready for joining?', choices: taskChoices(['documents', 'joining', 'onboarding', 'roster-onboarding']) }
     else if (phase === 'bulk-stage') question = { id: phase, title: 'What kind of bulk work would you like to do?', choices: [
       ...(anyTask(['resumes', 'bulk-resume-bank', 'bulk-ats', 'bulk-candidate-return']) ? [{ value: 'bulk-candidates', label: 'Resumes and candidate data' }] : []),
@@ -175,7 +185,7 @@ export default function RecruitmentAgenticConversation(props: Props) {
       description: [processPreview, snapshot.nextReason].filter(Boolean).join('\n'), choices: [
         ...(recommendation ? [{ value: `task:${recommendation}`, label: `Continue · ${props.available.find(item => item.id === recommendation)!.title}`, recommended: true }] : []),
         ...(pendingTask ? [{ value: `task:${pendingTask.id}`, label: `Review pending · ${pendingTask.title}` }] : []),
-        { value: 'existing', label: 'I already have hiring data' }, ...(bulkAvailable ? [{ value: 'bulk', label: 'I need a bulk operation' }] : []),
+        { value: 'find', label: 'Find candidate / offer / request' }, { value: 'existing', label: 'I already have hiring data' }, ...(bulkAvailable ? [{ value: 'bulk', label: 'I need a bulk operation' }] : []),
         ...(canConfigure ? [{ value: 'method', label: 'Review the hiring process' }] : []),
       ] }
   }
@@ -190,7 +200,7 @@ export default function RecruitmentAgenticConversation(props: Props) {
     const asked = activeQuestion.current
     if (!asked || busy || submitting.current) return
     if (asked.input !== 'text' && !asked.choices?.some(item => item.value === value)) return
-    if (asked.input === 'text' && (typeof value !== 'string' || !value.trim() || value.length > 120)) return
+    if (asked.input === 'text' && (typeof value !== 'string' || !value.trim() || value.length > (asked.maximumLength || 120))) return
     submitting.current = true
     const request = generation.current
     const label = asked.choices?.find(item => item.value === value)?.label || String(value).trim()
@@ -200,8 +210,15 @@ export default function RecruitmentAgenticConversation(props: Props) {
       if (!props.clientId) return props.onClientChange(Number(value))
       if (props.choice) return props.onAnswerChoice(value)
       if (props.attempt) return props.onClose()
+      if (asked.input === 'text' && phase === 'work-search') { setRecordSearch(String(value).trim()); setPhase('work-pick'); return }
       if (asked.input === 'text' && phase === 'process-name') { setDraft(previous => ({ ...previous, name: String(value).trim() })); setPhase('process-review'); return }
       if (typeof value === 'string' && value.startsWith('task:')) return props.onStart(value.slice(5) as RecruitmentAgenticTaskId)
+      if (typeof value === 'string' && value.startsWith('work:')) {
+        const record = matches.find(item => item.key === value.slice(5))
+        if (record && props.available.some(task => task.id === record.task)) return props.onStart(record.task, record.context)
+        return
+      }
+      if (value === 'find') { setPhase('work-search'); return }
       if (value === 'retry') return void await readSetup()
       if (value === 'existing') return setPhase('existing-stage')
       if (value === 'bulk') return setPhase('bulk-stage')
@@ -251,9 +268,11 @@ export default function RecruitmentAgenticConversation(props: Props) {
     <div className={`agentic-conversation-shell${historyOpen ? ' has-history' : ''}`}>
     {historyOpen && <nav className="agentic-conversation-history" aria-label="Conversation history"><strong>Conversations</strong>{[...(props.history || [])].reverse().map(row => <button type="button" key={row.id} aria-current={row.id === conversationId ? 'true' : undefined} onClick={() => { props.onSelectConversation?.(row.id); setHistoryOpen(false) }}><span>{row.title}</span><small>{new Date(row.updatedAt).toLocaleString()}</small></button>)}</nav>}
     <div className="agentic-conversation-main">
+    <div className="agentic-current-work" aria-label="Current hiring context"><span><strong>{props.clientName || 'Select client'}</strong><span aria-hidden> → </span>{currentRecordLabel || 'Choose a candidate or saved record'}{props.inlineTask && <Tag color="purple">{props.available.find(task => task.id === props.inlineTask?.id)?.title}</Tag>}</span><div><Button size="small" disabled={busy || Boolean(props.inlineTask && !props.inlineTask.suspended)} onClick={() => { props.onExitTask?.(currentRecordLabel); props.onPatch({ candidateId: 0, applicationId: 0, interviewId: 0, offerId: 0, rosterId: 0, positionId: 0, requisitionId: 0, workOrderId: 0 }); setPhase('work-search'); setSnapshot(null); setCheckedKey('') }}>Change candidate</Button><Button size="small" disabled={busy || Boolean(props.inlineTask && !props.inlineTask.suspended)} onClick={() => { props.onExitTask?.(currentRecordLabel); setPhase('existing-stage') }}>Change task</Button></div></div>
+    {!!props.pausedTasks?.length && <details className="agentic-paused-tasks"><summary>Paused drafts ({props.pausedTasks.length})</summary>{props.pausedTasks.map(task => <Button key={task.sessionId} size="small" disabled={Boolean(props.inlineTask && !props.inlineTask.suspended)} onClick={() => props.onResumePausedTask?.(task.sessionId)}>Resume · {props.available.find(row => row.id === task.id)?.title}{task.recordLabel ? ` · ${task.recordLabel}` : ''}</Button>)}</details>}
     {props.inlineTask?.suspended ? <div className="agentic-resume-draft"><p>Your unfinished task and answers are saved in this conversation.</p><Button type="primary" onClick={props.onResumeTask}>Resume draft</Button></div> : props.inlineTask && props.inlineTask.context.clientId === props.clientId ? <InlineRecruitmentWorkflow key={props.inlineTask.sessionId} sessionId={props.inlineTask.sessionId} task={props.inlineTask.id} clientId={props.clientId} clientName={props.clientName} context={props.inlineTask.context} permissions={props.permissions} user={props.user}
       journalIdentity={{ scope: props.scope, clientId: props.clientId, conversationId, task: props.inlineTask.id, sessionId: props.inlineTask.sessionId }}
-      messages={messages} append={append} onDone={result => props.onInlineDone?.(result)} onCancel={() => { append('assistant', 'This task is paused. Confirmed changes remain saved; the earlier answers stay in this conversation.'); props.onInlineCancel?.(); void readSetup() }} />
+      messages={messages} append={append} onContext={props.onPatch} onDone={result => { setPhase('next'); props.onInlineDone?.(result) }} onCancel={() => { append('assistant', 'This task is paused. Confirmed changes remain saved; the earlier answers stay in this conversation.'); props.onInlineCancel?.(); void readSetup() }} />
       : <AgenticChat messages={messages} question={question} guidance={guidance ? { ...guidance, suggestions: question?.input === 'text' ? guidance.suggestions : [] } : undefined} busy={busy || Boolean(props.attempt && !props.attempt.claimed && !props.choice)}
       status={busy ? 'Checking the saved hiring setup…' : props.attempt && !props.attempt.claimed ? 'Opening the existing workspace…' : ''}
       error={localError || props.error} onAnswer={value => void answer(value)} onRetry={() => { if (props.error && props.retryTask) props.onStart(props.retryTask); else if (retryAnswer.current !== null) void answer(retryAnswer.current); else void readSetup() }}

@@ -29,6 +29,7 @@ function mount(extra = {}) {
     if (name === 'react/jsx-runtime') return jsx
     if (name === 'antd') return { Button: 'Button' }
     if (name === '@ant-design/icons') return new Proxy({}, { get: (_, key) => String(key) })
+    if (name === './agentic/PayrollAgenticBridge') return { usePayrollNativeTool: () => null, usePayrollNativeState() {} }
     if (name === '../services/manualLocationAttendanceService') return { getManualLocationAttendance: (...args) => { const pending = deferred(); loads.push({ args, ...pending }); return pending.promise } }
     return { __esModule: true, default: name }
   })

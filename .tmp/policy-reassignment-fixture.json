@@ -1,0 +1,8 @@
+{
+  "containerName": "frevo-codex-policy-reassign-3075cee6",
+  "port": 63069,
+  "guard": "06c8d9a7-fa51-43c6-a173-e0408964c6c0",
+  "connection": "Server=127.0.0.1;Port=63069;Database=codex_policy_reassign_test;User ID=root;Password=synthetic-policy-only-20261201;Allow User Variables=True;",
+  "hostname": "frevo-policy-reassign-fixture",
+  "containerId": "7d5e49a096c9"
+}

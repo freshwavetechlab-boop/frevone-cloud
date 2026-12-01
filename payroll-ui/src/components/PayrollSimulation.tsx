@@ -16,7 +16,7 @@ import { managedLocationSimulation, prepareLocationSimulation, type LocationSimu
 import './PayrollSimulation.css'
 import './SalaryFormControls.css'
 
-export type PayrollSimulationProps = { template: Structure; components: Component[]; clients: Client[]; fixedClientId?: number; clientEmployeeCounts?: Record<number, number>; sourceScenario?: SourceSalaryScenario; preferEmployeeSalary?: boolean; payslipDesign?: SimulationPayslipDesign; locationBindings?: LocationSalaryBinding[]; onClose: () => void }
+export type PayrollSimulationProps = { template: Structure; components: Component[]; clients: Client[]; fixedClientId?: number; clientEmployeeCounts?: Record<number, number>; sourceScenario?: SourceSalaryScenario; preferEmployeeSalary?: boolean; payslipDesign?: SimulationPayslipDesign; initialMonth?: string; locationBindings?: LocationSalaryBinding[]; onClose: () => void }
 export default function PayrollSimulation(props: PayrollSimulationProps) {
   const [employeeMode, setEmployeeMode] = useState(!!props.preferEmployeeSalary && !props.sourceScenario)
   return employeeMode && !props.sourceScenario
@@ -27,12 +27,13 @@ const convertedCtc = (value: string, factor: number) => {
   const number = value.trim() ? Number(value) : NaN
   return Number.isFinite(number) && number >= 0 && Number.isFinite(number * factor) ? String(roundPayroll(number * factor)) : ''
 }
-function TemplatePayrollSimulation({ template, components, clients, fixedClientId, sourceScenario, payslipDesign, locationBindings, onClose, onEmployeeMode }: PayrollSimulationProps & { onEmployeeMode?: () => void }) {
+function TemplatePayrollSimulation({ template, components, clients, fixedClientId, sourceScenario, payslipDesign, locationBindings, initialMonth: requestedMonth, onClose, onEmployeeMode }: PayrollSimulationProps & { onEmployeeMode?: () => void }) {
   const ids = String(template.clientId || '').split(/[;,|]/).map(value => Number(value.split(':')[0])).filter(value => value > 0)
   const [clientId, setClientId] = useState<number | undefined>(fixedClientId || (ids.length === 1 ? ids[0] : undefined))
   const [initialMonth] = useState(() => {
     const sourcePeriod = sourceScenario && (sourceScenario.payPeriod || template.excelSource?.payPeriod)
     if (sourcePeriod) return sourcePeriod
+    if (requestedMonth) return requestedMonth
     const date = new Date()
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
   })

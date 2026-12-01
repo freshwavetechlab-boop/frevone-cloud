@@ -101,7 +101,7 @@ function pendingResult(employee: SimulationEmployee, clientId: number, payPeriod
   return { mode, clientId, employeeId: employee.id, employeeCode: employee.code, employeeName: employee.name, payPeriod, employee: employee.name, templateId: String(template.id || ''), complete: false, coverage: '', issues: [], inputs: [{ name: 'PRESENT_DAYS', value: null, source: 'Enter a temporary present-days value', unit: 'Days' }], ...(mode === 'EmployeeTemplate' ? { componentInputs: Object.fromEntries(template.lines.map(line => [String(line.componentId), null])) } : {}), lines: [], gross: null, deductions: null, benefits: null, net: null }
 }
 
-export default function EmployeePayrollSimulation({ template, components, clients, fixedClientId, payslipDesign, locationBindings, onClose, onTemplateMode }: PayrollSimulationProps & { onTemplateMode: () => void }) {
+export default function EmployeePayrollSimulation({ template, components, clients, fixedClientId, payslipDesign, locationBindings, initialMonth, onClose, onTemplateMode }: PayrollSimulationProps & { onTemplateMode: () => void }) {
   const ids = String(template.clientId || '').split(/[;,|]/).map(value => Number(value.split(':')[0])).filter(value => value > 0)
   const [clientId, setClientId] = useState<number | undefined>(fixedClientId || (ids.length === 1 ? ids[0] : undefined))
   const [mode, setMode] = useState<EmployeeMode>('EmployeeTemplate')
@@ -109,7 +109,7 @@ export default function EmployeePayrollSimulation({ template, components, client
   const locationContext = useLocationSimulationContext(clientId, template.id ? String(template.id) : undefined, effectiveBindings, template.lines.map(line => String(line.componentId)))
   const [selectedEmployees, setSelectedEmployees] = useState<SimulationEmployee[]>([]), [search, setSearch] = useState(''), [searching, setSearching] = useState(false)
   const [roster, setRoster] = useState<{ clientId?: number; search: string; items: SimulationEmployee[]; total: number | null; error: string }>({ search: '', items: [], total: null, error: '' })
-  const [payPeriod, setPayPeriod] = useState(() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` })
+  const [payPeriod, setPayPeriod] = useState(() => { if (initialMonth) return initialMonth; const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` })
   const periodChosen = useRef(false)
   const previousClient = useRef(clientId)
   const [editsByEmployee, setEditsByEmployee] = useState<Record<number, Record<string, string>>>({}), [states, setStates] = useState<Record<number, RowState>>({})

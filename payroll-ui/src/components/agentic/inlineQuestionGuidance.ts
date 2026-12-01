@@ -77,6 +77,13 @@ export function guidanceForInlineQuestion(question: InlineQuestion, context: Inl
     for (const value of presets) suggest(String(value), value)
     result.examples = result.suggestions.length ? result.suggestions.slice(0, 3).map(row => String(row.value))
       : [money ? 'Use the approved numeric amount; omit currency symbols and thousands separators.' : `Enter a valid number${bounds ? ` ${bounds}` : ''}.`]
+  } else if (question.kind === 'month' || question.kind === 'time') {
+    result.hint = question.kind === 'month' ? 'Choose the payroll month to use for attendance, simulation and payroll review. You can select a previous month.' : 'Choose a valid time using the time input. Keep the configured shift and local time zone in mind.'
+    result.examples = [question.kind === 'month' ? 'YYYY-MM — select the intended payroll month.' : 'HH:mm — select a time such as 09:00.']
+    if (typeof existing === 'string' && !inlineQuestionProblem(question, existing)) result.examples.unshift(existing)
+  } else if (question.kind === 'formula') {
+    result.hint = 'Use the approved client expression. Type a component code or function to see the existing formula editor suggestions; 0 remains zero.'
+    result.examples = ['0 — enter an individual employee amount later.', 'ROUND(BASIC * 20%, 0) — only when Basic is included and that client rule applies.']
   } else if (question.kind === 'date' || question.kind === 'datetime') {
     result.hint = `${/joining|received|working|issue|expiry|interview|source document|hiring request/i.test(title) ? 'Use the actual date recorded for this event or document.' : 'Choose the date that should apply to this step.'} ${question.kind === 'datetime' ? 'Include the time and check the time zone selected for this step.' : 'Use year, month and day.'}${question.required === false ? ' You can leave this optional date blank.' : ''}`
     result.examples = [question.kind === 'datetime' ? 'YYYY-MM-DD HH:mm — select a date and time.' : 'YYYY-MM-DD — select the actual date.']

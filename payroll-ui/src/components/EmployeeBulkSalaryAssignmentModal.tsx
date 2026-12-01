@@ -12,13 +12,14 @@ export type SalaryAssignmentReview = {
   apply: () => Promise<void>
 }
 type Props = {
+  initialTemplateId?: string
   clientId: number; clientName: string; employees: Employee[]; templates: Structure[]; loading: boolean; filtered: boolean
   canRemoveTestPayroll: boolean
   onCancel: () => void; onAssign: (request: SalaryAssignmentRequest) => Promise<SalaryAssignmentReview | undefined>
 }
 
-export default function EmployeeBulkSalaryAssignmentModal({ clientId, clientName, employees, templates, loading, filtered, canRemoveTestPayroll, onCancel, onAssign }: Props) {
-  const [templateId, setTemplateId] = useState<string>()
+export default function EmployeeBulkSalaryAssignmentModal({ clientId, clientName, employees, templates, loading, filtered, canRemoveTestPayroll, onCancel, onAssign, initialTemplateId }: Props) {
+  const [templateId, setTemplateId] = useState<string | undefined>(initialTemplateId)
   const [selection, setSelection] = useState<number[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

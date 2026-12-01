@@ -10,6 +10,7 @@ import { useSessionPreference } from '../hooks/useRecruitmentPreferences'
 import { scopeSalaryTemplates } from '../utils/salaryTemplateContext'
 import { useAuthSession } from './AuthGate'
 import SalaryFormulaInput from './SalaryFormulaInput'
+import { nonNegativeSalaryAmount } from '../utils/salaryTemplateFormulaValidation'
 import './LocationSalaryRulesEditor.css'
 
 type Props = {
@@ -18,6 +19,7 @@ type Props = {
   components: Component[]
   templates?: Structure[]
   componentIds?: string[]
+  initialComponentIds?: string[]
   templateLines?: StructureLine[]
   templateId?: string
   workLocationId?: number
@@ -27,7 +29,7 @@ type Props = {
 }
 type Selector = { workLocationId: number }
 
-export default function LocationSalaryRulesEditor({ clientId, locations, components, templates = [], componentIds, templateLines, templateId, workLocationId, onSaved, onDirtyChange, onBusyChange }: Props) {
+export default function LocationSalaryRulesEditor({ clientId, locations, components, templates = [], componentIds, initialComponentIds, templateLines, templateId, workLocationId, onSaved, onDirtyChange, onBusyChange }: Props) {
   const session = useAuthSession()
   const [document, setDocument] = useState<LocationSalaryRulesDocument | null>(null)
   const [baseline, setBaseline] = useState(''), [loading, setLoading] = useState(false), [saving, setSaving] = useState(false)
@@ -37,6 +39,8 @@ export default function LocationSalaryRulesEditor({ clientId, locations, compone
   const [selectedLocations, setSelectedLocations] = useSessionPreference<number[]>(`location-salary-rules.locations:${session?.user.id}:${clientId}`, workLocationId ? [workLocationId] : [])
   const [selectedTemplateId, setSelectedTemplateId] = useSessionPreference<string>(`location-salary-rules.template:${session?.user.id}:${clientId}`, '')
   const [formulaDrafts, setFormulaDrafts] = useState<Record<string, string>>({})
+  const initialColumnsKey = initialComponentIds?.join('|') || ''
+  useEffect(() => { if (initialColumnsKey) setSelectedColumns(initialColumnsKey.split('|')) }, [clientId, initialColumnsKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const applicableTemplates = useMemo(() => scopeSalaryTemplates(templates.filter(template => template.active && template.id > 0 && template.lines.length > 0), clientId), [templates, clientId])
   const selectedTemplate = applicableTemplates.find(template => String(template.id) === (templateId || selectedTemplateId)) || (!templateId && applicableTemplates.length === 1 ? applicableTemplates[0] : undefined)
   const contextLines = templateLines ?? selectedTemplate?.lines, contextTemplateId = templateLines ? templateId : selectedTemplate ? String(selectedTemplate.id) : undefined
@@ -57,7 +61,7 @@ export default function LocationSalaryRulesEditor({ clientId, locations, compone
   const problems = formulaRules.flatMap(rule => {
     const component = active.find(item => String(item.id) === rule.componentId)
     const label = rule.workLocationId ? roster.find(location => location.id === rule.workLocationId)?.name || `Location #${rule.workLocationId}` : 'Saved default'
-    const errors = rule.formula?.trim() ? validateLocationRuleFormula(rule.formula, catalogueReady ? locationRuleKnownTokens(tokens, component) : undefined) : ['Clear the empty override or enter a formula.']
+    const errors = rule.formula?.trim() ? validateLocationRuleFormula(rule.formula, catalogueReady ? locationRuleKnownTokens(tokens, component) : undefined, nonNegativeSalaryAmount(component)) : ['Clear the empty override or enter a formula.']
     return errors.map(text => `${label} · ${component?.name || rule.componentId}: ${text}`)
   })
   const formulasPending = formulaRules.length > 0 && catalogue.loading
@@ -117,7 +121,7 @@ export default function LocationSalaryRulesEditor({ clientId, locations, compone
     const key = `${selector.workLocationId}|${id}`
     const value = formulaDrafts[key] ?? (locationRuleFormulaText(effective) || (contextLines ? mainFormula(id) : ''))
     return <div className="location-salary-rule-cell">
-      <SalaryFormulaInput label={`${label} · ${component.name} formula`} value={value} values={formulaValues} includedComponentIds={included} excludeComponentId={id} reviewTokens={catalogueReady ? locationRuleKnownTokens(tokens, component) : undefined}
+      <SalaryFormulaInput nonNegative={nonNegativeSalaryAmount(component)} label={`${label} · ${component.name} formula`} value={value} values={formulaValues} includedComponentIds={included} excludeComponentId={id} reviewTokens={catalogueReady ? locationRuleKnownTokens(tokens, component) : undefined}
         disabled={!editable} defaultOnClear={false} placeholder={contextLines ? '0' : 'Use assigned template'} title={legacy || (inherited ? `Saved default: ${locationRuleFormulaText(effective) || 'saved calculation'}` : contextLines ? 'Starts with this template’s formula. Edit to override this work location. Enter 0 to pay zero.' : 'Uses each employee’s assigned template until you enter a location formula. Enter 0 to pay zero.')}
         onChange={text => { setFormulaDrafts(current => ({ ...current, [key]: text })); update(replaceLocationFormula(document, selector, id, text, direct?.id || crypto.randomUUID())) }} />
       {legacy && <small className="location-salary-legacy-hint">{legacy}</small>}

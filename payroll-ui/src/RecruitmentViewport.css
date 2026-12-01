@@ -1,5 +1,5 @@
-/* The shell owns the viewport; only the active records region scrolls. */
-.hrms-content:has(.recruitment-viewport) { display: flex; overflow: hidden; padding-bottom: 10px; scrollbar-gutter: auto; }
+/* Record surfaces retain their flex layout in embedded workspaces. The main
+   shell page uses PageContentScroll.css for natural-height document scrolling. */
 .hrms-content:has(.recruitment-viewport) > .hrms-page-body,
 .recruitment-viewport,
 .recruitment-viewport :is(.recruitment-workspace-surface, .recruitment-workspace-content, .talent-workspace, .interview-operations-workspace, .candidate-applications-workspace, .candidate-applications-main, .rfr-manager, .posting-manager, .posting-workspace-layout, .work-order-workspace, .global-talent-pool, .unified-pipeline-workspace),
@@ -126,7 +126,7 @@
 .recruitment-pipeline-both .pipeline-results.is-both :is(.demand-pipeline-columns, .pipeline-board-columns) { height: auto; align-items: start; }
 .recruitment-pipeline-both .pipeline-results.is-both :is(.demand-pipeline-lane, .pipeline-board-column) { height: auto; min-height: 460px; }
 .recruitment-pipeline-both .pipeline-results.is-both :is(.demand-pipeline-lane-body, .pipeline-board-column-body) { height: auto; max-height: none; overflow-y: visible; }
-.recruitment-pipeline-both .pipeline-results.is-both > :is(.pipeline-demand-table, .pipeline-table-view) { height: max(520px, 65dvh); }
+.recruitment-pipeline-both .pipeline-results.is-both > :is(.pipeline-demand-table, .pipeline-table-view) { height: auto; }
 /* Off-screen cards retain their actions/state while the browser skips painting them. */
 .recruitment-viewport :is(.demand-card, .journey-candidate-card, .pipeline-card) { content-visibility: auto; contain-intrinsic-size: auto 300px; }
 

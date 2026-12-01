@@ -11,17 +11,18 @@ public sealed partial class RecruitmentTalentRepository
         await db.OpenAsync();
         var offer = (await OfferRowsAsync(db, user, null, null)).FirstOrDefault(row => row.Id == offerId);
         if (offer is null) return null;
-        if (offer.Status is not ("Draft" or "Approved"))
+        var alreadyReleased = offer.Status == "Pending Candidate";
+        if (offer.Status is not ("Draft" or "Approved" or "Pending Candidate"))
             throw new InvalidOperationException("Only a draft or approved offer can be submitted or released.");
-        var (policy, error) = await PipelineOfferPolicyAsync(db, offer.ApplicationId, offer.OfferedCtc,
+        var (policy, error) = alreadyReleased ? ((PipelineOfferPolicyContext?)null, "") : await PipelineOfferPolicyAsync(db, offer.ApplicationId, offer.OfferedCtc,
             offer.Currency, offer.Id, offer.StageOfferConfigurationId, offer.PipelineStageInstanceId);
         if (!string.IsNullOrWhiteSpace(error)) throw new InvalidOperationException(error);
-        if (offer.StageOfferConfigurationId.HasValue && policy is null)
+        if (!alreadyReleased && offer.StageOfferConfigurationId.HasValue && policy is null)
             throw new InvalidOperationException("The pipeline offer configuration used by this offer is no longer available. Restore the published pipeline configuration before release.");
         if (policy is { VarianceExceeded: true, RequireApprovalWhenVarianceExceeded: false })
             throw new InvalidOperationException("The offer exceeds the allowed budget. Reduce the CTC or configure a budget-variance approval workflow before release.");
-        var globalApprovalEnabled = policy is null && (await FeatureSettingsAsync(db, offer.ClientId)).EnableOfferApproval;
-        var requiresApproval = OfferMailRequiresApproval(offer.Status, policy is not null,
+        var globalApprovalEnabled = !alreadyReleased && policy is null && (await FeatureSettingsAsync(db, offer.ClientId)).EnableOfferApproval;
+        var requiresApproval = !alreadyReleased && OfferMailRequiresApproval(offer.Status, policy is not null,
             policy?.ApprovalWorkflowId, policy?.VarianceExceeded ?? false,
             policy?.RequireApprovalWhenVarianceExceeded ?? false, globalApprovalEnabled);
         var recipient = await db.QuerySingleAsync<OfferMailIntentRecipient>(@"SELECT candidate.Email CandidateEmail,

@@ -1,4 +1,5 @@
 import { clientChoice } from '../components/ClientOption'
+import { usePayrollAgenticPage, usePayrollNativeTool, usePayrollNativeState } from '../components/agentic/PayrollAgenticBridge'
 import { isUnrestrictedClientAdmin } from '../utils/clientAccess'
 import EmployeeResignationAction from '../components/EmployeeResignationAction'
 import EmployeeRosterReconciliation from '../components/EmployeeRosterReconciliation'
@@ -83,6 +84,8 @@ const defaultSkillCategories = ['Highly skilled', 'Skilled', 'Semi-skilled', 'Un
 export type EmployeePageView = 'master' | 'org'
 
 export default function EmployeePage({ view = 'master' }: { view?: EmployeePageView }) {
+  const assistant = usePayrollNativeTool()
+  const assistantAction = useRef('')
   const notify = useToast()
   const session = useAuthSession()
   const canRemoveTestPayroll = !!session?.user.isActive && !session.user.mustChangePassword && isUnrestrictedClientAdmin(session.user)
@@ -123,14 +126,14 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
   const [fieldError, setFieldError] = useState('')
   const [searchParams, setSearchParams] = useSearchParams()
   const route = useLocation()
-  const fromDashboard = searchParams.get('source') === 'workforce'
-  const linkedEmployeeId = Number(searchParams.get('employeeId')) > 0 ? Number(searchParams.get('employeeId')) : 0
+  const fromDashboard = !assistant && searchParams.get('source') === 'workforce'
+  const linkedEmployeeId = !assistant && Number(searchParams.get('employeeId')) > 0 ? Number(searchParams.get('employeeId')) : 0
   const fromEmployeeLinks = linkedEmployeeId > 0 && !fromDashboard
   const linkedRelation = searchParams.get('employeeLink') || ''
   const linkedManagerUserIds = new Set((searchParams.get('managerUserIds') || '').split(',').map(Number).filter(id => id > 0))
-  const [savedClient, setClientFilter] = useSessionPreference('employees.ui:' + session?.user.id + ':client', 0)
-  useEffect(() => { const id = Number(searchParams.get('clientId')); if (!fromDashboard && clients.some(client => client.id === id) && (!clientScoped || id === scopedClientId)) setClientFilter(id) }, [searchParams, clients, clientScoped, scopedClientId, fromDashboard])
-  const clientFilter = clientScoped ? scopedClientId : fromDashboard || fromEmployeeLinks ? Number(searchParams.get('clientId') || 0) : savedClient
+  const [savedClient, setClientFilter] = useSessionPreference((assistant ? 'employees.assistant:' : 'employees.ui:') + session?.user.id + ':client', 0)
+  useEffect(() => { const id = Number(searchParams.get('clientId')); if (!assistant && !fromDashboard && clients.some(client => client.id === id) && (!clientScoped || id === scopedClientId)) setClientFilter(id) }, [searchParams, clients, clientScoped, scopedClientId, fromDashboard, !!assistant])
+  const clientFilter = assistant?.clientId || (clientScoped ? scopedClientId : fromDashboard || fromEmployeeLinks ? Number(searchParams.get('clientId') || 0) : savedClient)
   const currentClientFilter = useRef(clientFilter); currentClientFilter.current = clientFilter
   useEffect(() => { setDeleteTarget(null); setResignTarget(null) }, [dataScope, clientFilter])
   useEffect(() => {
@@ -154,7 +157,7 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
   const [upload, setUpload] = useState<{ open: boolean; state: BulkUploadState; percent: number; summary: BulkUploadSummary; assignment?: Pick<SalaryAssignmentReview, 'alreadyAssigned' | 'blocked'> }>({ open: false, state: 'uploading', percent: 0, summary: { totalRows: 0 } })
   const [trackedJob, setTrackedJob] = useState<TrackedEmployeeJob>()
   const [jobOpen, setJobOpen] = useState(false)
-  const linkedImportJob = searchParams.get('importJobId')
+  const linkedImportJob = assistant ? null : searchParams.get('importJobId')
   useEffect(() => {
     const linkedClient = Number(searchParams.get('clientId'))
     if (!linkedImportJob || !linkedClient || linkedClient !== clientFilter || view !== 'master' || !session?.user.permissions.includes('employees.manage')) return
@@ -199,6 +202,7 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
   useEffect(() => { setEmployeeCodeHints(null) }, [dataScope, clientFilter, preview.open, employeePreviewSource?.fileName])
   const [importReview, setImportReview] = useState<{ file: File; clientId: number; operation: BulkImportOperation; mappedSalaryImport: boolean; review: EmployeeImportPreflight } | null>(null)
   const [importReviewBusy, setImportReviewBusy] = useState(false)
+  usePayrollNativeState({ busy: savingEmployee || previewImporting || importReviewBusy || bulkSalaryLoading || upload.open && upload.state === 'uploading', locked: modalOpen || bulkMapperOpen || preview.open || !!importReview || !!rosterFile || assignmentClient !== undefined || !!deleteTarget || !!resignTarget || !!templateDownloadChoice || !!fieldClient })
   const chosenStructure = assignedEmployeeSalaryTemplate(setup.salaryStructures, employee.clientId, employee.salaryStructureId)
   const rawEmployeeSalary = salaryRecord(employee)
   const structureLineIds = chosenStructure?.lines.map(line => String(line.componentId)) ?? []
@@ -246,7 +250,7 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     const current = readers(); void current?.load()
     return () => { current?.dispose(); if (pageReads.current?.loader === current) pageReads.current = null }
   }, [dataScope])
-  const changeClientFilter = (id: number) => { setClientFilter(id); if (fromDashboard || fromEmployeeLinks) setSearchParams(id ? { clientId: String(id) } : {}) }
+  const changeClientFilter = (id: number) => { if (assistant) return; setClientFilter(id); if (fromDashboard || fromEmployeeLinks) setSearchParams(id ? { clientId: String(id) } : {}) }
   const calcSalary = (ctc: number, salaryStructure = chosenStructure, overrides: Record<string, string | number> = {}, sourceSetup = setup) => calculateSalaryJson(ctc, sourceSetup.salaryComponents, salaryStructure, overrides)
   const withSalary = (row: Employee, salaryJson: string): Employee => ({ ...row, salaryJson, salaryComponents: numberRecord(salaryJson) })
   const inferSalaryOverrides = (row: Employee, salaryStructure?: Structure, sourceSetup = setup) => {
@@ -632,11 +636,17 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
   const linkedOrgEmployees = fromEmployeeLinks ? employees.filter(row => row.isActive && (!clientFilter || row.clientId === clientFilter)
     && (linkedRelation === 'manager-users' ? linkedManagerUserIds.has(Number(row.reportingManagerUserId)) : Number(row.reportingManagerId) === linkedEmployeeId)) : employees.filter(row => row.isActive)
   const clientScopeOptions = useMemo(() => employeeClientOptions(clients, employees, !directoryLoaded), [clients, employees, directoryLoaded])
+  usePayrollAgenticPage({ clientId: clientFilter, task: 'employees', onClientChange: changeClientFilter, refresh: () => { void load() } })
+  useEffect(() => {
+    if (!assistant || !assistant.action || !directoryLoaded || assistantAction.current) return
+    assistantAction.current = `${assistant.clientId}:${assistant.action}`
+    openSalaryTools(assistant.action, employees.filter(row => row.clientId === assistant.clientId && row.isActive))
+  }, [assistant?.clientId, assistant?.action, directoryLoaded])
 
   return <section className={`employee-master${view === 'master' ? ' employee-record-page' : ''}`}>
     {fieldError && <Alert type="error" showIcon message={fieldError} action={<Button onClick={() => setDocumentRevision(value => value + 1)}>Retry</Button>} />}
     {fromEmployeeLinks && view === 'org' && <div className="employee-dashboard-scope"><Tag color="blue">Linked reporting records: {linkedEmployeeLabel}</Tag><Button size="small" onClick={() => changeClientFilter(clientFilter)}>Show full organization</Button></div>}
-    {view === 'master' ? <EmployeeDirectory onEmployeesChanged={load} fieldExchange={fieldExchange} configureFields={setFieldClient} onExcelExport={exportEmployees} documentRevision={documentRevision} clientScoped={clientScoped} clients={clients} clientScopeOptions={clientScopeOptions} locations={locations} employees={visibleEmployees} clientFilter={clientFilter} setClientFilter={changeClientFilter} dashboardKey={fromDashboard || fromEmployeeLinks ? route.key : ''} referenceContext={fromEmployeeLinks} dashboardFilters={fromEmployeeLinks ? linkedEmployeeLabel : fromDashboard ? workforceFields.filter(key => searchParams.has(key)).map(key => searchParams.get(key)!).join(' / ') || 'All active employees' : ''} clearDashboard={() => { setClientFilter(clientFilter); setSearchParams({}) }} onNew={newEmployee} onEdit={editEmployee} onDelete={deleteEmployee} onResign={setResignTarget} onDownloadTemplate={downloadTemplate} onBulkTool={openSalaryTools} /> : <EmployeeOrgStructure clientScoped={clientScoped} clients={clients} locations={locations} employees={linkedOrgEmployees} lookupEmployees={employees} reference={fromEmployeeLinks ? linkedEmployeeLabel : undefined} clientFilter={clientFilter} setClientFilter={changeClientFilter} />}
+    {view === 'master' ? <EmployeeDirectory onEmployeesChanged={load} fieldExchange={fieldExchange} configureFields={setFieldClient} onExcelExport={exportEmployees} documentRevision={documentRevision} clientScoped={clientScoped || !!assistant} clients={clients} clientScopeOptions={clientScopeOptions} locations={locations} employees={visibleEmployees} clientFilter={clientFilter} setClientFilter={changeClientFilter} dashboardKey={fromDashboard || fromEmployeeLinks ? route.key : ''} referenceContext={fromEmployeeLinks} dashboardFilters={fromEmployeeLinks ? linkedEmployeeLabel : fromDashboard ? workforceFields.filter(key => searchParams.has(key)).map(key => searchParams.get(key)!).join(' / ') || 'All active employees' : ''} clearDashboard={() => { setClientFilter(clientFilter); setSearchParams({}) }} onNew={newEmployee} onEdit={editEmployee} onDelete={deleteEmployee} onResign={setResignTarget} onDownloadTemplate={downloadTemplate} onBulkTool={openSalaryTools} /> : <EmployeeOrgStructure clientScoped={clientScoped} clients={clients} locations={locations} employees={linkedOrgEmployees} lookupEmployees={employees} reference={fromEmployeeLinks ? linkedEmployeeLabel : undefined} clientFilter={clientFilter} setClientFilter={changeClientFilter} />}
     {deleteTarget && <EmployeeLifecycleDialog key={deleteTarget.id} employee={deleteTarget} onClose={() => setDeleteTarget(null)} onChanged={load} onResign={row => { setDeleteTarget(null); setResignTarget(row) }} />}
     {resignTarget && <EmployeeResignationAction key={resignTarget.id} clientId={resignTarget.clientId} employees={[{ id: resignTarget.id, employeeCode: resignTarget.employeeCode, name: `${resignTarget.firstName} ${resignTarget.lastName}`.trim() }]} open hideTrigger onOpenChange={open => { if (!open) setResignTarget(null) }} onSaved={async () => { await load(); notify('Resignation saved. Employment and linked ESS access follow the last working date.', 'success') }} />}
     {modalOpen && <div className="employee-modal-backdrop" onClick={() => { if (!saveInFlight.current) closeModal() }}>
@@ -648,7 +658,7 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
         <EmployeePanel dirty={editKind !== 'none'} saving={savingEmployee} saveError={saveError} clientScoped={clientScoped} employee={employee} setEmployeeCode={code => setEmployee(current => ({ ...current, employeeCode: code }))} setEmployee={row => setEmployee(normalizeEmployeeSalary(row, salaryOverrides))} employeeInfotype={employeeInfotype} setEmployeeInfotype={value => { setEmployeeInfotype(value as EmployeeInfotypeCode); setChangeReason('') }} changeReason={changeReason} setChangeReason={setChangeReason} clients={clients} locations={locations} managerUsers={managerUsers} templates={setup.salaryStructures} salaryComponents={setup.salaryComponents} deps={deps} desigs={desigs} grades={grades} skillCategories={skillCategories} employmentTypes={employmentTypes} applyClient={applyClient} applyStructure={applyStructure} applyCtc={applyCtc} structureComponents={structureComponents} employeeSalary={employeeSalary} salaryOverrides={salaryOverrides} empLine={empLine} empMonthly={empMonthly} saveEmployee={saveEmployee} closeModal={closeModal} infotypes={infotypes} runEmployeeAction={runEmployeeAction} />
       </section>
     </div>}
-    {assignmentClient === clientFilter && clientFilter > 0 && <EmployeeBulkSalaryAssignmentModal key={clientFilter} clientId={clientFilter} clientName={clients.find(row => row.id === clientFilter)?.name ?? ''} employees={assignmentEmployees} filtered={filteredAssignment} templates={bulkSalaryTemplates} canRemoveTestPayroll={canRemoveTestPayroll} loading={bulkSalaryLoading || !directoryLoaded} onCancel={() => setAssignmentClient(undefined)} onAssign={reviewSalaryAssignment} />}
+    {assignmentClient === clientFilter && clientFilter > 0 && <EmployeeBulkSalaryAssignmentModal initialTemplateId={assistant?.templateId ? String(assistant.templateId) : undefined} key={clientFilter} clientId={clientFilter} clientName={clients.find(row => row.id === clientFilter)?.name ?? ''} employees={assignmentEmployees} filtered={filteredAssignment} templates={bulkSalaryTemplates} canRemoveTestPayroll={canRemoveTestPayroll} loading={bulkSalaryLoading || !directoryLoaded} onCancel={() => setAssignmentClient(undefined)} onAssign={reviewSalaryAssignment} />}
     {rosterFile?.clientId === clientFilter && rosterFile.scope === dataScope && session?.user.permissions.includes('employees.manage') && <EmployeeRosterReconciliation key={`employee-roster:${dataScope}:${clientFilter}`} open={!importReview && !preview.open && !previewImporting && !importReviewBusy} clientId={clientFilter} clientName={clients.find(row => row.id === clientFilter)?.name || ''} file={rosterFile.file}
       codePrefix={employeeDraftPrefix(employees.filter(row => row.clientId === clientFilter).map(row => row.employeeCode), clients.find(row => row.id === clientFilter)?.code || '')}
       onClose={() => setRosterFile(null)} onChanged={async () => { await load(); notifyEmployeeMasterSaved(clientFilter) }}
@@ -656,7 +666,7 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
       onEditUpload={file => { setImportReview(null); setRosterFile(null); void previewEmployeeUpload(file, {}, 'upsert', true) }}
       onReviewImport={(file, review) => setImportReview({ file, clientId: clientFilter, operation: 'upsert', mappedSalaryImport: false, review: normalizeEmployeeImportPreflight(review) })}
       onRehire={id => { const row = employees.find(employee => employee.id === id && employee.clientId === clientFilter); if (!row) { notify('Refresh Employee Master to review this returning employee.', 'warning'); return }; setRosterFile(null); void editEmployee(row, '0000') }} />}
-    <SmartBulkUploadMapper key={`employee-mapper:${dataScope}:${clientFilter}`} open={bulkMapperOpen} clientId={clientFilter} initialOperation={bulkOperation} definition={bulkDefinition} resolveEmployeeCodesOnReview={reconcileUpload} initialSalaryTemplateId={preferredSalaryTemplate} salaryTemplates={configuredBulkSalaryTemplates} salaryComponents={setup.salaryComponents} salaryLoading={bulkSalaryLoading} clientCode={clients.find(client => client.id === clientFilter)?.code ?? ''} existingEmployeeCodes={employees.filter(row => row.clientId === clientFilter).map(row => row.employeeCode)} onCancel={() => setBulkMapperOpen(false)} onPrepared={reviewMappedEmployeeUpload} onTemplateFile={reviewTemplateEmployeeUpload} onDownloadTemplate={downloadTemplate} onCreateSalaryTemplate={canConfigureSalaryTemplates ? () => window.location.assign(`/settings/salary-templates?clientId=${clientFilter}`) : undefined} />
+    {bulkMapperOpen && <SmartBulkUploadMapper key={`employee-mapper:${dataScope}:${clientFilter}`} open clientId={clientFilter} initialOperation={bulkOperation} definition={bulkDefinition} resolveEmployeeCodesOnReview={reconcileUpload} initialSalaryTemplateId={assistant?.templateId ? String(assistant.templateId) : preferredSalaryTemplate} salaryTemplates={configuredBulkSalaryTemplates} salaryComponents={setup.salaryComponents} salaryLoading={bulkSalaryLoading} clientCode={clients.find(client => client.id === clientFilter)?.code ?? ''} existingEmployeeCodes={employees.filter(row => row.clientId === clientFilter).map(row => row.employeeCode)} onCancel={() => setBulkMapperOpen(false)} onPrepared={reviewMappedEmployeeUpload} onTemplateFile={reviewTemplateEmployeeUpload} onDownloadTemplate={downloadTemplate} onCreateSalaryTemplate={!assistant && canConfigureSalaryTemplates ? () => window.location.assign(`/settings/salary-templates?clientId=${clientFilter}`) : undefined} />}
     <Modal title="Salary template required" open={salarySetupGuide > 0 && salarySetupGuide === clientFilter} onCancel={() => setSalarySetupGuide(0)} footer={<Space><Button onClick={() => setSalarySetupGuide(0)}>Close</Button>{canConfigureSalaryTemplates && <Button type="primary" href={`/settings/salary-templates?clientId=${clientFilter}`}>Add salary template</Button>}</Space>}>
       <Alert type="info" showIcon message="Kindly add a salary template first." description={canConfigureSalaryTemplates ? 'Configure this client’s salary components and formulas, then download the employee template with its salary input columns.' : 'Ask an administrator to configure this client’s salary template before uploading new employees.'} />
     </Modal>

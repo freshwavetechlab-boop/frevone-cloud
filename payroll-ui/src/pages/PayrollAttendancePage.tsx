@@ -1,11 +1,13 @@
-import { ApartmentOutlined, TeamOutlined } from '@ant-design/icons'
+import { ApartmentOutlined, ReloadOutlined, TeamOutlined } from '@ant-design/icons'
+import { Alert, Button } from 'antd'
 import { clientChoice } from '../components/ClientOption'
+import { usePayrollAgenticPage, usePayrollNativeTool } from '../components/agentic/PayrollAgenticBridge'
 import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import PayrollLocationAttendance from '../components/PayrollLocationAttendance'
 import SearchSelect from '../components/SearchSelect'
 import { useToast, type ToastType } from '../components/ToastProvider'
-import { getClients } from '../services/payrollService'
+import { getClientsResult } from '../services/payrollService'
 import { getAttendanceGroupsResult } from '../services/leaveAttendanceService'
 import type { AttendanceGroup, Client } from '../types/payroll'
 import { useAuthSession } from '../components/AuthGate'
@@ -26,6 +28,7 @@ const policyBatchName = (groups: AttendanceGroup[]) => {
 }
 
 export default function PayrollAttendancePage() {
+  const assistant = usePayrollNativeTool()
   const session = useAuthSession()
   const scopedClientId = Number(session?.user.clientId || 0)
   const clientScoped = scopedClientId > 0 && !session?.user.permissions.includes('settings.manage')
@@ -37,15 +40,16 @@ export default function PayrollAttendancePage() {
     const stateGroupIds = idsFromState(routeState?.groupIds)
     const stateEmployeeIds = idsFromState(routeState?.employeeIds)
     return {
-      clientId: Number(routeState?.clientId || params.get('clientId') || 0) || 0,
-      period: validPeriod(routeState?.period || params.get('period')),
-      policyBatchId: (routeState?.policyBatchId || params.get('policyBatchId') || '').trim(),
-      groupIds: stateGroupIds.length ? stateGroupIds : idsFrom(params.get('groupIds')),
-      employeeIds: stateEmployeeIds.length ? stateEmployeeIds : idsFrom(params.get('employeeIds'))
-      , workLocationId: Number(routeState?.workLocationId || params.get('workLocationId') || 0)
+      clientId: assistant?.clientId || Number(routeState?.clientId || params.get('clientId') || 0) || 0,
+      period: assistant?.period || validPeriod(routeState?.period || params.get('period')),
+      policyBatchId: assistant ? '' : (routeState?.policyBatchId || params.get('policyBatchId') || '').trim(),
+      groupIds: assistant ? [] : stateGroupIds.length ? stateGroupIds : idsFrom(params.get('groupIds')),
+      employeeIds: assistant?.employeeIds || (stateEmployeeIds.length ? stateEmployeeIds : idsFrom(params.get('employeeIds')))
+      , workLocationId: assistant ? 0 : Number(routeState?.workLocationId || params.get('workLocationId') || 0)
     }
-  }, [location.search, routeState])
+  }, [location.search, routeState, assistant?.clientId, assistant?.period, assistant?.employeeIds])
   const [clients, setClients] = useState<Client[]>([])
+  const [clientError, setClientError] = useState(''), [clientReload, setClientReload] = useState(0), [clientsLoading, setClientsLoading] = useState(true)
   const [groups, setGroups] = useState<AttendanceGroup[]>([])
   const [clientId, setClientId] = useState(0)
   const [reviewScope, setReviewScope] = useState('')
@@ -57,8 +61,11 @@ export default function PayrollAttendancePage() {
 
   useEffect(() => {
     let activeRequest = true
-    void getClients(true).then((rows) => {
+    setClientError(''); setClientsLoading(true)
+    void getClientsResult(true, false, { loader: false, forceRefresh: clientReload > 0 }).then((result) => {
       if (!activeRequest) return
+      if (!result.ok) throw Error(result.error || 'Clients could not be loaded.')
+      const rows = result.data
       const active = rows.filter(row => row.isActive)
       setClients(active)
       setClientId(current => {
@@ -66,9 +73,9 @@ export default function PayrollAttendancePage() {
         if (clientScoped) return scopedClientId
         return routeContext.clientId && active.some(client => client.id === routeContext.clientId) ? routeContext.clientId : 0
       })
-    }).catch(() => { if (activeRequest) setGroupsError('Clients could not be loaded. Refresh to try again.') })
+    }).catch(error => { if (activeRequest) setClientError(error instanceof Error ? error.message : 'Clients could not be loaded.') }).finally(() => { if (activeRequest) setClientsLoading(false) })
     return () => { activeRequest = false }
-  }, [clientScoped, routeContext.clientId, scopedClientId])
+  }, [clientScoped, routeContext.clientId, scopedClientId, clientReload])
 
   useEffect(() => {
     if (!routeContext.clientId && !routeContext.period && !routeContext.policyBatchId && !routeContext.groupIds.length && !routeContext.employeeIds.length) return
@@ -162,12 +169,22 @@ export default function PayrollAttendancePage() {
   }, [groups, reviewScope, selectedGroups])
 
   const headerClient = <PageHeaderPortal slot="attendance-review-client-controls">
-    {!clientScoped && <label className="attendance-review-client"><span><TeamOutlined /> Client</span><SearchSelect testId="attendance-client-select" value={clientId || ''} placeholder="Select client" onChange={value => { setClientId(Number(value)); setGroups([]); setGroupsLoaded(false); setReviewScope(''); setRequestedBatchId(''); setFocusedEmployeeIds([]) }} options={clients.map(clientChoice)} /></label>}
+    {!clientScoped && !assistant && <label className="attendance-review-client"><span><TeamOutlined /> Client</span><SearchSelect testId="attendance-client-select" value={clientId || ''} placeholder="Select client" onChange={value => { setClientId(Number(value)); setGroups([]); setGroupsLoaded(false); setReviewScope(''); setRequestedBatchId(''); setFocusedEmployeeIds([]) }} options={clients.map(clientChoice)} /></label>}
   </PageHeaderPortal>
   const clientControl = <label className="attendance-review-field attendance-review-policy"><span><ApartmentOutlined /> Attendance policy</span><SearchSelect testId="attendance-policy-select" value={groupsLoaded && reviewScopeOptions.some(option => option.value === reviewScope) ? reviewScope : ''} placeholder={!clientId ? 'Select client first' : !groupsLoaded ? 'Loading policies...' : 'Select attendance policy'} disabled={!clientId || !groupsLoaded || !groups.length} onChange={value => { setReviewScope(value); setRequestedBatchId(''); setFocusedEmployeeIds([]) }} options={reviewScopeOptions} /></label>
-  const onPayrollNavigate: AttendancePayrollNavigate = (step, scope) => navigate(attendancePayrollUrl({ clientId, period: scope.month,
+  usePayrollAgenticPage({ clientId, task: 'attendance', period: routeContext.period, onClientChange: id => { setClientId(id); setGroupsLoaded(false); setReviewScope(''); setRequestedBatchId(''); setFocusedEmployeeIds([]) } })
+  const onPayrollNavigate: AttendancePayrollNavigate = (step, scope) => {
+    if (assistant) { if (step === 'employees') assistant.done(); else void assistant.open({ kind: 'payroll', clientId, period: scope.month, employeeIds: scope.employeeIds || selectedGroup?.employeeIds || [] }); return }
+    navigate(attendancePayrollUrl({ clientId, period: scope.month,
     groupIds: selectedGroups.map(group => group.id), employeeIds: scope.employeeIds || selectedGroup?.employeeIds || [], workLocationId: scope.workLocationId,
     policyBatchId: reviewScope.startsWith('batch:') ? reviewScope.slice(6) : routeContext.clientId === clientId && routeContext.groupIds.length === selectedGroups.length && selectedGroups.every(group => routeContext.groupIds.includes(group.id)) ? requestedBatchId : '' }, step))
+  }
+
+  if (clientError || clientsLoading) return <section className="pay-runs payroll-attendance-page">
+    {headerClient}
+    <PageHeaderPortal slot="attendance-review-page-controls"><div className="attendance-review-toolbar">{clientControl}</div></PageHeaderPortal>
+    {clientError ? <Alert type="error" showIcon message="Clients could not be loaded" description={clientError} action={<Button icon={<ReloadOutlined />} onClick={() => setClientReload(value => value + 1)}>Retry clients</Button>} /> : <p role="status">Loading authorized clients…</p>}
+  </section>
 
   if (!clientId) return <section className="pay-runs payroll-attendance-page">
     {headerClient}

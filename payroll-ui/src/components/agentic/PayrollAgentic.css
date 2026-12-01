@@ -1,0 +1,14 @@
+.payroll-agentic-drawer .ant-drawer-body { padding: 0; }
+.payroll-agentic-tool-layer { flex: 1; min-height: 0; min-width: 0; flex-direction: column; }
+.payroll-agentic-chat-layer { flex: 1; min-height: 0; min-width: 0; flex-direction: column; }
+.payroll-agentic-native { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+.payroll-agentic-native-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border-color, #e9e5fa); }
+.payroll-agentic-native-heading > div { display: flex; flex-direction: column; gap: 4px; }
+.payroll-agentic-native-heading small { color: var(--text-secondary, #69778d); }
+.payroll-agentic-native-controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px; }
+.payroll-agentic-native-controls > span:empty { display: none; }
+.payroll-agentic-native-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; }
+.payroll-agentic-native-body > .employee-master, .payroll-agentic-native-body > .payroll-attendance-page, .payroll-agentic-native-body > .payroll-page { flex: 1; min-height: 0; }
+.payroll-agentic-native > footer { padding: 10px 16px; border-top: 1px solid var(--border-color, #e9e5fa); }
+.payroll-agentic-drawer .agentic-inline-review dd { white-space: pre-wrap; }
+@media (max-width: 600px) { .payroll-agentic-native-heading { align-items: flex-start; flex-wrap: wrap; }.payroll-agentic-native-body { padding: 8px; } }

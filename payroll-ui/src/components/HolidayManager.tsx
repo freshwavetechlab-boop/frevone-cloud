@@ -14,6 +14,7 @@ import RecruitmentRecordList from './RecruitmentRecordList'
 import { PageHeaderPortal } from './layout/AppPageHeader'
 import { Modal } from 'antd'
 import SearchSelect, { selectOptions } from './SearchSelect'
+import { usePayrollNativeState } from './agentic/PayrollAgenticBridge'
 
 const today = new Date().toISOString().slice(0, 10)
 const holidayTypes = ['Holiday', 'Restricted Holiday'] as const
@@ -58,6 +59,7 @@ export default function HolidayManager({ clientId, onMessage }: { clientId: numb
   const [upload, setUpload] = useState<HolidayBulkUpload>({ open: false, state: 'uploading', percent: 0, summary: { totalRows: 0 } })
   const [preview, setPreview] = useState<BulkUploadPreviewState>(emptyBulkUploadPreview)
   const [previewImporting, setPreviewImporting] = useState(false)
+  usePayrollNativeState({ busy: previewImporting || upload.open && upload.state === 'uploading', locked: drawerOpen || preview.open })
   const [previewConfirm, setPreviewConfirm] = useState<((preview: BulkUploadPreviewState) => Promise<void>) | null>(null)
   const years = Array.from({ length: 7 }, (_, index) => currentYear - 3 + index)
   const calendar = useMemo(() => monthNames.map((month, index) => ({ month, holidays: rows.filter(row => new Date(row.startDate).getMonth() === index || new Date(row.endDate).getMonth() === index) })), [rows])

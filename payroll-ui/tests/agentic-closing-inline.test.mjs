@@ -121,6 +121,60 @@ test('uncertain release has no automatic retry and gives no success receipt', as
   assert.deepEqual(uncertain.choices.map(row => row.value), ['pause'])
 })
 
+test('manual offer release skips email composition, preserves documents and requires an explicit reviewed delivery mode', async () => {
+  const h = harness({ get: async () => ok([offer()]), service: {
+    getOfferReleaseIntent: async () => ok({ requiresApproval: false, candidateEmail: '', fileName: 'offer.pdf', fileSizeBytes: 50 }),
+    getOfferDocumentRequestFields: async () => ok({ items: [{ fieldConfigurationId: 7, label: 'Educational Certificate', isRequired: true }] }),
+    updateOfferStatus: async (...args) => { assert.deepEqual(args, [51, 'Pending Candidate', '', [{ fieldConfigurationId: 7, required: true }], null, false, 'Manual']); return ok(offer({ status: 'Pending Candidate' })) },
+  }, answer(q) { if (q.title.startsWith('How should this reviewed offer')) return 'manual'; if (q.kind === 'review' && q.title.startsWith('Release this offer')) assert.deepEqual(q.rows.find(row => row.label === 'Documents').value, [{ Document: 'Educational Certificate', Required: true }]); return standardAnswer(q) } })
+  const result = await h.run('offer-release')
+  assert.match(result.message, /Manual delivery selected; no email was requested/)
+  assert.equal(h.calls.some(row => ['getOfferMailCompose', 'sendOfferMail'].includes(row.name)), false)
+})
+
+test('a PDF can be generated/reviewed and kept without requesting release, approval or email', async () => {
+  const h = harness({ get: async () => ok([offer({ offerLetterAttachmentPublicId: null, offerTemplateId: 6, offerTemplateName: 'Synthetic offer template' })]), service: { generateOfferLetter: async () => ok(offer({ offerTemplateId: 6 })) }, answer: q => q.document ? 'keep' : standardAnswer(q) })
+  const result = await h.run('offer-release')
+  assert.match(result.message, /not been released or emailed/)
+  assert.equal(h.calls.filter(row => row.name === 'generateOfferLetter').length, 1)
+  assert.equal(h.calls.some(row => ['getOfferReleaseIntent', 'updateOfferStatus', 'getOfferMailCompose'].includes(row.name)), false)
+  assert.equal(h.questions.find(q => q.document).document.publicId, 'letter51')
+})
+
+test('an unmapped offer template is reported before generation rather than called configured', async () => {
+  const h = harness({ get: async () => ok([offer({ offerLetterAttachmentPublicId: null, offerTemplateId: null })]), answer: standardAnswer })
+  const result = await h.run('offer-release')
+  assert.equal(result.pending, true); assert.match(result.message, /No offer template is mapped/)
+  assert.equal(h.calls.some(row => ['generateOfferLetter', 'updateOfferStatus'].includes(row.name)), false)
+})
+
+test('missing template hands off only through its configured administrator setup workflow after review', async () => {
+  const h = harness({ get: async path => path.includes('/lookups?') ? ok({ workflows: [
+    { id: 8, clientId: 42, isActive: true, resourceType: 'RecruitmentOffer', name: 'Offer approval, not setup' },
+    { id: 9, clientId: 99, isActive: true, resourceType: 'RecruitmentOfferSetup', name: 'Other client setup' },
+    { id: 10, clientId: 42, isActive: true, resourceType: 'RecruitmentOfferSetup', name: 'Administrator template setup' },
+  ] }) : path.includes('/requests/mine') ? ok(path.includes('instanceId') ? [{ instanceId: 71, pendingApproverName: 'Assigned administrator' }] : []) : ok([offer({ offerLetterAttachmentPublicId: null, offerTemplateId: null })]),
+  post: async (path, payload) => { assert.equal(path, '/api/workflows/start'); assert.equal(payload.workflowId, 10); assert.equal(payload.resourceType, 'RecruitmentOfferSetup'); assert.equal(payload.resourceId, '51'); assert.equal(JSON.parse(payload.payloadJson).clientId, 42); return ok({ id: 71, status: 'Pending' }) }, answer(q, state) {
+    if (q.title.startsWith('Request administrator')) { assert.equal(state.calls.some(row => row.name === 'post'), false); assert.equal(q.rows.find(row => row.label === 'Responsible setup workflow').value, 'Administrator template setup'); return 'request' }
+    return standardAnswer(q)
+  } })
+  const result = await h.run('offer-release')
+  assert.equal(result.pending, true); assert.equal(result.patch.offerId, 51); assert.match(result.message, /Assigned administrator/); assert.match(result.message, /same draft/)
+  assert.equal(h.calls.filter(row => row.name === 'post').length, 1)
+})
+
+test('an existing pending administrator setup task is shown without creating another request', async () => {
+  const h = harness({ get: async path => path.includes('/lookups?') ? ok({ workflows: [] }) : path.includes('/requests/mine') ? ok([{ resourceType: 'RecruitmentOfferSetup', resourceId: '51', status: 'Pending', pendingApproverName: 'Setup owner', currentStageName: 'Map template' }]) : ok([offer({ offerLetterAttachmentPublicId: null, offerTemplateId: null })]), answer: standardAnswer })
+  const result = await h.run('offer-release')
+  assert.match(result.message, /already pending with Setup owner/); assert.equal(h.calls.some(row => row.name === 'post'), false)
+})
+
+test('failed request lookup cannot trigger an unconfirmed duplicate setup handoff', async () => {
+  const h = harness({ get: async path => path.includes('/lookups?') ? ok({ workflows: [{ id: 10, clientId: 42, isActive: true, resourceType: 'RecruitmentOfferSetup' }] }) : path.includes('/requests/mine') ? { ok: false, data: [], error: 'Unavailable' } : ok([offer({ offerLetterAttachmentPublicId: null, offerTemplateId: null })]), answer: standardAnswer })
+  const result = await h.run('offer-release')
+  assert.match(result.message, /could not be checked/); assert.equal(h.calls.some(row => row.name === 'post'), false)
+})
+
 test('resuming after client change cannot mutate a previously selected offer', async () => {
   let active = true
   const h = harness({ alive: () => active, get: async () => ok([offer()]), service: { getOfferReleaseIntent: async () => ok({ requiresApproval: true }), getOfferDocumentRequestFields: async () => ok({ items: [{ fieldConfigurationId: 7, label: 'Resume', isRequired: true }] }) }, answer: q => { if (q.kind === 'review') active = false; return standardAnswer(q) } })

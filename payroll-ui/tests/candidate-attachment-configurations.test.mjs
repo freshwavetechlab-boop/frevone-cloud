@@ -10,8 +10,22 @@ function loadModule(path, dependencies = {}) {
   return exports
 }
 const { candidateAttachmentConfigurations: combine } = loadModule('../src/utils/candidateAttachmentConfigurations.ts')
+const { candidateDocumentGroups: groupDocuments } = loadModule('../src/utils/candidateAttachmentConfigurations.ts')
 const field = (id, clientId = 0, attributeId = id) => ({ id, clientId, attachmentAttributeId: attributeId, isActive: true, fieldLabel: `Document ${id}` })
 const file = (configurationId, clientId = 55) => ({ fieldConfigurationId: configurationId, clientId, isCurrent: true, isDeleted: false })
+
+test('Resume/CV in two forms is one document and its upload satisfies both entrypoints', () => {
+  const configurations = [{ ...field(1, 0, 9), fieldLabel: 'Resume', isRequired: true }, { ...field(2, 55, 9), fieldLabel: 'CV', isRequired: false }]
+  const groups = groupDocuments(configurations, [{ ...file(2), attachmentAttributeId: 9, verificationStatus: 'Pending' }])
+  assert.equal(groups.length, 1); assert.equal(groups[0].field.id, 2); assert.equal(groups[0].field.isRequired, true); assert.equal(groups[0].missing, false)
+  assert.equal(groupDocuments(configurations, [{ ...file(2), attachmentAttributeId: 9, verificationStatus: 'Rejected' }])[0].missing, true)
+  assert.equal(groupDocuments(configurations, [{ ...file(2), attachmentAttributeId: 9, isCurrent: false }])[0].missing, true)
+})
+
+test('separate document attributes retain their own required counts and verification', () => {
+  const groups = groupDocuments([{ ...field(1), isRequired: true, minimumFileCount: 2, requiresVerification: true }, { ...field(2), isRequired: true }], [{ ...file(1), attachmentAttributeId: 1, verificationStatus: 'Verified' }])
+  assert.equal(groups.length, 2); assert.equal(groups[0].missing, true); assert.equal(groups[0].field.requiresVerification, true); assert.equal(groups[1].missing, true)
+})
 
 test('candidate documents reuse the original Employee/joining configuration IDs without another empty checklist', () => {
   const resume = field(1), aadhaar = { ...field(7), moduleCode: 'EMPLOYEE', formCode: 'EMPLOYEE_CREATE_EDIT' }, unused = field(8)

@@ -10,6 +10,7 @@ const evaluate = (file, dependencies = {}) => {
   return exports
 }
 const tasks = evaluate('utils/recruitmentAgentic.ts')
+const workflowScope = evaluate('utils/workflowTaskScope.ts')
 const model = evaluate('utils/recruitmentAgenticConversation.ts', { './recruitmentAgentic': tasks })
 const admin = ['settings.manage'], context = { clientId: 55 }
 const recommend = (data, patch = {}, permissions = admin, pipeline = 'ready') => model.recommendRecruitmentConversationTask(55, { ...context, ...patch }, permissions, pipeline, data)
@@ -88,6 +89,8 @@ function serviceHarness(routes, permissions = admin) {
     './apiClient': { getJsonResult: get },
     './recruitmentJoiningService': { getRecruitmentJoiningCandidates: clientId => get(`/api/recruitment/joining-candidates?clientId=${clientId}`, []) },
     '../utils/recruitmentAgenticConversation': model,
+    '../utils/recruitmentAgentic': tasks,
+    '../utils/workflowTaskScope': workflowScope,
   })
   return { calls, service, load: patch => service.loadRecruitmentConversationSnapshot(55, { ...context, ...patch }, permissions) }
 }
@@ -97,14 +100,14 @@ const pipelineRoutes = {
   '/api/recruitment-orchestration/pipeline-versions/7': { id: 7, pipelineDefinitionId: 1, status: 'Published', scopeType: 'Hybrid', stages: [{ stageName: 'Client demand', cardScope: 'Position', displayOrder: 1 }] },
 }
 
-test('read-only loader checks actual published stages first and stops at the first planning action', async () => {
+test('read-only loader checks existing candidate work before recommending a planning action', async () => {
   const h = serviceHarness({ ...pipelineRoutes, '/api/recruitment/work-orders?clientId=55': [], '/api/recruitment/requisitions?clientId=55': [], '/api/recruitment/open-positions?clientId=55': [] })
   const snapshot = await h.load()
   assert.equal(snapshot.pipelineState, 'ready')
   assert.equal(snapshot.pipelines[0].versionId, 7)
   assert.deepEqual(snapshot.pipelines[0].stages, [{ name: 'Client demand', scope: 'Position' }])
   assert.equal(snapshot.nextTask, 'work-order')
-  assert.equal(h.calls.length, 6)
+  assert.ok(h.calls.includes('/api/recruitment/offers'))
   assert.ok(h.calls.every(path => !/import|parse|submit|publish|save/.test(path)))
 })
 
@@ -113,12 +116,39 @@ test('network/authorization failure never means missing pipeline or triggers set
   const failed = await network.load()
   assert.equal(failed.pipelineState, 'unavailable')
   assert.equal(failed.nextTask, undefined)
-  assert.equal(network.calls.length, 1)
+  assert.ok(network.calls.includes('/api/recruitment/offers'), 'a setup read failure cannot hide an existing authorized draft')
   const denied = serviceHarness({}, ['recruitment.interview.view'])
   const snapshot = await denied.service.loadRecruitmentPipelineSnapshot(55, ['recruitment.interview.view'])
   assert.equal(snapshot.pipelineState, 'unavailable')
   assert.equal(denied.calls.length, 0)
   assert.match(snapshot.warnings[0], /access/)
+})
+
+test('New Chat with selected candidates and a draft prioritizes the offer over job publication', async () => {
+  const h = serviceHarness({ ...pipelineRoutes,
+    '/api/recruitment/work-orders?clientId=55': [], '/api/recruitment/requisitions?clientId=55': [],
+    '/api/recruitment/open-positions?clientId=55': [{ id: 5, clientId: 55, requisitionId: 4, status: 'Open' }],
+    '/api/recruitment-orchestration/job-postings?clientId=55': [],
+    '/api/recruitment/applications?clientId=55': [application({ currentStage: 'Selected', candidateName: 'Synthetic A' })],
+    '/api/recruitment/offers': [{ id: 20, clientId: 55, applicationId: 9, status: 'Draft', candidateName: 'Synthetic A', offerNumber: 'SYN-20' }],
+  })
+  const snapshot = await h.load()
+  assert.equal(snapshot.nextTask, 'offer-release')
+  assert.equal(snapshot.workItems.find(item => item.key === 'offer:20').task, 'offers')
+  assert.deepEqual(snapshot.workItems.find(item => item.key === 'offer:20').context, { offerId: 20, applicationId: 9 })
+})
+
+test('offer-only access can work on a saved draft without pipeline configuration permission', async () => {
+  const h = serviceHarness({ '/api/recruitment/applications?clientId=55': [], '/api/recruitment/offers': [{ id: 20, clientId: 55, applicationId: 9, status: 'Draft' }], '/api/recruitment/interviews': [] }, ['recruitment.offer.manage'])
+  const snapshot = await h.load()
+  assert.equal(snapshot.nextTask, 'offers'); assert.equal(snapshot.pipelineState, 'unavailable')
+  assert.equal(h.calls.some(path => /pipelines|work-orders/.test(path)), false)
+})
+
+test('assigned approvals and interviewer feedback take priority over unrelated upstream vacancies', () => {
+  const data = { approvals: [{ id: 18, clientId: 55 }], offers: [{ id: 20, clientId: 55, applicationId: 9, status: 'Draft' }] }
+  assert.equal(recommend(data).nextTask, 'approvals')
+  assert.equal(recommend({ interviews: [{ id: 12, clientId: 55, applicationId: 9, status: 'Scheduled', result: '', isCurrentUserFeedbackPending: true }] }, {}, ['recruitment.interview.feedback'], 'unavailable').nextTask, 'feedback')
 })
 
 test('retired/noncurrent published history and unread version pointers do not masquerade as an active published process', async () => {

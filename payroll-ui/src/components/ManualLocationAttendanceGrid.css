@@ -1,5 +1,5 @@
 .manual-location-grid { min-height:0; min-width:0; display:flex; flex-direction:column; gap:10px; }
-.payroll-attendance-page > .manual-location-grid { overflow:auto!important; }
+.payroll-attendance-page > .manual-location-grid { overflow:visible!important; }
 .manual-location-grid .table-fill-height { min-height:0; flex:1; }
 .manual-location-grid .location-grid-range { display:flex; gap:8px; align-items:center; flex-wrap:wrap; flex:none; }
 .manual-location-grid .location-grid-range > label { display:flex; gap:5px; align-items:center; font-size:11px; }
@@ -28,7 +28,6 @@
 .manual-location-grid .attendance-table-head { flex:none; margin:0; }
 .manual-location-grid .attendance-table-head > div { display:grid; gap:3px; }
 .payroll-attendance-page .manual-location-grid .attendance-table-head span { font-size:11px; color:#64748b; white-space:normal!important; overflow:visible!important; text-overflow:clip!important; }
-.payroll-attendance-page .manual-location-grid .shared-attendance-calendar { flex:1 0 150px; min-height:150px!important; max-height:none!important; }
 .manual-location-grid .shared-attendance-calendar .location-calendar-identity { min-width:0; gap:4px!important; }
 .manual-location-grid .shared-attendance-calendar .location-calendar-identity strong,
 .manual-location-grid .shared-attendance-calendar .location-calendar-identity small,

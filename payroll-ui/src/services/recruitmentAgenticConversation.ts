@@ -4,6 +4,9 @@ import type { RecruitmentCandidateDetail, RecruitmentCandidateApplication, Recru
 import type { RecruitmentPipelineDefinition, RecruitmentPipelineVersion, RecruitmentJobPosting } from '../types/recruitmentOrchestration'
 import type { RecruitmentWorkOrder } from '../types/recruitmentCases'
 import type { RecruitmentAgenticContext } from '../utils/recruitmentAgentic'
+import { availableRecruitmentAgenticTasks } from '../utils/recruitmentAgentic'
+import { workflowTaskClient, recruitmentWorkflowResource } from '../utils/workflowTaskScope'
+import type { WorkflowTask } from '../components/WorkflowTasks'
 import { recommendRecruitmentConversationTask, type RecruitmentConversationPipeline, type RecruitmentConversationReadState, type RecruitmentConversationSnapshot } from '../utils/recruitmentAgenticConversation'
 
 const has = (permissions: readonly string[], ...required: string[]) => {
@@ -54,12 +57,14 @@ export async function loadRecruitmentPipelineSnapshot(clientId: number, permissi
   return { pipelines, pipelineState, warnings }
 }
 
-export async function loadRecruitmentConversationSnapshot(clientId: number, context: RecruitmentAgenticContext, permissions: readonly string[]): Promise<RecruitmentConversationSnapshot> {
+export async function loadRecruitmentConversationSnapshot(clientId: number, context: RecruitmentAgenticContext, permissions: readonly string[], currentUserId?: number): Promise<RecruitmentConversationSnapshot> {
   if (!Number.isSafeInteger(clientId) || clientId <= 0 || context.clientId !== clientId)
     return { pipelines: [], pipelineState: 'unavailable', nextReason: 'Select the client before checking its hiring flow.', warnings: [] }
-  const pipeline = await loadRecruitmentPipelineSnapshot(clientId, permissions, context)
-  const warnings = [...pipeline.warnings]
-  const data: RecruitmentConversationReadState = {}
+  const pipelineRead = loadRecruitmentPipelineSnapshot(clientId, permissions, context)
+  const warnings: string[] = []
+  const data: RecruitmentConversationReadState = { currentUserId }
+  const allowed = new Set(availableRecruitmentAgenticTasks(permissions).map(task => task.id))
+  const workItems: NonNullable<RecruitmentConversationSnapshot['workItems']> = []
   const failures = new Set<string>()
   const read = async <T,>(label: string, path: string): Promise<T | undefined> => {
     const response = await getJsonResult<T | null>(path, null, readOptions)
@@ -67,28 +72,20 @@ export async function loadRecruitmentConversationSnapshot(clientId: number, cont
     failures.add(label); warnings.push(`${label} could not be checked. Its records have not been treated as missing.`)
     return undefined
   }
-  const result = () => ({ ...pipeline, ...recommendRecruitmentConversationTask(clientId, context, permissions, pipeline.pipelineState, data), warnings })
-  if (pipeline.pipelineState === 'missing' || pipeline.pipelineState === 'draft') return result()
-  if (pipeline.pipelineState === 'unavailable' && has(permissions, 'recruitment.configuration.manage'))
-    return { ...pipeline, nextReason: 'The client pipeline could not be confirmed. Retry the check before creating or changing its process.', warnings }
 
   const laterContext = Boolean(context.applicationId || context.interviewId || context.offerId || context.rosterId)
-  if (!laterContext) {
-    await Promise.all([
+  const planning = laterContext ? Promise.resolve() : Promise.all([
       has(permissions, 'recruitment.work-order.view', 'recruitment.work-order.manage') ? read<RecruitmentWorkOrder[]>('Work orders', `/api/recruitment/work-orders?clientId=${clientId}`).then(rows => { data.workOrders = rows }) : undefined,
       has(permissions, 'recruitment.rfr.view', 'recruitment.rfr.create') ? read<RecruitmentRequisition[]>('Hiring requests', `/api/recruitment/requisitions?clientId=${clientId}`).then(rows => { data.requisitions = rows }) : undefined,
       has(permissions, 'recruitment.position.view', 'recruitment.position.manage', 'recruitment.publish', 'recruitment.rfr.view', 'recruitment.rfr.create') ? read<RecruitmentOpenPosition[]>('Open positions', `/api/recruitment/open-positions?clientId=${clientId}`).then(rows => { data.positions = rows }) : undefined,
+      has(permissions, 'recruitment.position.view', 'recruitment.position.manage', 'recruitment.publish') ? read<RecruitmentJobPosting[]>('Job postings', `/api/recruitment-orchestration/job-postings?clientId=${clientId}`).then(rows => { data.postings = rows }) : undefined,
     ])
-    const early = result()
-    if (early.nextTask && ['work-order', 'hiring-request', 'hiring-review', 'jd', 'jd-approval', 'approvals'].includes(early.nextTask)) return early
-    if (has(permissions, 'recruitment.position.view', 'recruitment.position.manage', 'recruitment.publish')) {
-      data.postings = await read<RecruitmentJobPosting[]>('Job postings', `/api/recruitment-orchestration/job-postings?clientId=${clientId}`)
-      const publication = result()
-      if (publication.nextTask === 'publish-job') return publication
-    }
-  }
 
   await Promise.all([
+    planning,
+    allowed.has('approvals') ? read<WorkflowTask[]>('Assigned approvals', '/api/workflows/tasks/pending').then(rows => {
+      data.approvals = rows?.filter(row => recruitmentWorkflowResource(row.resourceType) && workflowTaskClient(row) === clientId).map(row => ({ id: row.id, clientId }))
+    }) : undefined,
     has(permissions, 'recruitment.interview.schedule', 'recruitment.offer.manage', 'recruitment.proposal.manage', 'recruitment.candidate.view') ? read<RecruitmentCandidateApplication[]>('Applications', `/api/recruitment/applications?clientId=${clientId}`).then(rows => { data.applications = rows }) : undefined,
     has(permissions, 'recruitment.interview.view', 'recruitment.interview.schedule', 'recruitment.interview.feedback', 'recruitment.candidate.view', 'recruitment.offer.manage') ? read<RecruitmentInterview[]>('Interviews', context.applicationId ? `/api/recruitment/interviews?applicationId=${context.applicationId}` : '/api/recruitment/interviews').then(rows => { data.interviews = rows }) : undefined,
     has(permissions, 'recruitment.offer.manage', 'recruitment.offer.issue', 'recruitment.proposal.manage', 'recruitment.proposal.approve') ? read<RecruitmentOffer[]>('Offers', context.applicationId ? `/api/recruitment/offers?applicationId=${context.applicationId}` : '/api/recruitment/offers').then(rows => { data.offers = rows }) : undefined,
@@ -97,6 +94,24 @@ export async function loadRecruitmentConversationSnapshot(clientId: number, cont
       else { failures.add('Joining records'); warnings.push('Joining records could not be checked. They have not been treated as missing.') }
     }) : undefined,
   ])
+  const pipeline = await pipelineRead
+  warnings.unshift(...pipeline.warnings)
+  const result = () => ({ ...pipeline, ...recommendRecruitmentConversationTask(clientId, context, permissions, pipeline.pipelineState, data), warnings, workItems })
+  const add = (key: string, label: string, task: NonNullable<RecruitmentConversationSnapshot['nextTask']>, patch: Partial<RecruitmentAgenticContext>) => {
+    if (allowed.has(task)) workItems.push({ key, label, task, context: patch })
+  }
+  for (const offer of data.offers || []) if (offer.clientId === clientId && !['Withdrawn', 'Rejected'].includes(offer.status || '')) {
+    add(`offer:${offer.id}`, `${offer.candidateName} · ${offer.offerNumber} · ${offer.status}`, ['Draft', 'Negotiation'].includes(offer.status || '') && allowed.has('offers') ? 'offers' : 'offer-release', { offerId: offer.id, applicationId: offer.applicationId })
+  }
+  for (const interview of data.interviews || []) if (interview.clientId === clientId && (interview.isCurrentUserFeedbackPending || interview.canRecordDecision))
+    add(`interview:${interview.id}`, `${interview.candidateName} · ${interview.roundCode || 'Interview'} · ${interview.status}`, interview.isCurrentUserFeedbackPending ? 'feedback' : 'interview-decision', { interviewId: interview.id, applicationId: interview.applicationId })
+  for (const app of data.applications || []) if (app.clientId === clientId && app.applicationType === 'Application' && !app.joinedEmployeeId) {
+    const offer = data.offers?.find(row => row.applicationId === app.id && !['Rejected', 'Withdrawn'].includes(row.status || ''))
+    const task = /offer|selected|negotiation|mom/i.test(`${app.currentStage} ${app.currentStatus}`) && allowed.has('offers') ? 'offers' : 'candidate-journey'
+    add(`application:${app.id}`, `${app.candidateName} · ${app.candidateCode} · ${app.positionTitle} · ${app.currentStage}`, task, { candidateId: app.candidateId, applicationId: app.id, positionId: app.positionId, offerId: offer?.id })
+  }
+  for (const request of data.requisitions || []) if (request.clientId === clientId && (!currentUserId || request.requesterUserId === currentUserId))
+    add(`request:${request.id}`, `${request.rfrNumber} · ${request.positionTitle} · ${request.status}`, ['Draft', 'Sent Back'].includes(request.status || '') ? 'hiring-review' : 'jd-approval', { requisitionId: request.id, workOrderId: request.workOrderId || undefined, positionId: request.openPositionId || undefined })
   const actualApplication = data.applications?.find(row => row.id === context.applicationId && row.clientId === clientId)
   const candidateId = actualApplication?.candidateId || context.candidateId
   if (candidateId && has(permissions, 'recruitment.candidate.view', 'recruitment.candidate.manage') && data.offers?.some(row => row.clientId === clientId && row.status === 'Accepted'

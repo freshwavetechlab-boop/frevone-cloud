@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using SmartComponents.LocalEmbeddings;
+using Payroll.API.Models;
 
 namespace Payroll.API.Services;
 
@@ -17,22 +18,35 @@ public sealed class RecruitmentSemanticScoringService(LocalEmbedder embedder, IL
     public SemanticDocument CreateDocument(string resumeText, params string[] profileFacts)
     {
         var chunks = new List<string>();
-        chunks.AddRange(profileFacts.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => NormalizeChunk(value, MaximumChunkCharacters)));
+        chunks.AddRange(profileFacts.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => NormalizeChunk(value, MaximumChunkCharacters)).Where(value => !NonProfessionalChunk(value)));
 
         var text = resumeText ?? "";
         foreach (var paragraph in Regex.Split(text, @"(?:\r?\n){1,}|(?<=[.!?;])\s+"))
         {
             var normalized = NormalizeChunk(paragraph, MaximumChunkCharacters);
-            if (normalized.Length < 3) continue;
+            if (normalized.Length < 3 || NonProfessionalChunk(normalized)) continue;
             chunks.Add(normalized);
             if (chunks.Count >= MaximumChunks) break;
         }
 
-        if (chunks.Count == 0 && !string.IsNullOrWhiteSpace(text))
-            chunks.Add(NormalizeChunk(text, MaximumChunkCharacters));
-
         return new SemanticDocument(chunks.Distinct(StringComparer.OrdinalIgnoreCase).Take(MaximumChunks).ToArray());
     }
+
+    public SemanticDocument CreateCriterionDocument(string criterion, IEnumerable<RecruitmentResumeSection> sections, string profileFact)
+    {
+        var accepted = criterion switch
+        {
+            "roleSimilarity" => new[] { "EXPERIENCE", "SUMMARY", "PROJECTS" },
+            "qualification" => new[] { "EDUCATION" },
+            "certifications" => new[] { "CERTIFICATIONS" },
+            _ => Array.Empty<string>()
+        };
+        var source = string.Join('\n', sections.Where(section => accepted.Contains(section.SectionCode, StringComparer.OrdinalIgnoreCase)).Select(section => section.Content));
+        return CreateDocument(source, profileFact);
+    }
+
+    private static bool NonProfessionalChunk(string value) => Regex.IsMatch(value,
+        @"(?i)^(?:curriculum\s+vitae|resume|cv|declaration|personal\s+(?:details|information)|references?|contact\s+(?:details|information))\s*[:\-]?$|^(?:I\s+(?:hereby\s+)?(?:declare|certify)|all\s+(?:the\s+)?(?:above|information)|references?\s+(?:are\s+)?available)\b|^all\s+(?:names|employers|details)\b.{0,250}\b(?:synthetic|fictitious|fictional)\b|^(?:non-delivery\s+fixture|the\s+\S+\s+email\s+is\s+a\s+non-delivery\s+fixture)\b");
 
     public SemanticComparison FindBest(string expected, SemanticDocument document)
     {

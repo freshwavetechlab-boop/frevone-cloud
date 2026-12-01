@@ -18,7 +18,7 @@ public sealed partial class ResumeParsingService(
     private const int MaxExtractedBytes = 20 * 1024 * 1024;
     private const int MaxExtractedCharacters = 2_000_000;
     private const int MaxBuiltInPdfBytes = 2 * 1024 * 1024;
-    internal const string ParserVersion = "3.0";
+    internal const string ParserVersion = "3.1";
     private static readonly SemaphoreSlim OcrGate = new(2, 2);
     private static readonly Regex EmailPattern = new(@"[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     // Horizontal separators only: dates/IDs on the following line are not part of a phone.
@@ -29,13 +29,16 @@ public sealed partial class ResumeParsingService(
     private static readonly Regex AddressLabelPattern = new(@"(?im)^\s*(?:(?:current|permanent|residential|postal|mailing)\s+)?address\s*[:\-]\s*(?<value>[^\r\n]{8,300})(?:\r?\n(?<next>[^\r\n]{8,180}))?", RegexOptions.Compiled);
     private static readonly Regex LocationLabelPattern = new(@"(?im)^\s*(?:current\s+)?location\s*[:\-]\s*(?<value>[^\r\n]{2,120})", RegexOptions.Compiled);
     private static readonly Regex PersonNamePattern = new(@"^\p{L}[\p{L}\p{M}.'-]+(?:\s+\p{L}[\p{L}\p{M}.'-]+){1,4}$", RegexOptions.Compiled);
-    private static readonly Regex RoleTitlePattern = new(@"\b(?:administrator|analyst|architect|consultant|coordinator|designer|developer|devops|director|engineer|executive|intern|lead|technical leader|technology leader|manager|officer|recruiter|specialist|supervisor|head|chief|president|professor|founder|scientist|cto|ceo|ciso|cpo|cpto|cio|vp|svp)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RoleTitlePattern = new(@"\b(?:administrator|analyst|architect|associate|consultant|coordinator|designer|developer|devops|director|engineer|executive|intern|trainee|lead|technical leader|technology leader|manager|officer|recruiter|specialist|supervisor|head|chief|president|professor|founder|scientist|cto|ceo|ciso|cpo|cpto|cio|vp|svp)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex EmploymentDateRangePattern = new(@"(?ix)
         (?<startMonth>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|0?[1-9]|1[0-2])?
         [\s./-]*(?<startYear>(?:19|20)\d{2})\s*(?:-|–|—|to|till|through)\s*
         (?:(?<present>present|current|now|till\s+date)|(?<endMonth>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|0?[1-9]|1[0-2])?[\s./-]*(?<endYear>(?:19|20)\d{2}))", RegexOptions.Compiled);
     private static readonly Regex QualificationPattern = new(@"(?ix)\b(?:ph\.?\s*d|doctorate|ll\.?\s*m|ll\.?\s*b|b\.?\s*a\.?\s*ll\.?\s*b|m\.?\s*tech|m\.\s*e\.?|(?-i:ME)|m\.\s*s\.?|(?-i:MS)|m\.?\s*sc|mba|mca|m\.?\s*com|b\.?\s*tech|b\.\s*e\.?|(?-i:BE)|b\.?\s*sc|bca|b\.?\s*com|bba|bachelor(?:'s)?|master(?:'s)?|diploma|iti|12th|10th)\b", RegexOptions.Compiled);
     private static readonly Regex FlexibleEmploymentDateRangePattern = new(@"(?ix)
+        (?<startYear>(?:19|20)\d{2})[-/.](?<startMonth>0?[1-9]|1[0-2])\s*(?:-|\u2013|\u2014|to|till|through)\s*
+        (?:(?<present>present|currently|current|now|ongoing|till\s*date|to\s*date)|(?<endYear>(?:19|20)\d{2})[-/.](?<endMonth>0?[1-9]|1[0-2]))(?!\d)
+        |
         (?<startMonth>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|0?[1-9]|1[0-2])?
         [\s./-]*['\u2018\u2019]?(?<startYear>(?:(?:19|20)?\d{2}))\s*(?:-|\u2013|\u2014|to(?!\s*date\b)|till(?!\s*(?:date|now)\b)|through|(?=onwards\b|present\b|current\b|now\b|ongoing\b|till\s*(?:date|now)\b|to\s*date\b|hitherto\b))\s*
         (?:(?<present>present|currently|current|now|till\s*date|till\s*now|to\s*date|hitherto|onwards|ongoing|still\s+(?:employed|working|in\s+(?:the\s+)?company)|(?=$|[)\]]\s*$))|(?<endMonth>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|0?[1-9]|1[0-2])?[\s./-]*['\u2019]?(?<endYear>(?:(?:19|20)?\d{2})))", RegexOptions.Compiled);
@@ -208,17 +211,15 @@ public sealed partial class ResumeParsingService(
             if(extension==".pdf"&&parserName=="PdfToText")text=RestoreIndependentPdfColumns(text);
             text = NormalizeText(text);
             var status = LooksLikeUsefulResumeText(text) ? "Parsed" : "NeedsReview";
-            // Contact identity is intentionally more tolerant than the full parser. Some
-            // text PDFs expose the email/phone in the raw PDF payload even when their font
-            // encoding prevents reliable page-text extraction. Global Talent Pool intake
-            // can still store and preview those resumes for a recruiter.
+            // The fallback reads PDF text operators only. Drawing coordinates,
+            // object references and compressed bytes are never contact evidence.
             var email = EmailPattern.Match(text).Value;
             var phone = ExtractPhone(text);
             if (extension == ".pdf" && (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(phone)))
             {
-                var binaryText = Encoding.Latin1.GetString(bytes);
-                if (string.IsNullOrWhiteSpace(email)) email = EmailPattern.Match(binaryText).Value;
-                if (string.IsNullOrWhiteSpace(phone)) phone = ExtractPhone(binaryText);
+                var contactText = bytes.Length <= MaxBuiltInPdfBytes ? ReadPdfOperators(bytes) : "";
+                if (string.IsNullOrWhiteSpace(email)) email = EmailPattern.Match(contactText).Value;
+                if (string.IsNullOrWhiteSpace(phone)) phone = ExtractPhone(contactText);
             }
             var fullName = status == "Parsed" ? ExtractFullName(text, fileName) : "";
             var residentialAddress = ExtractResidentialAddress(text);
@@ -674,6 +675,20 @@ public sealed partial class ResumeParsingService(
                 ParseRoleCompanyLocation(suffix, out title, out _, out _);
                 company = EmployerCaption(prefix.TrimEnd(' ', '('));
             }
+            // An explicit adjacent role/employer pair belongs to this date range.
+            // Prefer it before scanning forward, which can reach the next older
+            // role when the current role has only a short responsibility list.
+            if (title.Length == 0 && prefix.Length == 0 && index > 0 && lines[index - 1].Contains('|')
+                && (index < 2 || !FlexibleEmploymentDateRangePattern.IsMatch(lines[index - 2])))
+            {
+                ParseRoleCompanyLocation(lines[index - 1], out var precedingTitle, out var precedingCompany, out var precedingLocation);
+                if (IsRoleHeader(precedingTitle) && IsEmployerHeader(precedingCompany))
+                {
+                    title = precedingTitle;
+                    company = precedingCompany;
+                    location = precedingLocation;
+                }
+            }
             if(title.Length==0&&prefix.Length==0&&TryTimelineHeader(lines,index,out var timelineTitle,out var timelineCompany,out var timelineLocation))
             {
                 title=timelineTitle;company=timelineCompany;location=timelineLocation;
@@ -751,7 +766,7 @@ public sealed partial class ResumeParsingService(
             var start = DatePart(date.Groups["startMonth"].Value, date.Groups["startYear"].Value, false);
             var isCurrent = date.Groups["present"].Success;
             var end = isCurrent ? null : DatePart(date.Groups["endMonth"].Value, date.Groups["endYear"].Value, true);
-            if(start is null||!isCurrent&&end is null)continue;
+            if(start is null || !isCurrent && (end is null || end.Value < start.Value)) continue;
             rows.Add(new ResumeParsedExperience(company, title, location, start, end, isCurrent, line));
         }
         return rows

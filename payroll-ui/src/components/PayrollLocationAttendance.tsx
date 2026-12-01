@@ -4,6 +4,7 @@ import { CalendarOutlined, CheckCircleOutlined, CloseOutlined, DownloadOutlined,
 import SearchSelect from './SearchSelect'
 import DataTable from './DataTable'
 import ManualAttendanceManager from './ManualAttendanceManager'
+import { usePayrollNativeState } from './agentic/PayrollAgenticBridge'
 import AttendancePayrollNavigation, { type AttendancePayrollNavigate } from './AttendancePayrollNavigation'
 import { useAuthSession } from './AuthGate'
 import { useSessionPreference } from '../hooks/useRecruitmentPreferences'
@@ -33,6 +34,7 @@ export default function PayrollLocationAttendance(p: Props) {
   const [editing, setEditing] = useState(false)
   const [attendancePath, setAttendancePath] = useState<'main' | 'location'>('main')
   const [dayEdits, setDayEdits] = useState<Record<string, DayInputs>>({})
+  usePayrollNativeState({ busy: saving, dirty: editing, locked: !!draft })
   const sequence = useRef(0), busy = useRef(false)
   const importSequence = useRef(0)
   const scope = JSON.stringify([p.clientId, month, p.policyBatchId, p.groupIds])

@@ -1,27 +1,32 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Drawer, Space, Spin } from 'antd'
 import { ExportOutlined, FilePdfOutlined } from '@ant-design/icons'
 import { apiRequest, apiUrl } from '../services/apiClient'
+import PdfCanvasPreview from './PdfCanvasPreview'
 
 type Props = {
   publicId?: string
   documentUrl?: string
   title?: string
   label?: string
+  inline?: boolean
+  onReady?: (publicId: string, ready: boolean) => void
 }
 
 // Both the admin portal and candidate action link use the existing secured
 // attachment reads. No public asset URL, new permission, or stored copy.
-export default function OfferLetterPreview({ publicId, documentUrl, title = 'Offer letter', label = 'View offer' }: Props) {
+export default function OfferLetterPreview({ publicId, documentUrl, title = 'Offer letter', label = 'View offer', inline = false, onReady }: Props) {
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState<{ url: string; blob: Blob } | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const readyCallback = useRef(onReady); readyCallback.current = onReady
 
   useEffect(() => {
     setPreview(null)
     setError('')
-    if (!open) return
+    readyCallback.current?.(publicId || '', false)
+    if (!open && !inline) return
     let active = true
     let objectUrl: string | undefined
     const controller = new AbortController()
@@ -43,6 +48,7 @@ export default function OfferLetterPreview({ publicId, documentUrl, title = 'Off
         const pdf = new Blob([blob], { type: 'application/pdf' })
         objectUrl = URL.createObjectURL(pdf)
         setPreview({ url: objectUrl, blob: pdf })
+        if (!inline) readyCallback.current?.(publicId || '', true)
       } catch (reason) {
         if (active) setError(controller.signal.aborted ? 'Opening the PDF timed out. Please try again.' : reason instanceof Error ? reason.message : 'Unable to open the offer letter.')
       } finally { window.clearTimeout(timeout) }
@@ -53,7 +59,7 @@ export default function OfferLetterPreview({ publicId, documentUrl, title = 'Off
       window.clearTimeout(timeout)
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [open, publicId, documentUrl, attempt])
+  }, [open, inline, publicId, documentUrl, attempt])
 
   const exportPdf = () => {
     if (!preview) return
@@ -66,14 +72,21 @@ export default function OfferLetterPreview({ publicId, documentUrl, title = 'Off
     window.setTimeout(() => URL.revokeObjectURL(url), 60000)
   }
 
+  const content = <>
+    {error && <Alert type="error" showIcon message={error} action={<Button size="small" onClick={() => setAttempt(value => value + 1)}>Retry</Button>} />}
+    {!preview && !error && <Space role="status" style={{ justifyContent: 'center', minHeight: 180 }}><Spin />Opening secured offer letter…</Space>}
+    {preview && (inline ? <PdfCanvasPreview blob={preview.blob} title="Offer letter PDF preview" onReady={ready => readyCallback.current?.(publicId || '', ready)} /> : <iframe title="Offer letter PDF preview" src={preview.url} style={{ width: '100%', flex: 1, minHeight: '70vh', border: 0 }} />)}
+  </>
+  if (inline) return <section className="agentic-pdf-preview" aria-label={title}><div><strong>{title}</strong><Button size="small" aria-label="Download PDF" disabled={!preview} icon={<ExportOutlined />} onClick={() => {
+    if (!preview) return
+    const link = document.createElement('a'); link.href = preview.url; link.download = `${title.replace(/[<>:"/\\|?*]/g, '-')}.pdf`; link.click()
+  }}>Download PDF</Button></div>{content}</section>
   return <>
     <Button size="small" icon={<FilePdfOutlined />} onClick={() => setOpen(true)}>{label}</Button>
     <Drawer title={title} open={open} width="min(1050px, 98vw)" onClose={() => setOpen(false)}
       bodyStyle={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}
       extra={<Button type="primary" icon={<ExportOutlined />} disabled={!preview} onClick={exportPdf}>Export PDF</Button>}>
-      {error && <Alert type="error" showIcon message={error} action={<Button size="small" onClick={() => setAttempt(value => value + 1)}>Retry</Button>} />}
-      {!preview && !error && <Space role="status" style={{ justifyContent: 'center', minHeight: 180 }}><Spin />Opening secured offer letter…</Space>}
-      {preview && <iframe title="Offer letter PDF preview" src={preview.url} style={{ width: '100%', flex: 1, minHeight: '70vh', border: 0 }} />}
+      {content}
     </Drawer>
   </>
 }

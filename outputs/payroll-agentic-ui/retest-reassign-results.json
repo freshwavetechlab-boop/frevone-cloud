@@ -1,0 +1,7 @@
+{
+  "syntheticOnly": true,
+  "checks": [
+    "Daily → Monthly conflict review: Pause preserves mappings, failed confirmation preserves both rosters, explicit reconfirm sends one destination request, source other member stays and reload never repeats the save; desktop/mobile contained"
+  ],
+  "errors": []
+}

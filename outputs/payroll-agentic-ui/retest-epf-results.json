@@ -1,0 +1,7 @@
+{
+  "syntheticOnly": true,
+  "checks": [
+    "1366: actual EPF No → Review/Edit → Yes → Employee-only restores saved PF formula/rounding/pro-rata, excludes only employer PF and makes one final template save"
+  ],
+  "errors": []
+}

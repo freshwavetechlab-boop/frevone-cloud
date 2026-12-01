@@ -10,6 +10,7 @@ import RecruitmentRecordList from './RecruitmentRecordList'
 import AttendanceShiftRulesFields from './AttendanceShiftRulesFields'
 import AttendanceFieldHelp from './AttendanceFieldHelp'
 import AttendanceRosterManager from './AttendanceRosterManager'
+import { usePayrollNativeState } from './agentic/PayrollAgenticBridge'
 
 const today = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}` }
 const blank = (clientId: number): AttendanceShift => ({ id: 0, clientId, shiftCode: '', shiftName: '', shiftType: 'Fixed', startTime: '09:00:00', endTime: '18:00:00', isOvernight: false, graceMinutes: 0, breakMinutes: 0, minimumFullDayHours: 8, minimumHalfDayHours: 4, effectiveFrom: today(), effectiveTo: null, isActive: true, rules: { hoursMethod: 'Pairs', breakMode: 'None', maximumHours: 24, dayBoundary: null, segments: [] } })
@@ -27,6 +28,7 @@ export default function AttendanceShiftsManager({ clientId, clientName }: { clie
   const [rows, setRows] = useState<AttendanceShift[]>([]), [loading, setLoading] = useState(true)
   const [rosterOpen, setRosterOpen] = useState(false)
   const [form, setForm] = useState<AttendanceShift>(() => blank(clientId)), [open, setOpen] = useState(false), [saving, setSaving] = useState(false), [error, setError] = useState('')
+  usePayrollNativeState({ busy: saving, locked: open || rosterOpen })
   useEffect(() => {
     let active = true; setOpen(false); setRosterOpen(false); setRows([]); setLoading(true)
     void getAttendanceShifts(clientId).then(data => { if (active) { setRows(data); setLoading(false) } })

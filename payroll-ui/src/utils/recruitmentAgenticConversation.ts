@@ -7,16 +7,28 @@ export type RecruitmentConversationSnapshot = {
   nextTask?: RecruitmentAgenticTaskId
   nextReason: string
   warnings: string[]
+  workItems?: RecruitmentConversationWorkItem[]
+}
+export type RecruitmentConversationWorkItem = { key: string; label: string; task: RecruitmentAgenticTaskId; context: Partial<RecruitmentAgenticContext> }
+
+/** Only saved, authorized records are searchable; an ambiguous name still needs selection. */
+export function matchRecruitmentWorkItems(query: string, items: RecruitmentConversationWorkItem[]) {
+  const normalize = (text: string) => text.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{M}\p{N}-]+/gu, ' ').trim()
+  const ignored = new Set(['offer', 'offers', 'candidate', 'application', 'edit', 'create', 'make', 'prepare', 'show', 'for', 'the', 'please', 'का', 'की', 'को', 'करो', 'बनाओ', 'ऑफर'])
+  const tokens = normalize(query).split(/\s+/).filter(token => token && !ignored.has(token))
+  return tokens.length ? items.filter(item => tokens.every(token => normalize(item.label).includes(token))) : []
 }
 type Owned = { id: number; clientId: number; status?: string }
 export type RecruitmentConversationReadState = {
+  currentUserId?: number
+  approvals?: Array<{ id: number; clientId: number }>
   workOrders?: Owned[]
-  requisitions?: Array<Owned & { workOrderId?: number | null; openPositionId?: number | null; latestJobDescriptionVersionId?: number | null; jobDescriptionStatus?: string }>
+  requisitions?: Array<Owned & { rfrNumber?: string; positionTitle?: string; requesterUserId?: number | null; workOrderId?: number | null; openPositionId?: number | null; latestJobDescriptionVersionId?: number | null; jobDescriptionStatus?: string }>
   positions?: Array<Owned & { requisitionId: number; jobDescriptionStatus?: string }>
   postings?: Array<Owned & { positionId: number }>
-  applications?: Array<Owned & { candidateId: number; positionId: number; joinedEmployeeId?: number | null; applicationType: string; currentStage: string; currentStatus: string; atsScore?: number | null; atsShortlistThreshold?: number; eligibilityStatus?: string; isInterviewReady?: boolean }>
-  interviews?: Array<Owned & { applicationId: number; result: string; canRecordDecision?: boolean; isCurrentUserFeedbackPending?: boolean }>
-  offers?: Array<Owned & { applicationId: number; finalApprovalStatus?: string; finalApprovalWorkflowInstanceId?: number | null; finalOfferLetterAttachmentPublicId?: string | null; canRequestFinalOffer?: boolean }>
+  applications?: Array<Owned & { candidateName?: string; candidateCode?: string; positionTitle?: string; candidateId: number; positionId: number; joinedEmployeeId?: number | null; applicationType: string; currentStage: string; currentStatus: string; atsScore?: number | null; atsShortlistThreshold?: number; eligibilityStatus?: string; isInterviewReady?: boolean }>
+  interviews?: Array<Owned & { candidateName?: string; roundCode?: string; applicationId: number; result: string; canRecordDecision?: boolean; isCurrentUserFeedbackPending?: boolean }>
+  offers?: Array<Owned & { candidateName?: string; offerNumber?: string; applicationId: number; finalApprovalStatus?: string; finalApprovalWorkflowInstanceId?: number | null; finalOfferLetterAttachmentPublicId?: string | null; canRequestFinalOffer?: boolean }>
   joining?: Array<{ clientId: number; sourceType: string; sourceId: number; offerId: number; applicationId: number; acceptanceRecorded: boolean; importStatus: string; employeeId?: number | null }>
   checklist?: Array<{ applicationId: number; mandatory: boolean; status: string }>
 }
@@ -30,9 +42,6 @@ export function recommendRecruitmentConversationTask(clientId: number, context: 
   const recommend = (task: string, reason: string) => allowed.has(task) ? { nextTask: task as RecruitmentAgenticTaskId, nextReason: reason }
     : { nextReason: `${reason} This step needs an authorized team member.` }
   if (!Number.isSafeInteger(clientId) || clientId <= 0 || context.clientId !== clientId) return { nextReason: 'Select the client before checking its hiring flow.' }
-  if (pipelineState === 'missing' || pipelineState === 'draft') return recommend('pipeline-setup', pipelineState === 'missing'
-    ? 'This client has no active published pipeline. Review a standard or custom pipeline first.'
-    : 'This client has a saved pipeline, but no confirmed active published version. Review its stages before starting hiring.')
   const owned = <T extends { clientId: number }>(rows: T[] | undefined) => rows?.filter(row => row.clientId === clientId)
   const allApplications = owned(data.applications)?.filter(row => row.applicationType === 'Application')
   const relevantPositionIds = context.positionId ? [context.positionId] : context.requisitionId
@@ -59,8 +68,11 @@ export function recommendRecruitmentConversationTask(clientId: number, context: 
   const recommendLater = () => {
     if (focusedApplication?.joinedEmployeeId || context.rosterId && joining?.some(row => row.importStatus === 'Imported' || row.employeeId))
       return { nextReason: 'This record is already linked to Employee Master. Start a fresh hiring journey or resume another record.' }
+    if (!laterContext && interviews?.some(row => row.isCurrentUserFeedbackPending) && allowed.has('feedback')) return recommend('feedback', 'Your assigned interview is waiting for your panel feedback.')
     if (offers?.some(row => isPending(row.status) || isPending(row.finalApprovalStatus))) return recommend('approvals', 'A saved offer is waiting for workflow approval. Review approvals assigned to you; other approvers remain responsible for their stages.')
-    if (offers?.some(row => ['Draft', 'Approved', 'Negotiation'].includes(row.status || ''))) return recommend('offer-release', 'A saved offer is ready for its native letter/release review. Existing approval and email checks will run there.')
+    if (offers?.some(row => ['Draft', 'Approved', 'Negotiation'].includes(row.status || ''))) return allowed.has('offer-release')
+      ? recommend('offer-release', 'A saved offer is ready for its letter/release review. Review the PDF, approval and delivery separately.')
+      : recommend('offers', 'An existing offer draft needs your compensation and joining-date review. Its saved hiring demand will be reused.')
     if (joining?.some(row => !row.acceptanceRecorded && row.importStatus !== 'Imported') || offers?.some(row => ['Pending Candidate', 'Released'].includes(row.status || '')))
       return recommend('joining', 'Released offers are awaiting recorded candidate acceptance. Confirm only after the candidate has accepted.')
     if (joining?.some(row => row.sourceType === 'Roster' && row.acceptanceRecorded && row.importStatus !== 'Imported')) return recommend('roster-onboarding', 'Accepted employee-list records are waiting for Employee Master review and import.')
@@ -86,7 +98,8 @@ export function recommendRecruitmentConversationTask(clientId: number, context: 
       const eligible = applications.filter(row => !/reject|withdraw|joined/i.test(`${row.currentStage} ${row.currentStatus}`))
       if (eligible.some(row => row.isInterviewReady === true)) return recommend('interview', 'An application is marked interview-ready by the existing recruitment engine. Review its next interview round.')
       if (eligible.some(row => /offer|negotiation|mom|selected/i.test(`${row.currentStage} ${row.currentStatus}`)))
-        return recommend('candidate-journey', 'A candidate is already in a configured selection stage. Review its actual permitted transition and required evidence.')
+        return allowed.has('offers') ? recommend('offers', 'A selected candidate is ready for offer preparation. Reuse the existing application and review its terms.')
+          : recommend('candidate-journey', 'A candidate is already in a configured selection stage. Review its actual permitted transition and required evidence.')
       return recommend('screening', 'Candidate applications are saved. Run or review their existing ATS evidence and eligibility before scheduling.')
     }
     if (context.candidateId && !applications?.length) return recommend('application', 'The candidate profile is available; select its job and review the application link.')
@@ -97,8 +110,22 @@ export function recommendRecruitmentConversationTask(clientId: number, context: 
     return later || { nextReason: 'The current record needs a fresh status review before another step can be recommended. Resume the relevant existing record.' }
   }
 
+  if (data.approvals?.some(row => row.clientId === clientId) && allowed.has('approvals')) return recommend('approvals', 'You have recruitment approvals assigned to you for this client. Review those tasks first.')
+  // Existing work takes precedence over unrelated setup/publication, including
+  // offer-only and interviewer accounts which cannot configure a pipeline.
+  if (!context.workOrderId && !context.requisitionId && !context.positionId) {
+    const currentWork = recommendLater()
+    if (currentWork) return currentWork
+  }
+  if (pipelineState === 'unavailable' && allowed.has('pipeline-setup')) return { nextReason: 'The client pipeline could not be confirmed. Retry the read-only check before creating or changing its process.' }
+  if (pipelineState === 'missing' || pipelineState === 'draft') return recommend('pipeline-setup', pipelineState === 'missing'
+    ? 'This client has no active published pipeline. Review a standard or custom pipeline first.'
+    : 'This client has a saved pipeline, but no confirmed active published version. Review its stages before starting hiring.')
+
   const relevantRequisitionId = context.requisitionId || (context.positionId ? owned(data.positions)?.find(row => row.id === context.positionId)?.requisitionId : undefined)
-  const requests = owned(data.requisitions)?.filter(row => !relevantRequisitionId || row.id === relevantRequisitionId)
+  const scopedRequests = owned(data.requisitions)
+  const personalRequests = !relevantRequisitionId && data.currentUserId ? scopedRequests?.filter(row => row.requesterUserId === data.currentUserId && active(row)) : undefined
+  const requests = (personalRequests?.length ? personalRequests : scopedRequests)?.filter(row => !relevantRequisitionId || row.id === relevantRequisitionId)
     .filter(row => !context.workOrderId || row.workOrderId === context.workOrderId)
   const positions = owned(data.positions)?.filter(row => !context.positionId || row.id === context.positionId)
     .filter(row => !context.requisitionId || row.requisitionId === context.requisitionId).filter(active)

@@ -1,10 +1,15 @@
-import { inspectPayrollFormula } from './payrollFormula'
+import { evaluatePayrollFormula, inspectPayrollFormula } from './payrollFormula'
+import type { Component } from '../types/payroll'
+
+export const nonNegativeSalaryAmount = (component?: Pick<Component, 'category' | 'componentRole'>) => component?.category === 'Earning' && component.componentRole !== 'Arrear / Correction'
+type AmountValidation = { nonNegative?: boolean }
 
 /** Structural validation only: absence of an employee's values is not syntax failure. */
-export function validateSalaryTemplateFormula(text: string, knownTokens?: Set<string>): string[] {
+export function validateSalaryTemplateFormula(text: string, knownTokens?: Set<string>, options: AmountValidation = {}): string[] {
   if (!text.trim()) return ['Formula or value is blank.']
   try {
     const variables = inspectPayrollFormula(text).variables
+    if (options.nonNegative && !variables.length && evaluatePayrollFormula(text, {}) < 0) return ['Salary amount cannot be negative. Enter 0 or a positive amount.']
     if (!knownTokens) return []
     const known = new Set([...knownTokens].map(token => token.toUpperCase()))
     const missing = variables.filter(token => !known.has(token))
@@ -82,9 +87,9 @@ function bracketHint(text: string): FormulaHint | undefined {
   return { message, formula: candidate }
 }
 
-export function suggestSalaryTemplateFormula(text: string, knownTokens?: Set<string>): FormulaHint | undefined {
+export function suggestSalaryTemplateFormula(text: string, knownTokens?: Set<string>, options: AmountValidation = {}): FormulaHint | undefined {
   if (!text.trim() || text.length > 4096) return
-  const [error] = validateSalaryTemplateFormula(text, knownTokens)
+  const [error] = validateSalaryTemplateFormula(text, knownTokens, options)
   if (!error) return
   if (error.startsWith('Unknown value:')) return { message: error + ' Choose a value from this template’s token suggestions.' }
 
@@ -117,7 +122,7 @@ export function suggestSalaryTemplateFormula(text: string, knownTokens?: Set<str
     } else hints.push(bracket.message)
     if (bracket.formula) candidate = bracket.formula
   }
-  if (knownTokens && hints.length && !validateSalaryTemplateFormula(candidate, knownTokens).length)
+  if (knownTokens && hints.length && !validateSalaryTemplateFormula(candidate, knownTokens, options).length)
     return { message: hints.join(' '), formula: candidate }
   if (hints.length) return { message: hints.join(' ') }
 

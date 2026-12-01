@@ -28,7 +28,7 @@ function mount(workflow, initial = {}, guidanceOverride) {
         : name === 'antd' || name === '@ant-design/icons' ? new Proxy({}, { get: (_, key) => key === 'Input' ? { TextArea: 'TextArea' } : String(key) }) : {})
   const render = next => { props = { ...props, ...next }; if (!mounted) return; let count = 0; do { dirty = false; cursor = 0; effects = []; tree = exported.default(props); effects.forEach(fn => fn()); if (++count > 30) throw Error('Inline runtime did not settle') } while (dirty) }
   const flush = async () => { for (let i = 0; i < 15; i++) { await Promise.resolve(); render() } }
-  const chat = () => tree.props
+  const chat = () => walk(tree, (_props, node) => node.type === 'AgenticChat')[0]
   render()
   return { transcript, completed, canceled, launches, render, flush, chat,
     composer(locked = false) { return chat().composer?.({ locked, animating: false }) },

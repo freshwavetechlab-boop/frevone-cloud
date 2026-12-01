@@ -1,0 +1,30 @@
+{
+  "syntheticOnly": true,
+  "checks": [
+    "1366: negative BASIC cannot be sent to final review, while zero remains configurable",
+    "1366: real template question/review/save, invalid formula blocked, native location grid inherits Main and saves a separate formula; chat returns on same URL",
+    "1366: employee bulk update opens the existing upload/mapping wizard in the assistant with no route change and no unreviewed import write",
+    "1366: native payroll review includes exactly the requested employee, retains the policy review and performs no run without a final native click",
+    "1366: New chat separates transcripts, History restores the unfinished question, and a page reload resumes the same draft without a save",
+    "1366: business questions configure Basic, EPF Yes/No, location HRA and a new Telephone earning; shared HRA master is unchanged, both saved location rules survive, and employee bulk mapping uses a real zero-valued monthly input",
+    "1366: reviewed Benefit master saves through the actual client service with a server-valid positive ID",
+    "1366: Retry recovers a failed lightweight client lookup without replaying a save",
+    "1366: New chat recovers a failed lightweight client lookup without replaying a save",
+    "1366: saved All-scope policy keeps all employees; failed save → Cancel → New chat → History → Resume requires confirmation, succeeds once, and reload never repeats the successful save",
+    "768: negative BASIC cannot be sent to final review, while zero remains configurable",
+    "768: real template question/review/save, invalid formula blocked, native location grid inherits Main and saves a separate formula; chat returns on same URL",
+    "768: employee bulk update opens the existing upload/mapping wizard in the assistant with no route change and no unreviewed import write",
+    "768: native payroll review includes exactly the requested employee, retains the policy review and performs no run without a final native click",
+    "768: New chat separates transcripts, History restores the unfinished question, and a page reload resumes the same draft without a save",
+    "768: business questions configure Basic, EPF Yes/No, location HRA and a new Telephone earning; shared HRA master is unchanged, both saved location rules survive, and employee bulk mapping uses a real zero-valued monthly input",
+    "768: reviewed Benefit master saves through the actual client service with a server-valid positive ID",
+    "390: negative BASIC cannot be sent to final review, while zero remains configurable",
+    "390: real template question/review/save, invalid formula blocked, native location grid inherits Main and saves a separate formula; chat returns on same URL",
+    "390: employee bulk update opens the existing upload/mapping wizard in the assistant with no route change and no unreviewed import write",
+    "390: native payroll review includes exactly the requested employee, retains the policy review and performs no run without a final native click",
+    "390: New chat separates transcripts, History restores the unfinished question, and a page reload resumes the same draft without a save",
+    "390: business questions configure Basic, EPF Yes/No, location HRA and a new Telephone earning; shared HRA master is unchanged, both saved location rules survive, and employee bulk mapping uses a real zero-valued monthly input",
+    "390: reviewed Benefit master saves through the actual client service with a server-valid positive ID"
+  ],
+  "errors": []
+}

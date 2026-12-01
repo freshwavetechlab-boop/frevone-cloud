@@ -2,11 +2,12 @@ import { blankRequest, fromRow, normalize as normalizeRequest, publishedCumulati
 import { blankDescription, cloneDescription, descriptionSuggestions, mergeDescriptionSuggestions, normalizeDescription, validateDescription } from '../../RecruitmentJobDescriptionManager'
 import { getRecruitmentWorkOrders, getRecruitmentWorkOrder, saveRecruitmentWorkOrder, getRecruitmentHiringCases, getRecruitmentHiringCase, getRecruitmentHiringCaseTransitions, advanceRecruitmentHiringCase, getRecruitmentProfileBatches, createRecruitmentProfileBatch, approveRecruitmentProfileBatch, forwardRecruitmentProfileBatch } from '../../../services/recruitmentCaseService'
 import { getRecruitmentRequisitions, getRecruitmentRequesters, parseRecruitmentRequestDocument, saveRecruitmentRequisition, submitRecruitmentRequisition, getRecruitmentOpenPositions, getRecruitmentMasterOptions } from '../../../services/recruitmentService'
-import { getRecruitmentOrchestrationLookups, getRecruitmentJobDescriptions, getRecruitmentJobDescription, saveRecruitmentJobDescription, approveRecruitmentJobDescriptionDirectly, submitRecruitmentJobDescription, getRecruitmentJobPostings, saveRecruitmentJobPosting, publishRecruitmentJobPosting, assignRecruitmentPipeline, getRecruitmentPipelineBoard, getRecruitmentApplicationTransitions, transitionRecruitmentApplication } from '../../../services/recruitmentOrchestrationService'
+import { getRecruitmentOrchestrationLookups, getRecruitmentJobDescriptions, getRecruitmentJobDescription, saveRecruitmentJobDescription, approveRecruitmentJobDescriptionDirectly, submitRecruitmentJobDescription, getRecruitmentJobPostings, saveRecruitmentJobPosting, publishRecruitmentJobPosting, assignRecruitmentPipeline } from '../../../services/recruitmentOrchestrationService'
 import { getEffectiveAttachmentConfigurationsResult, uploadEntityAttachment } from '../../../services/attachmentService'
 import { getWorkLocations, getDropdowns, saveDropdown } from '../../../services/settingsService'
 import { getEmployees } from '../../../services/payrollService'
 import { getApplications } from '../../../services/recruitmentTalentService'
+import { getApplicationDecisionOptions, recordApplicationDecision } from '../../../services/recruitmentApplicationDecisionService'
 import { getJsonResult } from '../../../services/apiClient'
 import { canEditHiringRequest } from '../../../utils/requisitionAccess'
 import { apiUtcDateTimeInput, localDateTimeToApiUtc } from '../../../utils/apiDateTime'
@@ -462,19 +463,22 @@ async function journey(ctx: InlineWorkflowContext, candidate = false, batch = fa
     const positions = (await getRecruitmentOpenPositions(ctx.clientId)).filter(row => row.clientId === ctx.clientId)
     const position = await rowPick(ctx, positions, 'Which job’s candidate process should we review?', row => `${row.positionCode} · ${row.positionTitle}`, ctx.context.positionId)
     if (!position) return { message: 'No candidate process was selected.', pending: true }
-    const board = await getRecruitmentPipelineBoard(position.id)
-    if (!board || board.clientId !== ctx.clientId) return { message: 'The selected candidate process could not be loaded.', pending: true }
-    const cards = board.lanes.flatMap(lane => lane.applications)
-    const selected = await ctx.ask<number>({ kind: 'choice', title: 'Which candidate’s next stage should we review?', choices: cards.map(row => ({ value: row.applicationId, label: `${row.candidateName} · ${row.applicationCode}` })), initialValue: ctx.context.applicationId })
-    const card = cards.find(row => row.applicationId === selected)
+    const candidates = await inlineRequest(ctx, 'Checking applications for a permitted candidate decision', () => getJsonResult<import('../../../types/payroll').RecruitmentCandidateApplication[]>(`/api/recruitment/applications?clientId=${ctx.clientId}&positionId=${position.id}`, [], { loader: false, toast: false }), true)
+    if (!candidates) return { message: 'The current candidate applications could not be checked.', pending: true }
+    const cards = candidates.filter(row => row.clientId === ctx.clientId && row.positionId === position.id && row.applicationType === 'Application' && !row.joinedEmployeeId && !['Rejected', 'Withdrawn', 'Joined'].includes(row.currentStage))
+    if (!cards.length) return { message: 'No current candidate applications are available for this decision.', pending: true }
+    const selected = await ctx.ask<number>({ kind: 'choice', title: 'Which candidate’s next stage should we review?', choices: cards.map(row => ({ value: row.id, label: `${row.candidateName} · ${row.applicationCode} · ${row.eligibilityStatus || row.currentStage}` })), initialValue: ctx.context.applicationId })
+    const card = cards.find(row => row.id === selected)
     if (!card) return { message: 'No current application was selected.', pending: true }
-    const transitions = await getRecruitmentApplicationTransitions(selected)
-    const transition = await rowPick(ctx, transitions, 'Which permitted next action should we review?', row => row.actionLabel)
+    const transitions = await inlineRequest(ctx, 'Checking the candidate’s configured decision actions', () => getApplicationDecisionOptions(card), true)
+    if (!transitions?.length) return { message: 'No permitted decision action was found. A configuration administrator must review this stage’s transitions; eligibility and approvals remain in force.', pending: true }
+    const decision = await ctx.ask<string>({ kind: 'choice', title: 'Which permitted next action should we review?', choices: transitions.map(row => ({ value: row.value, label: row.label })) })
+    const transition = transitions.find(row => row.value === decision)
     if (!transition) return { message: 'No allowed stage transition is available. Required evidence and approvals remain in force.', pending: true }
     const reason = await ctx.ask<string>({ kind: 'text', title: 'What is the reason or note for this stage action?', required: transition.requiresReason, maxLength: 4000 })
-    if (await ctx.ask<string>({ kind: 'review', title: 'Confirm this candidate stage action.', rows: [{ label: 'Candidate', value: card.candidateName }, { label: 'Action', value: transition.actionLabel }, { label: 'Note', value: reason }] }) !== 'confirm') return journey(ctx, true)
-    const saved = await inlineRequest(ctx, 'Recording the reviewed stage action…', () => transitionRecruitmentApplication(selected, transition.id, reason))
-    return saved ? { message: saved.message || `Candidate stage request: ${saved.status}.`, patch: { positionId: position.id, candidateId: card.candidateId, applicationId: selected }, pending: saved.status === 'Pending Approval' } : { message: 'The stage action could not be confirmed.', pending: true }
+    if (await ctx.ask<string>({ kind: 'review', title: 'Confirm this candidate stage action.', rows: [{ label: 'Candidate', value: card.candidateName }, { label: 'Action', value: transition.label }, { label: 'Note', value: reason }] }) !== 'confirm') return journey(ctx, true)
+    const saved = await inlineRequest(ctx, 'Recording the reviewed stage action…', async () => { const response = await recordApplicationDecision(selected, transition, reason); return { ...response, data: response.data as { message?: string; status?: string; currentStatus?: string } | null } })
+    return saved ? { message: saved.message || `Candidate decision recorded: ${saved.status || saved.currentStatus}.`, patch: { positionId: position.id, candidateId: card.candidateId, applicationId: selected }, pending: saved.status === 'Pending Approval' } : { message: 'The stage action could not be confirmed.', pending: true }
   }
   const rows = (await getRecruitmentHiringCases(ctx.clientId)).filter(row => row.clientId === ctx.clientId && row.status !== 'Superseded')
   const chosen = await rowPick(ctx, rows, batch ? 'Which job’s candidate profiles should we process in bulk?' : 'Which hiring journey should we continue?', row => `${row.positionName} · ${row.workOrderNumber}`)

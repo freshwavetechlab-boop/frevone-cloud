@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react'
 import { Alert, Button, Checkbox, Drawer, Empty, Input, Select, Space, Tag } from 'antd'
 import { BulbOutlined, CloudUploadOutlined, DeleteOutlined, DownloadOutlined, LinkOutlined } from '@ant-design/icons'
 import { parseImportSourceSheets, selectImportHeader, type ImportPreviewSheet, type ImportSourceSheet } from '../utils/importPreview'
@@ -51,6 +51,7 @@ type Props = {
 }
 
 export default function SmartBulkUploadMapper(p: Props) {
+  const reviewStatusId = useId()
   const [mode, setMode] = useState<ImportMode>('mapped')
   const [operation, setOperation] = useState<BulkImportOperation>(p.resolveEmployeeCodesOnReview ? 'upsert' : p.initialOperation ?? 'insert')
   const [sourceFile, setSourceFile] = useState<File | null>(null)
@@ -186,6 +187,20 @@ export default function SmartBulkUploadMapper(p: Props) {
   const mappedSourceColumns = useMemo(() => new Set(Object.values(mappings)), [mappings])
   const chooseEmployeeCodeSource = activeSheet && mappings.EmployeeCode === undefined && employeeCodeSourceColumns(activeSheet.headers, definition).length > 1
   const missingRequired = useMemo(() => definition.fields.filter(field => field.required && !(field.requiredForNew && operation === 'update') && mappings[field.code] === undefined && !(field.code === 'EmployeeCode' && !chooseEmployeeCodeSource && (p.resolveEmployeeCodesOnReview || generateEmployeeCodes && operation !== 'update'))), [generateEmployeeCodes, chooseEmployeeCodeSource, mappings, operation, definition.fields, p.resolveEmployeeCodesOnReview])
+  const salaryReviewProblem = salaryIntakeBlocked
+    ? p.salaryLoading ? 'Wait for this client’s salary templates to finish loading.' : 'Choose a saved salary template before reviewing these employees.'
+    : missingSalaryDate ? 'Enter the salary effective date before reviewing these salary inputs.' : ''
+  // A row count is not readiness. The button, handler and visible status use the same prerequisites.
+  const mappedReviewProblem = busy ? 'Preparing the spreadsheet for review…'
+    : suggesting ? 'Mapping suggestions are still being checked. Wait, or cancel the AI check to review the current mappings.'
+      : salaryReviewProblem || (!sourceFile ? 'Choose an Excel or CSV file to review.'
+        : !activeSheet?.rows.length ? 'Choose a worksheet and header row containing employee data.'
+          : !Object.keys(mappings).length ? 'Map at least one source column before reviewing.'
+            : missingRequired.length ? `Map required fields: ${missingRequired.map(field => field.label).join(', ')}.` : '')
+  const templateReviewProblem = busy ? 'Preparing the spreadsheet for review…'
+    : salaryReviewProblem || (!templateFile ? 'Choose the completed HRMS template to review.'
+      : !p.onTemplateFile ? 'Template review is not available in this import.' : '')
+  const reviewProblem = mode === 'mapped' ? mappedReviewProblem : templateReviewProblem
   const sourceColumns = useMemo(() => (activeSheet?.headers ?? []).map((header, index) => ({
     index,
     header: header.trim() || `Unnamed column ${index + 1}`,
@@ -453,7 +468,7 @@ export default function SmartBulkUploadMapper(p: Props) {
   }
 
   const prepare = async () => {
-    if (!sourceFile || !activeSheet || missingRequired.length || missingSalaryDate || suggesting || salaryIntakeBlocked || busy) return
+    if (!sourceFile || !activeSheet || mappedReviewProblem) return
     setBusy(true); setError('')
     try { await p.onPrepared(prepareMappedBulkImport(sourceFile, activeSheet, definition, mappings, {
       operation,
@@ -470,7 +485,7 @@ export default function SmartBulkUploadMapper(p: Props) {
   }
 
   const reviewTemplate = async () => {
-    if (!templateFile || !p.onTemplateFile || salaryIntakeBlocked || missingSalaryDate || busy) return
+    if (!templateFile || !p.onTemplateFile || templateReviewProblem) return
     setBusy(true); setError('')
     try { await p.onTemplateFile(templateFile, operation, salaryTemplate ? { templateId: String(salaryTemplate.id), effectiveFrom: salaryEffectiveFrom } : undefined) }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Template could not be prepared.') }
@@ -479,12 +494,12 @@ export default function SmartBulkUploadMapper(p: Props) {
   const cancel = () => { cancelSuggestions(); setSourcePreviewOpen(false); p.onCancel() }
 
   const footer = <div className="smart-bulk-footer">
-    <div><b>{mode === 'mapped' ? `${Object.keys(mappings).length} fields mapped` : templateFile?.name || 'No template selected'}</b><span>{mode === 'mapped' && activeSheet ? `${activeSheet.rows.length} data rows ready for review` : 'Nothing is imported until the final preview is confirmed.'}</span></div>
+    <div><b>{mode === 'mapped' ? `${Object.keys(mappings).length} fields mapped` : templateFile?.name || 'No template selected'}</b><span id={reviewStatusId} role="status">{reviewProblem || (mode === 'mapped' && activeSheet ? `${activeSheet.rows.length} data rows loaded. Review validates these rows before the final import confirmation.` : 'Nothing is imported until the final preview is confirmed.')}</span></div>
     <Space wrap>
       <Button disabled={busy} onClick={cancel}>Cancel</Button>
       {mode === 'mapped'
-        ? <Button data-testid="smart-bulk-continue" type="primary" loading={busy} disabled={suggesting || !sourceFile || !activeSheet?.rows.length || !Object.keys(mappings).length || missingRequired.length > 0 || missingSalaryDate || salaryIntakeBlocked} onClick={() => void prepare()}>Review mapped data</Button>
-        : <Button data-testid="smart-bulk-template-continue" type="primary" loading={busy} disabled={!templateFile || !p.onTemplateFile || salaryIntakeBlocked || missingSalaryDate} onClick={() => void reviewTemplate()}>Review template</Button>}
+        ? <Button data-testid="smart-bulk-continue" type="primary" loading={busy} disabled={Boolean(mappedReviewProblem)} aria-describedby={reviewStatusId} onClick={() => void prepare()}>Review mapped data</Button>
+        : <Button data-testid="smart-bulk-template-continue" type="primary" loading={busy} disabled={Boolean(templateReviewProblem)} aria-describedby={reviewStatusId} onClick={() => void reviewTemplate()}>Review template</Button>}
     </Space>
   </div>
 

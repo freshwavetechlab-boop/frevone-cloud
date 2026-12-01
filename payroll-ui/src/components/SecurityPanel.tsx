@@ -23,7 +23,7 @@ import './EmployeeProvisioning.css'
 import './SecurityNavigationVisibility.css'
 import './SecurityWorkspace.css'
 
-const user0 = { id: 0, email: '', displayName: '', mobile: '', password: '', clientId: '', clientScopeChoice: 'All' as 'All' | 'Single' | 'Selected', assignedClientIds: [] as number[], employeeId: '', recruitmentScopeMode: 'Client' as 'Client' | 'EmployeeLocation' | 'SelectedLocations', recruitmentLocationIds: [] as number[], isActive: true, mustChangePassword: true, roles: ['mss_manager'] }
+const user0 = { id: 0, email: '', displayName: '', mobile: '', password: '', clientId: '', clientScopeChoice: 'All' as 'All' | 'Single' | 'Selected', assignedClientIds: [] as number[], employeeId: '', recruitmentScopeMode: 'Client' as 'Client' | 'EmployeeLocation' | 'SelectedLocations', recruitmentLocationIds: [] as number[], isActive: true, mustChangePassword: true, allowMultipleSessions: false, roles: ['mss_manager'] }
 const role0 = { id: 0, code: '', name: '', description: '', permissions: [] as string[], hiddenNavigationIds: [] as string[], isSystem: false }
 const userImportHeaders = ['Email', 'Display Name', 'Mobile', 'Employee Code', 'Roles', 'Temporary Password', 'Active', 'Must Change Password']
 const securityTabs = ['Users', 'Roles', 'Audit'] as const
@@ -369,7 +369,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
     setPasswordPolicyOverride(null)
     setRoleSourceUser(null)
     setTransferCopiedRoles(false)
-    setUser({ id: selected.id, email: selected.email, displayName: selected.displayName, mobile: selected.mobile || '', password: '', clientId: selected.clientId ? String(selected.clientId) : '', clientScopeChoice: selected.clientAccessMode === 'Selected' ? 'Selected' : selected.clientId ? 'Single' : 'All', assignedClientIds: [...(selected.assignedClientIds || [])], employeeId: selected.employeeId ? String(selected.employeeId) : '', recruitmentScopeMode: selected.recruitmentScopeMode || 'Client', recruitmentLocationIds: selected.recruitmentLocationIds || [], isActive: selected.isActive, mustChangePassword: selected.mustChangePassword, roles: selected.roles })
+    setUser({ id: selected.id, email: selected.email, displayName: selected.displayName, mobile: selected.mobile || '', password: '', clientId: selected.clientId ? String(selected.clientId) : '', clientScopeChoice: selected.clientAccessMode === 'Selected' ? 'Selected' : selected.clientId ? 'Single' : 'All', assignedClientIds: [...(selected.assignedClientIds || [])], employeeId: selected.employeeId ? String(selected.employeeId) : '', recruitmentScopeMode: selected.recruitmentScopeMode || 'Client', recruitmentLocationIds: selected.recruitmentLocationIds || [], isActive: selected.isActive, mustChangePassword: selected.mustChangePassword, allowMultipleSessions: selected.allowMultipleSessions === true, roles: selected.roles })
     setUserDrawerOpen(true)
   }
   useEffect(() => {
@@ -414,6 +414,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
         recruitmentScopeMode: user.recruitmentScopeMode,
         recruitmentLocationIds: user.recruitmentScopeMode === 'SelectedLocations' ? user.recruitmentLocationIds : [],
         isActive: user.isActive,
+        allowMultipleSessions: user.allowMultipleSessions,
         roles: user.roles,
         roleSourceUserId: roleSourceUser?.id ?? null,
         transferRoles: Boolean(roleSourceUser && transferCopiedRoles),
@@ -695,6 +696,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
         <InfoField label="Mobile number"><Input value={user.mobile} onChange={event => setUser({ ...user, mobile: event.target.value })} /></InfoField>
         <InfoField label={user.id ? 'Reset password' : 'Temporary password'} help={user.id ? 'Leave blank to preserve both the current password and its first-login status.' : 'Required for a new login.'}><Input.Password value={user.password} onChange={event => setUser({ ...user, password: event.target.value })} placeholder={user.id ? 'Leave blank to keep existing' : 'Enter temporary password'} /></InfoField>
         <InfoField label="Status"><SearchSelect value={user.isActive ? 'active' : 'inactive'} onChange={value => setUser({ ...user, isActive: value === 'active' })} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} /></InfoField>
+        <InfoField label="Login sessions" help={`Applies to Admin and ESS/MSS. ${user.allowMultipleSessions ? 'Multiple tabs or devices can sign in separately.' : user.id && users.some(item => item.id === user.id && item.allowMultipleSessions === true) ? 'Saving Off keeps the most recent active session and signs out older sessions.' : 'Off allows one active login at a time.'}`}><AntCheckbox data-testid="allow-multiple-logins" checked={user.allowMultipleSessions} disabled={saving} onChange={event => setUser({ ...user, allowMultipleSessions: event.target.checked })}>Allow multiple logins</AntCheckbox></InfoField>
         {user.id === 0
           ? <InfoField label="Password policy"><AntCheckbox checked={user.mustChangePassword} onChange={event => setUser({ ...user, mustChangePassword: event.target.checked })}>Require change on first login</AntCheckbox></InfoField>
           : <InfoField label="Password policy" help={user.password.trim() ? 'This setting applies to the explicit password reset above.' : passwordPolicyOverride === null ? 'Role, client and status edits preserve the current password policy.' : 'This password-policy change will be applied when you update the user.'}>
@@ -863,6 +865,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
       { key: 'employeeId', label: 'Employee Link', value: row => row.employeeId ? `Employee #${row.employeeId}` : 'Standalone' },
       { key: 'roles', label: 'Roles', value: row => row.roles.map(roleName).join(', '), render: row => <Space size={4} wrap>{row.roles.map(code => <Tag key={code}>{roleName(code)}</Tag>)}</Space>, width: '240px' },
       { key: 'isActive', label: 'Status', value: row => row.isActive ? 'Active' : 'Inactive', render: row => <Tag color={row.isActive ? 'green' : 'red'}>{row.isActive ? 'Active' : 'Inactive'}</Tag> },
+      { key: 'allowMultipleSessions', label: 'Login sessions', width: 140, value: row => row.allowMultipleSessions === true ? 'Multiple logins' : 'Single session', render: row => <Tag color={row.allowMultipleSessions === true ? 'blue' : 'default'}>{row.allowMultipleSessions === true ? 'Multiple' : 'Single'}</Tag> },
       { key: 'mustChangePassword', label: 'Password Change', value: row => row.mustChangePassword ? 'Required' : 'Not required' }
     ]} />
     </AntCard>

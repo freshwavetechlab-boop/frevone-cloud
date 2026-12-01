@@ -36,10 +36,12 @@ export async function deleteGeoFenceRule(clientId: number, id: number) {
 }
 export const getAttendanceGroups = (clientId = 0) => getJson<AttendanceGroup[]>(`/api/leave-attendance/groups${clientId ? `?clientId=${clientId}` : ''}`, [])
 export const getAttendanceGroupsResult = (clientId = 0) => getJsonResult<AttendanceGroup[]>(`/api/leave-attendance/groups${clientId ? `?clientId=${clientId}` : ''}`, [], { loader: false, toast: false })
-export async function saveAttendanceGroup(group: AttendanceGroup) {
+export type AttendancePolicyReassignment = { employeeId: number; fromGroupIds: number[] }
+export type AttendancePolicyReassignmentRequest = { reassignments?: AttendancePolicyReassignment[] }
+export async function saveAttendanceGroup(group: AttendanceGroup & AttendancePolicyReassignmentRequest) {
   return postJson('/api/leave-attendance/groups', group, null as AttendanceGroup | null)
 }
-export async function saveAttendanceGroupBatch(group: Pick<AttendanceGroup, 'attendanceMode' | 'allowedShiftIds' | 'shiftId' | 'policyBatchId' | 'clientId' | 'name' | 'workWeek' | 'attendanceCycleStartDay' | 'attendanceCycleEndDay' | 'payrollReportGenerationDay' | 'isActive' | 'employeeIds'> & { workLocationIds: number[]; departments: string[]; designations: string[] }) {
+export async function saveAttendanceGroupBatch(group: Pick<AttendanceGroup, 'attendanceMode' | 'allowedShiftIds' | 'shiftId' | 'policyBatchId' | 'clientId' | 'name' | 'workWeek' | 'attendanceCycleStartDay' | 'attendanceCycleEndDay' | 'payrollReportGenerationDay' | 'isActive' | 'employeeIds'> & { workLocationIds: number[]; departments: string[]; designations: string[] } & AttendancePolicyReassignmentRequest) {
   return postJson('/api/leave-attendance/groups/batch', group, [] as AttendanceGroup[])
 }
 export async function deleteAttendanceGroup(clientId: number, id: number) {

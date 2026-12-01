@@ -1,5 +1,4 @@
 import { apiRequest, apiUrl, getJson, getJsonResult, postJson } from './apiClient'
-import { activeClientHeader } from './clientRequestScope'
 import type { InternalInterviewConfiguration, InternalInterviewContext, InternalInterviewEvent, InternalInterviewView, InterviewMediaGrant, InterviewQuestion } from '../types/internalInterviews'
 
 export const internalInterviewRoot = '/api/recruitment/internal-interviews'
@@ -42,17 +41,13 @@ export class InterviewSessionClient {
   recordings() { return this.request<InterviewRecording[]>('/recordings') }
   async recordingSource(recordingId: string) {
     if (this.token !== undefined) throw new Error('Recording replay requires a panel/HR login.')
-    const source = new URL(apiUrl(`${this.root}/recordings/${encodeURIComponent(recordingId)}`), window.location.origin)
-    const activeClient = activeClientHeader(this.root)
-    if (activeClient) source.searchParams.set('clientId', activeClient)
-    const url = source.toString()
-    // Native video sends the existing HttpOnly login cookie, not an access token in the URL.
-    // Probe one byte using that exact cookie path; a legacy bearer-only session must sign in again.
-    const response = await fetch(url, { credentials: 'include', headers: { Range: 'bytes=0-0' }, signal: AbortSignal.timeout(15000) })
-    await response.body?.cancel()
-    if ([401, 403].includes(response.status)) throw new Error('Sign in to HRMS again and allow the API login cookie to replay this protected recording.')
-    if (response.status !== 206) throw new Error('Protected recording byte-range access could not be verified. Check recording availability and the API/proxy range configuration.')
-    return url
+    // Native video cannot attach the tab's owner header. A scoped playback ticket keeps range streaming
+    // without exposing login credentials or downloading a potentially multi-gigabyte file into memory.
+    const ticket = await this.request<{ url: string }>(`/recordings/${encodeURIComponent(recordingId)}/playback-ticket`, {})
+    const source = new URL(apiUrl(ticket.url), window.location.origin)
+    if (source.origin !== new URL(apiUrl('/'), window.location.origin).origin
+      || !source.pathname.startsWith('/api/public/internal-interviews/')) throw new Error('The recording playback URL is invalid.')
+    return source.toString()
   }
   async transcribe(questionId: number, audio: Blob, signal?: AbortSignal) {
     if (this.token === undefined) throw new Error('Candidate authorization is required for voice input.')

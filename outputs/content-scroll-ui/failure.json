@@ -1,0 +1,468 @@
+{
+  "error": "AssertionError [ERR_ASSERTION]: 390-salary-editor: usable middle data height (0)",
+  "layouts": [
+    {
+      "name": "1366-salary-editor",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 154.796875,
+        "bottom": 154.796875
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 85.796875,
+        "bottom": 143.796875
+      },
+      "client": {
+        "top": 66,
+        "left": 986,
+        "width": 360,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 661.359375,
+        "left": 277,
+        "width": 1039,
+        "height": 35.5,
+        "bottom": 696.859375
+      },
+      "footerAncestors": [
+        {
+          "className": "salary-component-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 35,
+          "scrollHeight": 35
+        },
+        {
+          "className": "salary-component-workspace",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 371,
+          "scrollHeight": 371
+        },
+        {
+          "className": "salary-template-components",
+          "position": "relative",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 373,
+          "scrollHeight": 373
+        },
+        {
+          "className": "salary-template-designer salary-workspace-designer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 581,
+          "scrollHeight": 581
+        },
+        {
+          "className": "salary-workspace-scroll",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 583,
+          "scrollHeight": 583
+        },
+        {
+          "className": "salary-template-workspace recruitment-viewport",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 583,
+          "scrollHeight": 583
+        },
+        {
+          "className": "hrms-page-body",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 583,
+          "scrollHeight": 583
+        },
+        {
+          "className": "hrms-content",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 613,
+          "scrollHeight": 613
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 457.640625,
+        "left": 277,
+        "width": 1039,
+        "height": 203.71875,
+        "bottom": 661.359375,
+        "scrollHeight": 3388,
+        "clientHeight": 204,
+        "className": "salary-component-lines"
+      },
+      "data": {
+        "top": 457.640625,
+        "left": 277,
+        "width": 1039,
+        "height": 203.71875,
+        "bottom": 661.359375
+      },
+      "rowCount": 48,
+      "mainScrollHeight": 613,
+      "mainClientHeight": 613,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "768-salary-editor",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "top": {
+        "top": 0,
+        "left": 232,
+        "width": 536,
+        "height": 273.796875,
+        "bottom": 273.796875
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 232,
+        "height": 1024,
+        "bottom": 1024
+      },
+      "header": {
+        "top": 58,
+        "left": 250,
+        "width": 500,
+        "height": 204.796875,
+        "bottom": 262.796875
+      },
+      "client": {
+        "top": 66,
+        "left": 390,
+        "width": 360,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 919.015625,
+        "left": 253,
+        "width": 465,
+        "height": 33.84375,
+        "bottom": 952.859375
+      },
+      "footerAncestors": [
+        {
+          "className": "salary-component-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 33,
+          "scrollHeight": 33
+        },
+        {
+          "className": "salary-component-workspace",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 466,
+          "scrollHeight": 466
+        },
+        {
+          "className": "salary-template-components",
+          "position": "relative",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 468,
+          "scrollHeight": 468
+        },
+        {
+          "className": "salary-template-designer salary-workspace-designer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 718,
+          "scrollHeight": 718
+        },
+        {
+          "className": "salary-workspace-scroll",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 720,
+          "scrollHeight": 720
+        },
+        {
+          "className": "salary-template-workspace recruitment-viewport",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 720,
+          "scrollHeight": 720
+        },
+        {
+          "className": "hrms-page-body",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 720,
+          "scrollHeight": 720
+        },
+        {
+          "className": "hrms-content",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 750,
+          "scrollHeight": 750
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        }
+      ],
+      "owner": {
+        "top": 640.328125,
+        "left": 253,
+        "width": 465,
+        "height": 278.6875,
+        "bottom": 919.015625,
+        "scrollHeight": 8356,
+        "clientHeight": 279,
+        "className": "salary-component-lines"
+      },
+      "data": {
+        "top": 640.328125,
+        "left": 253,
+        "width": 465,
+        "height": 278.6875,
+        "bottom": 919.015625
+      },
+      "rowCount": 48,
+      "mainScrollHeight": 750,
+      "mainClientHeight": 750,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-salary-editor",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 328.796875,
+        "bottom": 328.796875
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 213.796875,
+        "bottom": 317.796875
+      },
+      "client": {
+        "top": 112,
+        "left": 149.984375,
+        "width": 228.015625,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 738.921875,
+        "left": 13,
+        "width": 345,
+        "height": 48.6875,
+        "bottom": 787.609375
+      },
+      "footerAncestors": [
+        {
+          "className": "salary-component-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 48,
+          "scrollHeight": 48
+        },
+        {
+          "className": "salary-component-workspace",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 187,
+          "scrollHeight": 202
+        },
+        {
+          "className": "salary-template-components",
+          "position": "relative",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 189,
+          "scrollHeight": 189
+        },
+        {
+          "className": "salary-template-designer salary-workspace-designer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 485,
+          "scrollHeight": 485
+        },
+        {
+          "className": "salary-workspace-scroll",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 487,
+          "scrollHeight": 487
+        },
+        {
+          "className": "salary-template-workspace recruitment-viewport",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 487,
+          "scrollHeight": 487
+        },
+        {
+          "className": "hrms-page-body",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 487,
+          "scrollHeight": 487
+        },
+        {
+          "className": "hrms-content",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 515,
+          "scrollHeight": 515
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 738.921875,
+        "left": 13,
+        "width": 345,
+        "height": 0,
+        "bottom": 738.921875,
+        "scrollHeight": 8764,
+        "clientHeight": 0,
+        "className": "salary-component-lines"
+      },
+      "data": {
+        "top": 738.921875,
+        "left": 13,
+        "width": 345,
+        "height": 0,
+        "bottom": 738.921875
+      },
+      "rowCount": 48,
+      "mainScrollHeight": 515,
+      "mainClientHeight": 515,
+      "horizontalOverflow": false
+    }
+  ],
+  "unknown": [],
+  "writes": [],
+  "errors": [],
+  "body": "Frevo One\nAttendance Review\nEmployees\nPayroll\nSynthetic organization\nAgentic mode\nAccount\nClient\nSynthetic client\n0\nSalary Templates\nSaved templates\nComponents & formulas\nExcel simulation\nAI review\nSave template\nTools\nSaved template 1 available\nSynthetic Main\nNew template\nTemplate nameRequired\nSaved template\nActive\nComponents 48\n\nCalculated in the order shown. Type a component code or a function such as IF, MIN or MAX in the ƒx box.\n\nAdd components\n48\nEarnings\n1\nSynthetic salary component 001\nPART_1\nEarning\nFormula / value\nƒx\nTemplate setting\n2\nSynthetic salary component 002\nPART_2\nEarning\nFormula / value\nƒx\nTemplate setting\n3\nSynthetic salary component 003\nPART_3\nEarning\nFormula / value\nƒx\nTemplate setting\n4\nSynthetic salary component 004\nPART_4\nEarning\nFormula / value\nƒx\nTemplate setting\n5\nSynthetic salary component 005\nPART_5\nEarning\nFormula / value\nƒx\nTemplate setting\n6\nSynthetic salary component 006\nPART_6\nEarning\nFormula / value\nƒx\nTemplate setting\n7\nSynthetic salary component 007\nPART_7\nEarning\nFormula / value\nƒx\nTemplate setting\n8\nSynthetic salary component 008\nPART_8\nEarning\nFormula / value\nƒx\nTemplate setting\n9\nSynthetic salary component 009\nPART_9\nEarning\nFormula / value\nƒx\nTemplate setting\n10\nSynthetic salary component 010\nPART_10\nEarning\nFormula / value\nƒx\nTemplate setting\n11\nSynthetic salary component 011\nPART_11\nEarning\nFormula / value\nƒx\nTemplate setting\n12\nSynthetic salary component 012\nPART_12\nEarning\nFormula / value\nƒx\nTemplate setting\n13\nSynthetic salary component 013\nPART_13\nEarning\nFormula / value\nƒx\nTemplate setting\n14\nSynthetic salary component 014\nPART_14\nEarning\nFormula / value\nƒx\nTemplate setting\n15\nSynthetic salary component 015\nPART_15\nEarning\nFormula / value\nƒx\nTemplate setting\n16\nSynthetic salary component 016\nPART_16\nEarning\nFormula / value\nƒx\nTemplate setting\n17\nSynthetic salary component 017\nPART_17\nEarning\nFormula / value\nƒx\nTemplate setting\n18\nSynthetic salary component 018\nPART_18\nEarning\nFormula / value\nƒx\nTemplate setting\n19\nSynthetic salary component 019\nPART_19\nEarning\nFormula / value\nƒx\nTemplate setting\n20\nSynthetic salary component 020\nPART_20\nEarning\nFormula / value\nƒx\nTemplate setting\n21\nSynthetic salary component 021\nPART_21\nEarning\nFormula / value\nƒx\nTemplate setting\n22\nSynthetic salary component 022\nPART_22\nEarning\nFormula / value\nƒx\nTemplate setting\n23\nSynthetic salary component 023\nPART_23\nEarning\nFormula / value\nƒx\nTemplate setting\n24\nSynthetic salary component 024\nPART_24\nEarning\nFormula / value\nƒx\nTemplate setting\n25\nSynthetic salary component 025\nPART_25\nEarning\nFormula / value\nƒx\nTemplate setting\n26\nSynthetic salary component 026\nPART_26\nEarning\nFormula / value\nƒx\nTemplate setting\n27\nSynthetic salary component 027\nPART_27\nEarning\nFormula / value\nƒx\nTemplate setting\n28\nSynthetic salary component 028\nPART_28\nEarning\nFormula / value\nƒx\nTemplate setting\n29\nSynthetic salary component 029\nPART_29\nEarning\nFormula / value\nƒx\nTemplate setting\n30\nSynthetic salary component 030\nPART_30\nEarning\nFormula / value\nƒx\nTemplate setting\n31\nSynthetic salary component 031\nPART_31\nEarning\nFormula / value\nƒx\nTemplate setting\n32\nSynthetic salary component 032\nPART_32\nEarning\nFormula / value\nƒx\nTemplate setting\n33\nSynthetic salary component 033\nPART_33\nEarning\nFormula / value\nƒx\nTemplate setting\n34\nSynthetic salary component 034\nPART_34\nEarning\nFormula / value\nƒx\nTemplate setting\n35\nSynthetic salary component 035\nPART_35\nEarning\nFormula / value\nƒx\nTemplate setting\n36\nSynthetic salary component 036\nPART_36\nEarning\nFormula / value\nƒx\nTemplate setting\n37\nSynthetic salary component 037\nPART_37\nEarning\nFormula / value\nƒx\nTemplate setting\n38\nSynthetic salary component 038\nPART_38\nEarning\nFormula / value\nƒx\nTemplate setting\n39\nSynthetic salary component 039\nPART_39\nEarning\nFormula / value\nƒx\nTemplate setting\n40\nSynthetic salary component 040\nPART_40\nEarning\nFormula / value\nƒx\nTemplate setting\n41\nSynthetic salary component 041\nPART_41\nEarning\nFormula / value\nƒx\nTemplate setting\n42\nSynthetic salary component 042\nPART_42\nEarning\nFormula / value\nƒx\nTemplate setting\n43\nSynthetic salary component 043\nPART_43\nEarning\nFormula / value\nƒx\nTemplate setting\n44\nSynthetic salary component 044\nPART_44\nEarning\nFormula / value\nƒx\nTemplate setting\n45\nSynthetic salary component 045\nPART_45\nEarning\nFormula / value\nƒx\nTemplate setting\n46\nSynthetic salary component 046\nPART_46\nEarning\nFormula / value\nƒx\nTemplate setting\n47\nSynthetic salary component 047\nPART_47\nEarning\nFormula / value\nƒx\nTemplate setting\n48\nSynthetic salary component 048\nPART_48\nEarning\nFormula / value\nƒx\nTemplate setting\n48 components\nChanges apply when you save the template.\nOptional template simulation basis"
+}

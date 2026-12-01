@@ -1,0 +1,149 @@
+/* Header/client controls stay in the shell. The middle workspace scrolls and
+   its action footers remain visible; modal/drawer layouts stay independent. */
+.hrms-shell .hrms-main > .hrms-content {
+  display: block;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 12px 20px 18px;
+}
+
+.hrms-content > .hrms-page-body {
+  display: block;
+  flex: none;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+}
+
+/* Salary editors already have a dedicated middle scroller and header actions.
+   Preserve that height chain rather than allowing formulas to push Save away. */
+.hrms-shell .hrms-main > .hrms-content:has(.salary-template-workspace) {
+  display: flex;
+  overflow: hidden;
+}
+.hrms-content > .hrms-page-body:has(.salary-template-workspace),
+.hrms-content > .hrms-page-body > form:has(.salary-template-workspace) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  overflow: hidden;
+}
+
+.hrms-topbar .hrms-page-header .hrms-page-context-row {
+  width: 100%;
+  justify-content: space-between;
+}
+.hrms-topbar .hrms-page-header .hrms-page-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.hrms-topbar > .attendance-review-header .hrms-page-copy {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 6px;
+}
+#salary-templates-client-controls { display: flex; justify-content: flex-end; max-width: 100%; }
+
+/* Footer is a flex sibling of the middle scroller, so it never depends on
+   the length of a table or a horizontally scrolling ancestor. */
+.hrms-page-footer:empty { display: none; }
+.hrms-page-footer {
+  flex: 0 0 auto;
+  min-width: 0;
+  z-index: 8;
+  padding: 8px 20px;
+  border-top: 1px solid var(--hrms-soft-line, #e8edf3);
+  background: var(--hrms-panel, #fff);
+  box-shadow: 0 -4px 10px rgb(23 33 54 / 5%);
+}
+.hrms-page-footer .workspace-table-footer { display: flex; justify-content: flex-end; min-width: 0; }
+.hrms-page-footer .actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0; }
+.hrms-page-footer .actions p { margin: 0; }
+.hrms-page-footer .ant-pagination { flex-wrap: wrap; margin: 0; }
+.hrms-page-footer .attendance-calendar-pagination { padding: 0 !important; }
+
+/* Release the old bounded record-workspace height chain without changing its
+   columns, filters, toolbars, selections or horizontal table scrolling. */
+.hrms-content .hrms-page-body:not(:has(.salary-template-workspace)) :is(
+  .recruitment-viewport, .recruitment-workspace-surface,
+  .recruitment-workspace-content, .talent-workspace,
+  .interview-operations-workspace, .candidate-applications-workspace,
+  .candidate-applications-main, .rfr-manager, .posting-manager,
+  .posting-workspace-layout, .work-order-workspace, .global-talent-pool,
+  .unified-pipeline-workspace, .recruitment-record-workspace,
+  .candidate-application-list, .work-order-list, .hiring-case-list,
+  .employee-record-workspace, .regular-run-workspace,
+  .regular-workspace-content, .salary-template-workspace,
+  .salary-workspace-scroll, .salary-workspace-designer,
+  .salary-template-chooser, .salary-template-choices,
+  .salary-template-components, .salary-component-workspace, .salary-component-lines,
+  .recruitment-guided-workspace, .recruitment-guided-workspace-body,
+  .recruitment-guided-workspace-sidebar, .recruitment-guided-workspace-content,
+  .recruitment-desktop-filters, .candidate-filter-panel,
+  .security-workspace, .security-page-stack,
+  .security-user-directory-panel, .pipeline-results, .pipeline-flow-view,
+  .pipeline-demand-table, .pipeline-table-view,
+  .pipeline-flow-scroll
+) {
+  flex: 0 0 auto;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+}
+
+.hrms-content .hrms-page-body:not(:has(.salary-template-workspace)) .salary-workspace-designer > .salary-template-components {
+  min-height: 0;
+  height: auto;
+}
+
+.hrms-content .security-workspace :is(.security-user-directory-panel, .security-table-panel) > .ant-card-body {
+  flex: 0 0 auto;
+  height: auto !important;
+  max-height: none;
+  overflow: visible;
+}
+
+.hrms-content .hrms-page-body:not(:has(.salary-template-workspace)) .recruitment-viewport :is(
+  .ant-tabs, .ant-tabs-content-holder, .ant-tabs-content,
+  .ant-tabs-tabpane-active, .ant-spin-nested-loading, .ant-spin-container
+) {
+  flex: 0 0 auto;
+  height: auto;
+  max-height: none;
+}
+
+.hrms-content .hrms-page-body:not(:has(.salary-template-workspace)) .ant-smart-table.table-fill-height {
+  flex: 0 0 auto !important;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+}
+
+.hrms-content .hrms-page-body:not(:has(.salary-template-workspace)) .ant-smart-table :is(
+  .ant-table-wrapper, .ant-spin-nested-loading, .ant-spin-container,
+  .ant-table, .ant-table-container, .shared-record-cards
+) {
+  flex: 0 0 auto;
+  height: auto;
+  max-height: none;
+}
+
+.hrms-content .hrms-page-body:not(:has(.salary-template-workspace)) .ant-smart-table .zoho-ant-table :is(.ant-table-body, .ant-table-content) {
+  flex: 0 0 auto;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow-x: auto !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: auto;
+}
+
+.hrms-content .hrms-page-body:not(:has(.salary-template-workspace)) .table-fill-height > .shared-record-cards {
+  overflow: visible;
+}
+
+@media (max-width: 640px) {
+  .hrms-shell .hrms-main > .hrms-content { scrollbar-gutter: auto; padding: 10px 12px 18px; }
+  .hrms-page-footer { padding: 8px 12px; }
+}

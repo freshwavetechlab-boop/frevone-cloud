@@ -1,0 +1,2700 @@
+{
+  "checks": [
+    "Location calendar retains Ctrl multi-cell selection in the scrolling page",
+    "1366-location: 100 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "1366-monthly: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "1366-date: 100 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "1366-shared-table: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "Shared table next page retains reachable first and final records after page scrolling",
+    "1366-record-cards: 10 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "Recruitment cards next page preserves reachable records and actions",
+    "768-location: 100 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "768-monthly: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "768-date: 100 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "768-shared-table: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "768-record-cards: 10 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390-location: 100 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390-monthly: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390-date: 100 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390-shared-table: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390-record-cards: 10 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "1366-ats-table: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "1366-security-table: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "1366-pipeline-table: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390-ats-table: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390-security-table: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390-pipeline-table: 25 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "1366-salary-editor: 48 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "768-salary-editor: 48 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390-salary-editor: 48 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow"
+  ],
+  "layouts": [
+    {
+      "name": "1366-location",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 311,
+        "bottom": 311
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 242,
+        "bottom": 300
+      },
+      "client": {
+        "top": 66,
+        "left": 1211.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 733,
+        "left": 276,
+        "width": 1070,
+        "height": 27,
+        "bottom": 760
+      },
+      "footerAncestors": [
+        {
+          "className": "attendance-calendar-pagination",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 27,
+          "scrollHeight": 27
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 43,
+          "scrollHeight": 43
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 311,
+        "left": 256,
+        "width": 1110,
+        "height": 413,
+        "bottom": 724,
+        "scrollHeight": 16484,
+        "clientHeight": 413,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 662.703125,
+        "left": 292,
+        "width": 2906,
+        "height": 16100,
+        "bottom": 16762.703125
+      },
+      "rowCount": 100,
+      "mainScrollHeight": 16484,
+      "mainClientHeight": 413,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-monthly",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 252,
+        "bottom": 252
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 183,
+        "bottom": 241
+      },
+      "client": {
+        "top": 66,
+        "left": 1211.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 724,
+        "left": 276,
+        "width": 1070,
+        "height": 36,
+        "bottom": 760
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 252,
+        "left": 256,
+        "width": 1110,
+        "height": 463,
+        "bottom": 715,
+        "scrollHeight": 1509,
+        "clientHeight": 463,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 403.796875,
+        "left": 292,
+        "width": 1330,
+        "height": 1325,
+        "bottom": 1728.796875
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1509,
+      "mainClientHeight": 463,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-date",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 231.5,
+        "bottom": 231.5
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 162.5,
+        "bottom": 220.5
+      },
+      "client": {
+        "top": 66,
+        "left": 1211.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 733,
+        "left": 276,
+        "width": 1070,
+        "height": 27,
+        "bottom": 760
+      },
+      "footerAncestors": [
+        {
+          "className": "attendance-calendar-pagination",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 27,
+          "scrollHeight": 27
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 43,
+          "scrollHeight": 43
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 231.5,
+        "left": 256,
+        "width": 1110,
+        "height": 492.5,
+        "bottom": 724,
+        "scrollHeight": 10122,
+        "clientHeight": 493,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 601.078125,
+        "left": 302,
+        "width": 1728,
+        "height": 9700,
+        "bottom": 10301.078125
+      },
+      "rowCount": 100,
+      "mainScrollHeight": 10122,
+      "mainClientHeight": 493,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-shared-table",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 140,
+        "bottom": 140
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 71,
+        "bottom": 129
+      },
+      "client": {
+        "top": 66,
+        "left": 1219.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 724,
+        "left": 276,
+        "width": 1070,
+        "height": 36,
+        "bottom": 760
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 140,
+        "left": 256,
+        "width": 1110,
+        "height": 575,
+        "bottom": 715,
+        "scrollHeight": 1237,
+        "clientHeight": 575,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 251,
+        "left": 277,
+        "width": 1058,
+        "height": 1125,
+        "bottom": 1376
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1237,
+      "mainClientHeight": 575,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-record-cards",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 140,
+        "bottom": 140
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 71,
+        "bottom": 129
+      },
+      "client": {
+        "top": 66,
+        "left": 1219.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 700,
+        "left": 276,
+        "width": 1070,
+        "height": 60,
+        "bottom": 760
+      },
+      "footerAncestors": [
+        {
+          "className": "ant-pagination recruitment-record-pagination css-dev-only-do-not-override-1q8muil",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 60,
+          "scrollHeight": 60
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 76,
+          "scrollHeight": 76
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 140,
+        "left": 256,
+        "width": 1110,
+        "height": 551,
+        "bottom": 691,
+        "scrollHeight": 1102,
+        "clientHeight": 551,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 210,
+        "left": 277,
+        "width": 764,
+        "height": 1030.875,
+        "bottom": 1240.875
+      },
+      "rowCount": 10,
+      "mainScrollHeight": 1102,
+      "mainClientHeight": 551,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "768-location",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "top": {
+        "top": 0,
+        "left": 232,
+        "width": 536,
+        "height": 443,
+        "bottom": 443
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 232,
+        "height": 1024,
+        "bottom": 1024
+      },
+      "header": {
+        "top": 58,
+        "left": 250,
+        "width": 500,
+        "height": 374,
+        "bottom": 432
+      },
+      "client": {
+        "top": 66,
+        "left": 615.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 962.859375,
+        "left": 252,
+        "width": 496,
+        "height": 53.140625,
+        "bottom": 1016
+      },
+      "footerAncestors": [
+        {
+          "className": "attendance-calendar-pagination",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 53,
+          "scrollHeight": 53
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 69,
+          "scrollHeight": 69
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        }
+      ],
+      "owner": {
+        "top": 443,
+        "left": 232,
+        "width": 536,
+        "height": 510.859375,
+        "bottom": 953.859375,
+        "scrollHeight": 16639,
+        "clientHeight": 511,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 950.4375,
+        "left": 268,
+        "width": 2906,
+        "height": 16100,
+        "bottom": 17050.4375
+      },
+      "rowCount": 100,
+      "mainScrollHeight": 16639,
+      "mainClientHeight": 511,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "768-monthly",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "top": {
+        "top": 0,
+        "left": 232,
+        "width": 536,
+        "height": 443,
+        "bottom": 443
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 232,
+        "height": 1024,
+        "bottom": 1024
+      },
+      "header": {
+        "top": 58,
+        "left": 250,
+        "width": 500,
+        "height": 374,
+        "bottom": 432
+      },
+      "client": {
+        "top": 66,
+        "left": 615.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 980,
+        "left": 252,
+        "width": 496,
+        "height": 36,
+        "bottom": 1016
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        }
+      ],
+      "owner": {
+        "top": 443,
+        "left": 232,
+        "width": 536,
+        "height": 528,
+        "bottom": 971,
+        "scrollHeight": 1580,
+        "clientHeight": 528,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 666.203125,
+        "left": 268,
+        "width": 1330,
+        "height": 1325,
+        "bottom": 1991.203125
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1580,
+      "mainClientHeight": 528,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "768-date",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "top": {
+        "top": 0,
+        "left": 232,
+        "width": 536,
+        "height": 382.5,
+        "bottom": 382.5
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 232,
+        "height": 1024,
+        "bottom": 1024
+      },
+      "header": {
+        "top": 58,
+        "left": 250,
+        "width": 500,
+        "height": 313.5,
+        "bottom": 371.5
+      },
+      "client": {
+        "top": 66,
+        "left": 615.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 962.859375,
+        "left": 252,
+        "width": 496,
+        "height": 53.140625,
+        "bottom": 1016
+      },
+      "footerAncestors": [
+        {
+          "className": "attendance-calendar-pagination",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 53,
+          "scrollHeight": 53
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 69,
+          "scrollHeight": 69
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        }
+      ],
+      "owner": {
+        "top": 382.5,
+        "left": 232,
+        "width": 536,
+        "height": 571.359375,
+        "bottom": 953.859375,
+        "scrollHeight": 10367,
+        "clientHeight": 571,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 997.265625,
+        "left": 278,
+        "width": 1728,
+        "height": 9700,
+        "bottom": 10697.265625
+      },
+      "rowCount": 100,
+      "mainScrollHeight": 10367,
+      "mainClientHeight": 571,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "768-shared-table",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "top": {
+        "top": 0,
+        "left": 232,
+        "width": 536,
+        "height": 146,
+        "bottom": 146
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 232,
+        "height": 1024,
+        "bottom": 1024
+      },
+      "header": {
+        "top": 58,
+        "left": 250,
+        "width": 500,
+        "height": 77,
+        "bottom": 135
+      },
+      "client": {
+        "top": 66,
+        "left": 623.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 980,
+        "left": 252,
+        "width": 496,
+        "height": 36,
+        "bottom": 1016
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        }
+      ],
+      "owner": {
+        "top": 146,
+        "left": 232,
+        "width": 536,
+        "height": 825,
+        "bottom": 971,
+        "scrollHeight": 1263,
+        "clientHeight": 825,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 282.8125,
+        "left": 253,
+        "width": 906,
+        "height": 1125,
+        "bottom": 1407.8125
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1263,
+      "mainClientHeight": 825,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "768-record-cards",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "top": {
+        "top": 0,
+        "left": 232,
+        "width": 536,
+        "height": 146,
+        "bottom": 146
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 232,
+        "height": 1024,
+        "bottom": 1024
+      },
+      "header": {
+        "top": 58,
+        "left": 250,
+        "width": 500,
+        "height": 77,
+        "bottom": 135
+      },
+      "client": {
+        "top": 66,
+        "left": 623.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 956,
+        "left": 252,
+        "width": 496,
+        "height": 60,
+        "bottom": 1016
+      },
+      "footerAncestors": [
+        {
+          "className": "ant-pagination recruitment-record-pagination css-dev-only-do-not-override-1q8muil",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 60,
+          "scrollHeight": 60
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 76,
+          "scrollHeight": 76
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        }
+      ],
+      "owner": {
+        "top": 146,
+        "left": 232,
+        "width": 536,
+        "height": 801,
+        "bottom": 947,
+        "scrollHeight": 1464,
+        "clientHeight": 801,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 216,
+        "left": 253,
+        "width": 484,
+        "height": 1258.84375,
+        "bottom": 1474.84375
+      },
+      "rowCount": 10,
+      "mainScrollHeight": 1464,
+      "mainClientHeight": 801,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-location",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 502.75,
+        "bottom": 502.75
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 387.75,
+        "bottom": 491.75
+      },
+      "client": {
+        "top": 112,
+        "left": 243.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 764.71875,
+        "left": 12,
+        "width": 366,
+        "height": 71.28125,
+        "bottom": 836
+      },
+      "footerAncestors": [
+        {
+          "className": "attendance-calendar-pagination",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 71,
+          "scrollHeight": 71
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 87,
+          "scrollHeight": 87
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 502.75,
+        "left": 0,
+        "width": 390,
+        "height": 252.96875,
+        "bottom": 755.71875,
+        "scrollHeight": 16697,
+        "clientHeight": 253,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 1066.921875,
+        "left": 27,
+        "width": 2886,
+        "height": 16100,
+        "bottom": 17166.921875
+      },
+      "rowCount": 100,
+      "mainScrollHeight": 16697,
+      "mainClientHeight": 253,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-monthly",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 462.75,
+        "bottom": 462.75
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 347.75,
+        "bottom": 451.75
+      },
+      "client": {
+        "top": 112,
+        "left": 243.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 764,
+        "left": 12,
+        "width": 366,
+        "height": 72,
+        "bottom": 836
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 72,
+          "scrollHeight": 72
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 88,
+          "scrollHeight": 88
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 462.75,
+        "left": 0,
+        "width": 390,
+        "height": 292.25,
+        "bottom": 755,
+        "scrollHeight": 1580,
+        "clientHeight": 292,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 684.953125,
+        "left": 27,
+        "width": 1330,
+        "height": 1325,
+        "bottom": 2009.953125
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1580,
+      "mainClientHeight": 292,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-date",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 402.25,
+        "bottom": 402.25
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 287.25,
+        "bottom": 391.25
+      },
+      "client": {
+        "top": 112,
+        "left": 243.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 764.71875,
+        "left": 12,
+        "width": 366,
+        "height": 71.28125,
+        "bottom": 836
+      },
+      "footerAncestors": [
+        {
+          "className": "attendance-calendar-pagination",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 71,
+          "scrollHeight": 71
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 87,
+          "scrollHeight": 87
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 402.25,
+        "left": 0,
+        "width": 390,
+        "height": 353.46875,
+        "bottom": 755.71875,
+        "scrollHeight": 10435,
+        "clientHeight": 353,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 1085.15625,
+        "left": 38,
+        "width": 1728,
+        "height": 9700,
+        "bottom": 10785.15625
+      },
+      "rowCount": 100,
+      "mainScrollHeight": 10435,
+      "mainClientHeight": 353,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-shared-table",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 204,
+        "bottom": 204
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 89,
+        "bottom": 193
+      },
+      "client": {
+        "top": 112,
+        "left": 251.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 800,
+        "left": 12,
+        "width": 366,
+        "height": 36,
+        "bottom": 836
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 204,
+        "left": 0,
+        "width": 390,
+        "height": 587,
+        "bottom": 791,
+        "scrollHeight": 1261,
+        "clientHeight": 587,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 338.8125,
+        "left": 13,
+        "width": 906,
+        "height": 1125,
+        "bottom": 1463.8125
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1261,
+      "mainClientHeight": 587,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-record-cards",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 204,
+        "bottom": 204
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 89,
+        "bottom": 193
+      },
+      "client": {
+        "top": 112,
+        "left": 251.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 776,
+        "left": 12,
+        "width": 366,
+        "height": 60,
+        "bottom": 836
+      },
+      "footerAncestors": [
+        {
+          "className": "ant-pagination recruitment-record-pagination css-dev-only-do-not-override-1q8muil",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 60,
+          "scrollHeight": 60
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 76,
+          "scrollHeight": 76
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 204,
+        "left": 0,
+        "width": 390,
+        "height": 563,
+        "bottom": 767,
+        "scrollHeight": 1622,
+        "clientHeight": 563,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 264,
+        "left": 13,
+        "width": 364,
+        "height": 1426.8125,
+        "bottom": 1690.8125
+      },
+      "rowCount": 10,
+      "mainScrollHeight": 1622,
+      "mainClientHeight": 563,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-ats-table",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 140,
+        "bottom": 140
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 71,
+        "bottom": 129
+      },
+      "client": {
+        "top": 66,
+        "left": 1219.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 724,
+        "left": 276,
+        "width": 1070,
+        "height": 36,
+        "bottom": 760
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 140,
+        "left": 256,
+        "width": 1110,
+        "height": 575,
+        "bottom": 715,
+        "scrollHeight": 1273,
+        "clientHeight": 575,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 269,
+        "left": 525,
+        "width": 906,
+        "height": 1125,
+        "bottom": 1394
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1273,
+      "mainClientHeight": 575,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-security-table",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 140,
+        "bottom": 140
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 71,
+        "bottom": 129
+      },
+      "client": {
+        "top": 66,
+        "left": 1219.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 724,
+        "left": 276,
+        "width": 1070,
+        "height": 36,
+        "bottom": 760
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 140,
+        "left": 256,
+        "width": 1110,
+        "height": 575,
+        "bottom": 715,
+        "scrollHeight": 1267,
+        "clientHeight": 575,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 265,
+        "left": 293,
+        "width": 1026,
+        "height": 1125,
+        "bottom": 1390
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1267,
+      "mainClientHeight": 575,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-pipeline-table",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 140,
+        "bottom": 140
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 71,
+        "bottom": 129
+      },
+      "client": {
+        "top": 66,
+        "left": 1219.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 724,
+        "left": 276,
+        "width": 1070,
+        "height": 36,
+        "bottom": 760
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 140,
+        "left": 256,
+        "width": 1110,
+        "height": 575,
+        "bottom": 715,
+        "scrollHeight": 1255,
+        "clientHeight": 575,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 251,
+        "left": 277,
+        "width": 1058,
+        "height": 1125,
+        "bottom": 1376
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1255,
+      "mainClientHeight": 575,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-ats-table",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 204,
+        "bottom": 204
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 89,
+        "bottom": 193
+      },
+      "client": {
+        "top": 112,
+        "left": 251.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 800,
+        "left": 12,
+        "width": 366,
+        "height": 36,
+        "bottom": 836
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 204,
+        "left": 0,
+        "width": 390,
+        "height": 587,
+        "bottom": 791,
+        "scrollHeight": 1335,
+        "clientHeight": 587,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 400.5625,
+        "left": 25,
+        "width": 906,
+        "height": 1125,
+        "bottom": 1525.5625
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1335,
+      "mainClientHeight": 587,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-security-table",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 204,
+        "bottom": 204
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 89,
+        "bottom": 193
+      },
+      "client": {
+        "top": 112,
+        "left": 251.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 800,
+        "left": 12,
+        "width": 366,
+        "height": 36,
+        "bottom": 836
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 204,
+        "left": 0,
+        "width": 390,
+        "height": 587,
+        "bottom": 791,
+        "scrollHeight": 1291,
+        "clientHeight": 587,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 352.8125,
+        "left": 29,
+        "width": 906,
+        "height": 1125,
+        "bottom": 1477.8125
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1291,
+      "mainClientHeight": 587,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-pipeline-table",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 204,
+        "bottom": 204
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 89,
+        "bottom": 193
+      },
+      "client": {
+        "top": 112,
+        "left": 251.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 800,
+        "left": 12,
+        "width": 366,
+        "height": 36,
+        "bottom": 836
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-table-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 204,
+        "left": 0,
+        "width": 390,
+        "height": 587,
+        "bottom": 791,
+        "scrollHeight": 1279,
+        "clientHeight": 587,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 338.8125,
+        "left": 13,
+        "width": 906,
+        "height": 1125,
+        "bottom": 1463.8125
+      },
+      "rowCount": 25,
+      "mainScrollHeight": 1279,
+      "mainClientHeight": 587,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-salary-editor",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 154.796875,
+        "bottom": 154.796875
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 85.796875,
+        "bottom": 143.796875
+      },
+      "client": {
+        "top": 66,
+        "left": 986,
+        "width": 360,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 661.359375,
+        "left": 277,
+        "width": 1039,
+        "height": 35.5,
+        "bottom": 696.859375
+      },
+      "footerAncestors": [
+        {
+          "className": "salary-component-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 35,
+          "scrollHeight": 35
+        },
+        {
+          "className": "salary-component-workspace",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 371,
+          "scrollHeight": 371
+        },
+        {
+          "className": "salary-template-components",
+          "position": "relative",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 373,
+          "scrollHeight": 373
+        },
+        {
+          "className": "salary-template-designer salary-workspace-designer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 581,
+          "scrollHeight": 581
+        },
+        {
+          "className": "salary-workspace-scroll",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 583,
+          "scrollHeight": 583
+        },
+        {
+          "className": "salary-template-workspace recruitment-viewport",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 583,
+          "scrollHeight": 583
+        },
+        {
+          "className": "hrms-page-body",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 583,
+          "scrollHeight": 583
+        },
+        {
+          "className": "hrms-content",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 613,
+          "scrollHeight": 613
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 457.640625,
+        "left": 277,
+        "width": 1039,
+        "height": 203.71875,
+        "bottom": 661.359375,
+        "scrollHeight": 3388,
+        "clientHeight": 204,
+        "className": "salary-component-lines"
+      },
+      "data": {
+        "top": 457.640625,
+        "left": 277,
+        "width": 1039,
+        "height": 203.71875,
+        "bottom": 661.359375
+      },
+      "rowCount": 48,
+      "mainScrollHeight": 613,
+      "mainClientHeight": 613,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "768-salary-editor",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "top": {
+        "top": 0,
+        "left": 232,
+        "width": 536,
+        "height": 273.796875,
+        "bottom": 273.796875
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 232,
+        "height": 1024,
+        "bottom": 1024
+      },
+      "header": {
+        "top": 58,
+        "left": 250,
+        "width": 500,
+        "height": 204.796875,
+        "bottom": 262.796875
+      },
+      "client": {
+        "top": 66,
+        "left": 390,
+        "width": 360,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 919.015625,
+        "left": 253,
+        "width": 465,
+        "height": 33.84375,
+        "bottom": 952.859375
+      },
+      "footerAncestors": [
+        {
+          "className": "salary-component-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 33,
+          "scrollHeight": 33
+        },
+        {
+          "className": "salary-component-workspace",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 466,
+          "scrollHeight": 466
+        },
+        {
+          "className": "salary-template-components",
+          "position": "relative",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 468,
+          "scrollHeight": 468
+        },
+        {
+          "className": "salary-template-designer salary-workspace-designer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 718,
+          "scrollHeight": 718
+        },
+        {
+          "className": "salary-workspace-scroll",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 720,
+          "scrollHeight": 720
+        },
+        {
+          "className": "salary-template-workspace recruitment-viewport",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 720,
+          "scrollHeight": 720
+        },
+        {
+          "className": "hrms-page-body",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 720,
+          "scrollHeight": 720
+        },
+        {
+          "className": "hrms-content",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 750,
+          "scrollHeight": 750
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 1024,
+          "scrollHeight": 1024
+        }
+      ],
+      "owner": {
+        "top": 640.328125,
+        "left": 253,
+        "width": 465,
+        "height": 278.6875,
+        "bottom": 919.015625,
+        "scrollHeight": 8356,
+        "clientHeight": 279,
+        "className": "salary-component-lines"
+      },
+      "data": {
+        "top": 640.328125,
+        "left": 253,
+        "width": 465,
+        "height": 278.6875,
+        "bottom": 919.015625
+      },
+      "rowCount": 48,
+      "mainScrollHeight": 750,
+      "mainClientHeight": 750,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-salary-editor",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 328.796875,
+        "bottom": 328.796875
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 213.796875,
+        "bottom": 317.796875
+      },
+      "client": {
+        "top": 112,
+        "left": 149.984375,
+        "width": 228.015625,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 9485.921875,
+        "left": 13,
+        "width": 919.046875,
+        "height": 33.84375,
+        "bottom": 9519.765625
+      },
+      "footerAncestors": [
+        {
+          "className": "salary-component-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 33,
+          "scrollHeight": 33
+        },
+        {
+          "className": "salary-component-workspace",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 8934,
+          "scrollHeight": 8934
+        },
+        {
+          "className": "salary-template-components",
+          "position": "relative",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 8936,
+          "scrollHeight": 8936
+        },
+        {
+          "className": "salary-template-designer salary-workspace-designer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 9232,
+          "scrollHeight": 9232
+        },
+        {
+          "className": "salary-workspace-scroll",
+          "position": "static",
+          "overflowX": "auto",
+          "overflowY": "auto",
+          "height": 487,
+          "scrollHeight": 9246
+        },
+        {
+          "className": "salary-template-workspace recruitment-viewport",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 487,
+          "scrollHeight": 487
+        },
+        {
+          "className": "hrms-page-body",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 487,
+          "scrollHeight": 487
+        },
+        {
+          "className": "hrms-content",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 515,
+          "scrollHeight": 515
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 338.796875,
+        "left": 12,
+        "width": 366,
+        "height": 487.203125,
+        "bottom": 826,
+        "scrollHeight": 9246,
+        "clientHeight": 487,
+        "className": "salary-workspace-scroll"
+      },
+      "data": {
+        "top": 722.421875,
+        "left": 13,
+        "width": 919.046875,
+        "height": 8763.5,
+        "bottom": 9485.921875
+      },
+      "rowCount": 48,
+      "mainScrollHeight": 515,
+      "mainClientHeight": 515,
+      "horizontalOverflow": false
+    }
+  ],
+  "unknown": [],
+  "writes": [],
+  "errors": []
+}

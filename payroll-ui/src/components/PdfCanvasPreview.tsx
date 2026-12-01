@@ -5,11 +5,12 @@ import { pdfCanvasGeometry, pdfPreviewByteLimit, pdfPreviewPageCount, pdfPreview
 import './PdfCanvasPreview.css'
 
 type Loaded = { blob: Blob; pdf: PDFDocumentProxy; total: number; shown: number; limited: boolean }
-export default function PdfCanvasPreview({ blob, title }: { blob: Blob | null | undefined; title: string }) {
+export default function PdfCanvasPreview({ blob, title, onReady }: { blob: Blob | null | undefined; title: string; onReady?: (ready: boolean) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [failure, setFailure] = useState<{ blob: Blob | null | undefined; error: string } | null>(null)
   const [revision, setRevision] = useState(0), [page, setPage] = useState(1), [width, setWidth] = useState(0)
   const container = useRef<HTMLDivElement | null>(null)
+  const readyCallback = useRef(onReady); readyCallback.current = onReady
   const current = pdfStateForBlob(loaded, blob)
   const error = pdfStateForBlob(failure, blob)?.error || ''
 
@@ -18,7 +19,7 @@ export default function PdfCanvasPreview({ blob, title }: { blob: Blob | null | 
     void (async () => {
       await Promise.resolve()
       if (!active) return
-      setLoaded(null); setFailure(null); setPage(1)
+      setLoaded(null); setFailure(null); setPage(1); readyCallback.current?.(false)
       try {
         if (!blob || typeof blob.arrayBuffer !== 'function') throw Error('The PDF is not loaded. Close and reopen this preview to load it again.')
         if (!blob.size) throw Error('The PDF is empty. Download it again and retry.')
@@ -56,18 +57,20 @@ export default function PdfCanvasPreview({ blob, title }: { blob: Blob | null | 
     {error && <div className="local-pdf-error"><Alert type="error" showIcon message={error} /><Button onClick={() => setRevision(value => value + 1)}>Retry PDF preview</Button></div>}
     {current?.limited && <Alert type="info" showIcon message={'Inline preview shows the first ' + current.shown + ' of ' + current.total + ' pages. Download the PDF to view every page.'} />}
     <div className="local-pdf-pages" ref={container} tabIndex={0} aria-label="Scrollable PDF pages">
-      {current && width > 0 ? <PdfCanvasPage key={page + ':' + width} pdf={current.pdf} pageNumber={page} pageCount={current.total} width={width} onRetry={() => setRevision(value => value + 1)} /> : !error && <div className="local-pdf-loading" role="status"><Spin /><span>{current ? 'Preview will appear when this panel is visible.' : 'Rendering PDF…'}</span></div>}
+      {current && width > 0 ? <PdfCanvasPage key={page + ':' + width} pdf={current.pdf} pageNumber={page} pageCount={current.total} width={width} onRetry={() => setRevision(value => value + 1)} onRendered={ready => readyCallback.current?.(ready)} /> : !error && <div className="local-pdf-loading" role="status"><Spin /><span>{current ? 'Preview will appear when this panel is visible.' : 'Rendering PDF…'}</span></div>}
     </div>
   </section>
 }
 
-function PdfCanvasPage({ pdf, pageNumber, pageCount, width, onRetry }: { pdf: PDFDocumentProxy; pageNumber: number; pageCount: number; width: number; onRetry: () => void }) {
+function PdfCanvasPage({ pdf, pageNumber, pageCount, width, onRetry, onRendered }: { pdf: PDFDocumentProxy; pageNumber: number; pageCount: number; width: number; onRetry: () => void; onRendered?: (ready: boolean) => void }) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
   const [state, setState] = useState<{ ready: boolean; error: string }>({ ready: false, error: '' })
+  const renderedCallback = useRef(onRendered); renderedCallback.current = onRendered
   useEffect(() => {
     let active = true, task: RenderTask | undefined
     const target = canvas.current
     void (async () => {
+      renderedCallback.current?.(false)
       try {
         const page = await withPdfPreviewTimeout(pdf.getPage(pageNumber), () => undefined)
         if (!active || !target) return
@@ -78,7 +81,7 @@ function PdfCanvasPage({ pdf, pageNumber, pageCount, width, onRetry }: { pdf: PD
         if (!target.getContext('2d')) throw Error('Canvas rendering is unavailable in this browser. Download the PDF instead.')
         task = page.render({ canvas: target, intent: pdfPreviewRenderIntent, viewport: page.getViewport({ scale: geometry.scale }), transform: [geometry.outputScale, 0, 0, geometry.outputScale, 0, 0] })
         await withPdfPreviewTimeout(task.promise, () => task?.cancel())
-        if (active) setState({ ready: true, error: '' })
+        if (active) { setState({ ready: true, error: '' }); renderedCallback.current?.(true) }
       } catch (reason) {
         if (active) setState({ ready: false, error: reason instanceof Error ? reason.message : 'Unable to render this PDF page.' })
       }

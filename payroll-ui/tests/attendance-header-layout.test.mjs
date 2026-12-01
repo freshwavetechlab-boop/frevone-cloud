@@ -12,7 +12,7 @@ function load(file) {
   const exports = {}
   new Function('exports', 'require', compile(file))(exports, name => {
     if (name === 'react/jsx-runtime') return jsx
-    if (name === 'react') return { useEffect() {}, useState: value => [value, () => {}] }
+    if (name === 'react') return { createContext: value => ({ Provider: 'Provider', value }), useContext: context => context.value, useEffect() {}, useState: value => [value, () => {}] }
     if (name === './layout/AppPageHeader') return { PageHeaderPortal: 'PageHeaderPortal' }
     return new Proxy({}, { get: (_, key) => String(key) })
   })

@@ -1,0 +1,313 @@
+{
+  "checks": [
+    "1366-salary-table: ≥20rows, tall content, main page scroll, fixed topbar/sidebar, final row reachable, no horizontal page overflow",
+    "1366-ats-table: ≥20rows, tall content, main page scroll, fixed topbar/sidebar, final row reachable, no horizontal page overflow",
+    "1366-security-table: ≥20rows, tall content, main page scroll, fixed topbar/sidebar, final row reachable, no horizontal page overflow",
+    "1366-pipeline-table: ≥20rows, tall content, main page scroll, fixed topbar/sidebar, final row reachable, no horizontal page overflow",
+    "390-salary-table: ≥20rows, tall content, main page scroll, fixed topbar/sidebar, final row reachable, no horizontal page overflow",
+    "390-ats-table: ≥20rows, tall content, main page scroll, fixed topbar/sidebar, final row reachable, no horizontal page overflow",
+    "390-security-table: ≥20rows, tall content, main page scroll, fixed topbar/sidebar, final row reachable, no horizontal page overflow",
+    "390-pipeline-table: ≥20rows, tall content, main page scroll, fixed topbar/sidebar, final row reachable, no horizontal page overflow"
+  ],
+  "layouts": [
+    {
+      "name": "1366-salary-table",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "content": {
+        "top": 61,
+        "left": 256,
+        "width": 1110,
+        "height": 707,
+        "scrollHeight": 1342,
+        "scrollTop": 0,
+        "overflowY": "auto"
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 61
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768
+      },
+      "grid": null,
+      "renderedRows": 25,
+      "body": {
+        "top": 237,
+        "left": 278,
+        "width": 1000000.0625,
+        "height": 1125
+      },
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-ats-table",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "content": {
+        "top": 61,
+        "left": 256,
+        "width": 1110,
+        "height": 707,
+        "scrollHeight": 1374,
+        "scrollTop": 0,
+        "overflowY": "auto"
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 61
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768
+      },
+      "grid": null,
+      "renderedRows": 25,
+      "body": {
+        "top": 252,
+        "left": 525,
+        "width": 906,
+        "height": 1125
+      },
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-security-table",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "content": {
+        "top": 61,
+        "left": 256,
+        "width": 1110,
+        "height": 707,
+        "scrollHeight": 1368,
+        "scrollTop": 0,
+        "overflowY": "auto"
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 61
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768
+      },
+      "grid": null,
+      "renderedRows": 25,
+      "body": {
+        "top": 248,
+        "left": 293,
+        "width": 1026,
+        "height": 1125
+      },
+      "horizontalOverflow": false
+    },
+    {
+      "name": "1366-pipeline-table",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "content": {
+        "top": 61,
+        "left": 256,
+        "width": 1110,
+        "height": 707,
+        "scrollHeight": 1356,
+        "scrollTop": 0,
+        "overflowY": "auto"
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 61
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768
+      },
+      "grid": null,
+      "renderedRows": 25,
+      "body": {
+        "top": 234,
+        "left": 277,
+        "width": 1058,
+        "height": 1125
+      },
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-salary-table",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "content": {
+        "top": 107,
+        "left": 0,
+        "width": 390,
+        "height": 737,
+        "scrollHeight": 1352,
+        "scrollTop": 0,
+        "overflowY": "auto"
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 107
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844
+      },
+      "grid": null,
+      "renderedRows": 25,
+      "body": {
+        "top": 287,
+        "left": 14,
+        "width": 1000000,
+        "height": 1125
+      },
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-ats-table",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "content": {
+        "top": 107,
+        "left": 0,
+        "width": 390,
+        "height": 737,
+        "scrollHeight": 1442,
+        "scrollTop": 0,
+        "overflowY": "auto"
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 107
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844
+      },
+      "grid": null,
+      "renderedRows": 25,
+      "body": {
+        "top": 371.5625,
+        "left": 25,
+        "width": 906,
+        "height": 1125
+      },
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-security-table",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "content": {
+        "top": 107,
+        "left": 0,
+        "width": 390,
+        "height": 737,
+        "scrollHeight": 1398,
+        "scrollTop": 0,
+        "overflowY": "auto"
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 107
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844
+      },
+      "grid": null,
+      "renderedRows": 25,
+      "body": {
+        "top": 323.8125,
+        "left": 29,
+        "width": 906,
+        "height": 1125
+      },
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-pipeline-table",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "content": {
+        "top": 107,
+        "left": 0,
+        "width": 390,
+        "height": 737,
+        "scrollHeight": 1386,
+        "scrollTop": 0,
+        "overflowY": "auto"
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 107
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844
+      },
+      "grid": null,
+      "renderedRows": 25,
+      "body": {
+        "top": 309.8125,
+        "left": 13,
+        "width": 906,
+        "height": 1125
+      },
+      "horizontalOverflow": false
+    }
+  ],
+  "unknown": [],
+  "writes": [],
+  "errors": []
+}

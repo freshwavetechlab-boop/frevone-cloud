@@ -471,6 +471,8 @@ VALUES (@Code,@CandidateId,@PositionId,@JobPostingId,@ClientId,@SourceType,@Sour
         var row = await ApplicationByIdAsync(db, applicationId, user);
         if (row is null) return (null, "Application was not found.");
         var targetStage = request.Stage.Trim();
+        if (row.PipelineInstanceId.HasValue)
+            return (null, "Use this application's configured pipeline decision. Its stage history and approvals must stay synchronized.");
         if (row.CurrentStage.Equals(targetStage, StringComparison.OrdinalIgnoreCase)) return (row, "");
         if (row.CurrentStage is "Rejected" or "Withdrawn" or "Joined") return (null, $"An application in {row.CurrentStage} stage cannot be moved manually.");
         if (targetStage is "Offer Released" or "Offer Accepted" or "Joined") return (null, $"{targetStage} is controlled by the offer or employee-conversion workflow.");
@@ -546,7 +548,8 @@ VALUES (@Code,@CandidateId,@PositionId,@JobPostingId,@ClientId,@SourceType,@Sour
         // exact file, actor, job and current settings. Ordinary upload routes still run AI.
         var parse = await resumeParser.ParseForUploadAsync(request.File, parsingClientId, policy,
             jobContext, cancellationToken, parsedResume, reuseReviewedPreview);
-        var resume = await RegisterResumeAsync(db, candidate, attachment, parse, user, suppressAutoScoring || !queueApplicationScoring);
+        var resume = await RegisterResumeAsync(db, candidate, attachment, parse, user, suppressAutoScoring || !queueApplicationScoring,
+            replacementApplicationId: request.ApplicationId);
         await PurgeSupersededResumeFilesAsync(candidate.Id, attachment.PublicId, user, ipAddress, userAgent, cancellationToken);
         return (attachment, resume, "");
     }
@@ -819,6 +822,9 @@ ORDER BY (field.client_id=@ClientId) DESC,(field.form_code='CANDIDATE_APPLICATIO
                     }
                 }
 
+                if (request.DraftReviewed)
+                    await WriteRecruitmentAuditAsync(lookupDb, "RecruitmentCandidate", candidateId.Value, "Resume reviewed", user.Id,
+                        new { Fields = new[] { "name", "email", "phone", "location", "experience", "company", "title", "qualification", "skills" } });
                 var (_, resume, uploadError) = await UploadResumeAsync(candidateId.Value, new CandidateResumeUploadRequest
                 {
                     FieldConfigurationId = effectiveFieldConfigurationId,
@@ -2305,13 +2311,9 @@ WHERE hiringCase.PositionId=@PositionId AND hiringCase.ClientId=@ClientId AND hi
         if (existingOffer?.StageOfferConfigurationId is > 0 && pipelineOfferPolicy is null)
             return (null, "The pipeline offer configuration used by this offer is no longer available. Restore the published pipeline configuration before editing it.");
         if (request.ProposedJoiningDate.Date < DateTime.Today) return (null, "Proposed joining date cannot be in the past.");
-        if (pipelineOfferPolicy is not null)
-            request.ExpiryDate = CandidateResponseExpiry(request.ProposedJoiningDate, pipelineOfferPolicy.CandidateResponseValidityDays);
-        else
-        {
-            if (request.ExpiryDate.HasValue && request.ExpiryDate.Value.Date < DateTime.Today) return (null, "Offer expiry date cannot be in the past.");
-            if (request.ExpiryDate.HasValue && request.ExpiryDate.Value.Date > request.ProposedJoiningDate.Date) return (null, "Offer expiry date cannot be after the proposed joining date.");
-        }
+        request.ExpiryDate = ResolveOfferExpiry(request.ProposedJoiningDate, request.ExpiryDate, pipelineOfferPolicy?.CandidateResponseValidityDays, DateTime.Today);
+        if (request.ExpiryDate.HasValue && request.ExpiryDate.Value.Date < DateTime.Today) return (null, "Offer expiry date cannot be in the past.");
+        if (request.ExpiryDate.HasValue && request.ExpiryDate.Value.Date > request.ProposedJoiningDate.Date) return (null, "Offer expiry date cannot be after the proposed joining date.");
         if (request.OfferLetterAttachmentPublicId.HasValue)
         {
             var validOfferLetter = await db.ExecuteScalarAsync<int>(@"SELECT COUNT(*) FROM entity_attachments ea JOIN attachment_attributes aa ON aa.id=ea.attachment_attribute_id WHERE ea.public_id=@PublicId AND ea.entity_type='CANDIDATE' AND ea.entity_id=@CandidateId AND ea.is_current=TRUE AND ea.is_deleted=FALSE AND aa.attribute_code='OFFER_LETTER'", new { PublicId = request.OfferLetterAttachmentPublicId.Value.ToString(), application.CandidateId });
@@ -2434,7 +2436,7 @@ OfferLetterAttachmentPublicId=@Attachment,Remarks=@Remarks,UpdatedAt=UTC_TIMESTA
             if (offer.Status == "Approved" && pipelineOfferPolicy is { VarianceExceeded: true }
                 && offer.ApprovalPolicy != "BudgetVariance")
                 return (null, "Budget-variance approval is required for this offer; a standard approval does not approve the excess budget.");
-            if (pipelineOfferPolicy is null && offer.ExpiryDate.HasValue && offer.ExpiryDate.Value.Date < DateTime.Today)
+            if (offer.ExpiryDate.HasValue && offer.ExpiryDate.Value.Date < DateTime.Today)
                 return (null, "This offer has expired. Update its expiry date before release.");
 
             if (pipelineOfferPolicy is not null)
@@ -2541,9 +2543,8 @@ AppliedApprovalWorkflowId=@WorkflowId,ApprovalPolicy=@ApprovalPolicy,Remarks=@Re
             var releaseError = await RecruitmentOfferReleaseGate.ValidateAsync(db, offer.ApplicationId, offerId: offer.Id);
             if (releaseError.Length > 0) return (null, releaseError);
         }
-        var responseExpiry = status.Equals("Pending Candidate", StringComparison.OrdinalIgnoreCase) && pipelineOfferPolicy is not null
-            ? CandidateResponseExpiry(offer.ProposedJoiningDate, pipelineOfferPolicy.CandidateResponseValidityDays)
-            : offer.ExpiryDate;
+        var responseExpiry = ResolveOfferExpiry(offer.ProposedJoiningDate, offer.ExpiryDate,
+            status.Equals("Pending Candidate", StringComparison.OrdinalIgnoreCase) ? pipelineOfferPolicy?.CandidateResponseValidityDays : null, DateTime.Today);
         await db.ExecuteAsync(@"UPDATE recruitment_offers SET Status=@Status,ExpiryDate=@ExpiryDate,
 ApprovalPolicy=CASE WHEN @Status='Pending Candidate' AND ApprovalPolicy='' THEN 'Direct' ELSE ApprovalPolicy END,
 Remarks=@Remarks,UpdatedAt=UTC_TIMESTAMP() WHERE Id=@Id", new { Id = id, Status = status, ExpiryDate = responseExpiry, Remarks = remarks });
@@ -3190,7 +3191,8 @@ ORDER BY ClientId=@ClientId DESC,Id LIMIT 1", new { Email = normalizedEmail, Pho
         AuthUser user,
         bool suppressAutoScoring = false,
         long? recoveryApplicationId = null,
-        long? expectedResumeId = null)
+        long? expectedResumeId = null,
+        long? replacementApplicationId = null)
     {
         await using var transaction = await db.BeginTransactionAsync();
         if (recoveryApplicationId.HasValue)
@@ -3208,17 +3210,23 @@ WHERE Id=@Id AND CandidateId=@CandidateId FOR UPDATE", new { Id = recoveryApplic
         {
             await db.ExecuteAsync("DELETE FROM recruitment_candidate_skills WHERE CandidateId=@CandidateId AND Source='Resume'", new { CandidateId = candidate.Id }, transaction);
             await ExtractCandidateSkillsAsync(db, candidate, id, parse.Text, transaction, parse.Facts.Skills);
-            await ApplyParsedContactAsync(db, candidate, parse.Facts, transaction);
-            await ApplyParsedProfileSectionsAsync(db, candidate.Id, parse.Facts, transaction);
+            var profileReviewed = await db.ExecuteScalarAsync<bool>(@"SELECT EXISTS(SELECT 1 FROM recruitment_audit
+WHERE EntityType='RecruitmentCandidate' AND EntityId=@Id AND Action IN ('Updated','Resume reviewed'))", new { Id = candidate.Id }, transaction);
+            if (!profileReviewed || parse.ParserName.Contains("HumanReviewed", StringComparison.OrdinalIgnoreCase))
+            {
+                await ApplyParsedContactAsync(db, candidate, parse.Facts, transaction);
+                await ApplyParsedProfileSectionsAsync(db, candidate.Id, parse.Facts, transaction);
+            }
         }
-        if (recoveryApplicationId.HasValue)
+        var linkedApplicationId = recoveryApplicationId ?? replacementApplicationId;
+        if (linkedApplicationId.HasValue)
         {
             await db.ExecuteAsync(@"UPDATE recruitment_candidate_applications SET ResumeId=@ResumeId,UpdatedAt=UTC_TIMESTAMP()
-WHERE Id=@Id AND CandidateId=@CandidateId", new { ResumeId = id, Id = recoveryApplicationId.Value, CandidateId = candidate.Id }, transaction);
+WHERE Id=@Id AND CandidateId=@CandidateId", new { ResumeId = id, Id = linkedApplicationId.Value, CandidateId = candidate.Id }, transaction);
             await db.ExecuteAsync("UPDATE recruitment_application_scores SET IsCurrent=FALSE WHERE ApplicationId=@Id AND IsCurrent=TRUE",
-                new { Id = recoveryApplicationId.Value }, transaction);
-            await db.ExecuteAsync(@"UPDATE recruitment_ats_scoring_jobs SET Status='Cancelled',LastError='Resume recovered from email; reassessment required.',UpdatedAt=UTC_TIMESTAMP()
-WHERE ApplicationId=@Id AND Status IN ('Queued','Retry','Processing')", new { Id = recoveryApplicationId.Value }, transaction);
+                new { Id = linkedApplicationId.Value }, transaction);
+            await db.ExecuteAsync(@"UPDATE recruitment_ats_scoring_jobs SET Status='Cancelled',LastError='Resume replaced; reassessment required.',UpdatedAt=UTC_TIMESTAMP()
+WHERE ApplicationId=@Id AND Status IN ('Queued','Retry','Processing')", new { Id = linkedApplicationId.Value }, transaction);
         }
         await transaction.CommitAsync();
         await WriteActivityAsync(db, candidate.ClientId, candidate.Id, candidate.EmployeeId, "RECRUITMENT", "RESUME_UPLOADED", parse.Status == "Disabled" ? "Resume uploaded" : "Resume uploaded and parsed", $"{attachment.OriginalFileName} / {parse.Status}", "CandidateResume", id.ToString(), user);
@@ -3246,7 +3254,8 @@ WHERE ApplicationId=@Id AND Status IN ('Queued','Retry','Processing')", new { Id
 FROM recruitment_candidate_resumes resume
 JOIN entity_attachments attachment ON attachment.public_id=CAST(resume.AttachmentPublicId AS CHAR(36))
 WHERE resume.CandidateId=@CandidateId AND attachment.is_deleted=FALSE
-  AND attachment.public_id<>@RetainedPublicId",
+  AND attachment.public_id<>@RetainedPublicId
+  AND NOT EXISTS(SELECT 1 FROM recruitment_candidate_applications applicationRow WHERE applicationRow.ResumeId=resume.Id)",
             new { CandidateId = candidateId, RetainedPublicId = retainedPublicId.ToString() })).ToList();
         foreach (var value in publicIds)
         {
@@ -3503,6 +3512,8 @@ WHERE JobDescriptionVersionId=@Id AND IsMandatory=TRUE ORDER BY DisplayOrder,Id"
             ? preferredRequirements.Select(requirement => ResolveSkillMatch(data.ResumeText, resumeSearch, requirement.SkillName, "Preferred", skillAliases, requirement)).ToList()
             : preferred.Select(term => ResolveSkillMatch(data.ResumeText, resumeSearch, term, "Preferred", skillAliases)).ToList();
         var semanticDocument = semanticScoring.CreateDocument(data.ResumeText, data.CurrentTitle, data.HighestQualification, data.CurrentLocation);
+        var semanticSections = profile.EnableSemanticMatching ? (await db.QueryAsync<RecruitmentResumeSection>(
+            "SELECT SectionCode,Content FROM recruitment_resume_sections WHERE ResumeId=@ResumeId ORDER BY DisplayOrder,Id", new { ResumeId = data.EffectiveResumeId })).ToList() : [];
         if (profile.EnableSemanticMatching)
         {
             requiredMatches = ApplySemanticSkillMatches(requiredMatches, semanticDocument, profile.SemanticMinimumSimilarity);
@@ -3559,20 +3570,20 @@ WHERE JobDescriptionVersionId=@Id AND IsMandatory=TRUE ORDER BY DisplayOrder,Id"
         var certificationSemantic = SemanticComparison.Empty;
         if (profile.EnableSemanticMatching)
         {
-            roleSemantic = semanticScoring.FindBest(scoringPositionTitle, semanticDocument);
+            roleSemantic = semanticScoring.FindBest(scoringPositionTitle, semanticScoring.CreateCriterionDocument("roleSimilarity", semanticSections, data.CurrentTitle));
             roleRatio = Math.Max(roleRatio, roleSemantic.CalibratedRatio);
             if (qualificationRatio < 1m && !string.IsNullOrWhiteSpace(qualificationRequirement))
             {
-                qualificationSemantic = semanticScoring.FindBest(qualificationRequirement, semanticDocument);
+                qualificationSemantic = semanticScoring.FindBest(qualificationRequirement, semanticScoring.CreateCriterionDocument("qualification", semanticSections, data.HighestQualification));
                 qualificationRatio = Math.Max(qualificationRatio, qualificationSemantic.CalibratedRatio);
             }
             if (certificationRatio < 1m && !string.IsNullOrWhiteSpace(certificationRequirement))
             {
-                certificationSemantic = semanticScoring.FindBest(certificationRequirement, semanticDocument);
+                certificationSemantic = semanticScoring.FindBest(certificationRequirement, semanticScoring.CreateCriterionDocument("certifications", semanticSections, ""));
                 certificationRatio = Math.Max(certificationRatio, certificationSemantic.CalibratedRatio);
             }
         }
-        var locationRatio = string.IsNullOrWhiteSpace(data.JobLocation) || ContainsTerm(resumeSearch, data.JobLocation) || ContainsTerm(NormalizeSearch(data.CurrentLocation), data.JobLocation) ? 1m : 0m;
+        var locationRatio = LocationCriterionRatio(data.JobLocation, data.CurrentLocation, resumeSearch);
         var noticeRatio = !data.NoticePeriodDays.HasValue ? 0m : data.NoticePeriodDays <= 30 ? 1m : data.NoticePeriodDays <= 60 ? .6m : data.NoticePeriodDays <= 90 ? .3m : 0m;
         var localRatios = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase)
         {
@@ -3694,6 +3705,14 @@ UNION ALL SELECT ResponsibilityText FROM recruitment_jd_responsibilities WHERE J
             .ToDictionary(group => group.Key, group => group.First().Id, StringComparer.OrdinalIgnoreCase);
 
         await using var transaction = await db.BeginTransactionAsync();
+        // A replacement can finish while an external ATS calculation is in
+        // flight. Lock and compare the application source before archiving scores
+        // or writing ResumeId, so that calculation cannot restore the old CV.
+        var currentApplicationResume = await db.ExecuteScalarAsync<long?>(
+            "SELECT COALESCE(ResumeId,0) FROM recruitment_candidate_applications WHERE Id=@Id FOR UPDATE",
+            new { Id = applicationId }, transaction);
+        if (currentApplicationResume != (data.ApplicationResumeId ?? 0))
+            return (null, "The application's resume changed while ATS was calculating. Run ATS again for the current resume.");
         await db.ExecuteAsync("UPDATE recruitment_application_scores SET IsCurrent=FALSE WHERE ApplicationId=@Id AND IsCurrent=TRUE", new { Id = applicationId }, transaction);
         var scoreStatus = eligibilityStatus switch
         {
@@ -3770,7 +3789,7 @@ ELSE a.CurrentStage IN ('Shortlisted','Interview') AND NOT EXISTS(SELECT 1 FROM 
 
     private static async Task<IEnumerable<RecruitmentCandidateApplication>> ApplicationsAsync(MySqlConnection db, AuthUser user, long? positionId = null, long? candidateId = null, string stage = "", long? applicationId = null)
     {
-        var rows = await db.QueryAsync<RecruitmentCandidateApplication>(@"SELECT a.*,c.CandidateCode,TRIM(CONCAT(COALESCE(c.FirstName,''),' ',COALESCE(c.LastName,''))) CandidateName,c.Email CandidateEmail,c.Phone CandidatePhone,p.PositionCode,p.PositionTitle,p.JobLocation,p.ExperienceRange RequiredExperienceRange,COALESCE(applicationFacts.TotalExperienceMonths,NULLIF(c.TotalExperienceMonths,0)) CandidateExperienceMonths,cl.Name ClientName,COALESCE(u.DisplayName,u.Email,'') RecruiterName,COALESCE(s.OverrideScore,s.TotalScore) AtsScore,COALESCE(s.ShortlistThreshold,60) AtsShortlistThreshold,COALESCE(s.ScoreStatus,'Not Scored') ScoreStatus,(s.OverrideScore IS NOT NULL) AtsOverridden,COALESCE(posting.AutoRunAts,FALSE) AutoRunAts,(c.ClientId=@GlobalClientId) IsInGlobalTalentPool,EXISTS(SELECT 1 FROM recruitment_candidate_resumes availableResume JOIN entity_attachments availableAttachment ON availableAttachment.public_id=CAST(availableResume.AttachmentPublicId AS CHAR(36)) AND availableAttachment.is_current=TRUE AND availableAttachment.is_deleted=FALSE WHERE availableResume.Id=a.ResumeId AND availableResume.CandidateId=a.CandidateId) ResumeAvailable,
+        var rows = await db.QueryAsync<RecruitmentCandidateApplication>(@"SELECT a.*,c.CandidateCode,TRIM(CONCAT(COALESCE(c.FirstName,''),' ',COALESCE(c.LastName,''))) CandidateName,c.Email CandidateEmail,c.Phone CandidatePhone,p.PositionCode,p.PositionTitle,p.JobLocation,p.ExperienceRange RequiredExperienceRange,COALESCE(applicationFacts.TotalExperienceMonths,NULLIF(c.TotalExperienceMonths,0)) CandidateExperienceMonths,cl.Name ClientName,COALESCE(u.DisplayName,u.Email,'') RecruiterName,COALESCE(s.OverrideScore,s.TotalScore) AtsScore,COALESCE(s.ShortlistThreshold,60) AtsShortlistThreshold,COALESCE(s.ScoreStatus,'Not Scored') ScoreStatus,(s.OverrideScore IS NOT NULL) AtsOverridden,COALESCE(posting.AutoRunAts,FALSE) AutoRunAts,(c.ClientId=@GlobalClientId) IsInGlobalTalentPool,EXISTS(SELECT 1 FROM recruitment_candidate_resumes availableResume JOIN entity_attachments availableAttachment ON availableAttachment.public_id=CAST(availableResume.AttachmentPublicId AS CHAR(36)) AND availableAttachment.is_deleted=FALSE WHERE availableResume.Id=a.ResumeId AND availableResume.CandidateId=a.CandidateId) ResumeAvailable,
 (SELECT job.Status FROM recruitment_ats_scoring_jobs job WHERE job.ApplicationId=a.Id ORDER BY job.Id DESC LIMIT 1) AtsJobStatus,
 (SELECT job.LastError FROM recruitment_ats_scoring_jobs job WHERE job.ApplicationId=a.Id ORDER BY job.Id DESC LIMIT 1) AtsJobError,
 " + GlobalPoolEligibilitySql + @" CanMoveToGlobalTalentPool,
@@ -4045,8 +4064,13 @@ LEFT JOIN authusers fallbackUser ON fallbackUser.Id=@FallbackUserId AND fallback
 WHERE applicationRow.Id=@ApplicationId LIMIT 1", new { ApplicationId = applicationId, FallbackUserId = fallbackUserId }) ?? 0;
 
     private static DateTime CandidateResponseExpiry(DateTime proposedJoiningDate, int validityDays)
+        => ResolveOfferExpiry(proposedJoiningDate, null, validityDays, DateTime.Today)!.Value;
+
+    internal static DateTime? ResolveOfferExpiry(DateTime proposedJoiningDate, DateTime? reviewedExpiry, int? validityDays, DateTime today)
     {
-        var configuredExpiry = DateTime.Today.AddDays(Math.Clamp(validityDays, 1, 365));
+        if (reviewedExpiry.HasValue) return reviewedExpiry.Value.Date;
+        if (!validityDays.HasValue) return null;
+        var configuredExpiry = today.Date.AddDays(Math.Clamp(validityDays.Value, 1, 365));
         return proposedJoiningDate.Date < configuredExpiry ? proposedJoiningDate.Date : configuredExpiry;
     }
 
@@ -4619,8 +4643,9 @@ VALUES (@CandidateId,@Qualification,@Institution,'',@CompletionYear,'',@DisplayO
 FROM recruitment_candidate_resumes resume
 JOIN entity_attachments attachment ON attachment.public_id=resume.AttachmentPublicId
  AND attachment.entity_type='CANDIDATE' AND attachment.entity_id=resume.CandidateId
- AND attachment.is_current=TRUE AND attachment.is_deleted=FALSE
-WHERE resume.CandidateId=@CandidateId AND (@ResumeId IS NULL OR resume.Id=@ResumeId)", new { CandidateId = candidateId, ResumeId = applicationResumeId }) > 0;
+ AND attachment.is_deleted=FALSE
+WHERE resume.CandidateId=@CandidateId AND (@ResumeId IS NULL OR resume.Id=@ResumeId)
+ AND (@ResumeId IS NOT NULL OR attachment.is_current=TRUE)", new { CandidateId = candidateId, ResumeId = applicationResumeId }) > 0;
 
     private static async Task<RecruitmentFeatureSettings> FeatureSettingsAsync(MySqlConnection db, int clientId) =>
         await db.QueryFirstOrDefaultAsync<RecruitmentFeatureSettings>(@"SELECT
@@ -4761,6 +4786,15 @@ WHERE instance.ApplicationId=@ApplicationId AND instance.Status IN ('Active','Pa
         return safe.Length <= maximumLength ? safe : safe[..maximumLength];
     }
     private static string NormalizeCode(string value) => Regex.Replace((value ?? "").Trim().ToUpperInvariant(), @"[^A-Z0-9]+", "_").Trim('_');
+    internal static decimal LocationCriterionRatio(string expected, string currentLocation, string resumeSearch)
+    {
+        if (string.IsNullOrWhiteSpace(expected)) return 1m;
+        var search = !string.IsNullOrWhiteSpace(currentLocation) ? NormalizeSearch(currentLocation) : NormalizeSearch(resumeSearch);
+        var alternatives = Regex.Split(expected, @"\s*(?:[/;|]|\bor\b)\s*", RegexOptions.IgnoreCase)
+            .Select(value => value.Trim()).Where(value => value.Length > 0).ToArray();
+        return alternatives.Any(location => ContainsTerm(search, location)) ? 1m : 0m;
+    }
+
     private static string NormalizeSearch(string value) => Regex.Replace((value ?? "").ToLowerInvariant(), @"[^a-z0-9+#.]+", " ").Trim();
     private static bool ContainsTerm(string normalizedText, string term)
     {

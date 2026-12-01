@@ -5,6 +5,13 @@ namespace Payroll.API.Tests.Services;
 
 public class RecruitmentNativeOfferMailTests
 {
+    [Fact]
+    public async Task Manual_delivery_does_not_open_a_connection_or_queue_any_email()
+    {
+        // Null dependencies make accidental delivery/database work fail this test.
+        var service = new RecruitmentLifecycleNotificationService(null!, null!, null!, null!);
+        await service.QueueOfferMilestoneAsync(8, "Pending Candidate", new() { Id = 1 }, manualDelivery: true);
+    }
     [Theory]
     [InlineData("Draft", false, 0L, false, false, false, false)]
     [InlineData("Draft", false, 0L, false, false, true, true)]

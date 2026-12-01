@@ -1,15 +1,21 @@
 import type { AuthUser } from '../../types/payroll'
 import type { RecruitmentAgenticContext } from '../../utils/recruitmentAgentic'
+import { validateSalaryTemplateFormula } from '../../utils/salaryTemplateFormulaValidation'
+import type { PayrollValue } from '../../services/payrollCalculationService'
 
 export type InlineChoice = { value: string | number; label: string; description?: string }
 export type InlineQuestion = {
-  kind: 'text' | 'number' | 'choice' | 'multi' | 'file' | 'date' | 'datetime' | 'review'
+  kind: 'text' | 'number' | 'choice' | 'multi' | 'file' | 'date' | 'datetime' | 'month' | 'time' | 'formula' | 'review'
   title: string; description?: string; choices?: InlineChoice[]; initialValue?: unknown; required?: boolean
   min?: number; max?: number; precision?: number; maxLength?: number; accept?: string; multiple?: boolean
   maxBytes?: number
   suggestions?: number[]
   guidance?: { hint?: string; examples?: string[]; suggestions?: Array<{ label: string; value: string | number | Array<string | number> }> }
   rows?: Array<{ label: string; value: unknown }>
+  technicalRows?: Array<{ label: string; value: unknown }>
+  document?: { publicId: string; title: string }
+  htmlPreview?: string
+  formulaContext?: { values: PayrollValue[]; includedComponentIds: string[]; excludeComponentId?: string; nonNegative?: boolean }
 }
 export type InlineWorkflowContext = {
   clientId: number; permissions: readonly string[]; context: RecruitmentAgenticContext; user?: AuthUser
@@ -17,9 +23,11 @@ export type InlineWorkflowContext = {
   say(text: string, tone?: 'info' | 'success' | 'error'): void
   status(text: string): void
   alive(): boolean
-  operation?<T>(label: string, run: () => Promise<T>, options?: { readOnly?: boolean }): Promise<T>
+  operation?<T>(label: string, run: () => Promise<T>, options?: { readOnly?: boolean; cacheRead?: boolean }): Promise<T>
+  retainDraft?(): void
+  focus?(patch: Partial<RecruitmentAgenticContext>): void
 }
-export type InlineWorkflowResult = { message: string; patch?: Partial<RecruitmentAgenticContext>; pending?: boolean }
+export type InlineWorkflowResult = { message: string; patch?: Partial<RecruitmentAgenticContext>; pending?: boolean; resumeDraft?: boolean }
 export class InlineWorkflowCancelled extends Error { constructor() { super('The guided task was paused.'); this.name = 'InlineWorkflowCancelled' } }
 
 export const inlineOperation = <T,>(ctx: InlineWorkflowContext, label: string, run: () => Promise<T>, readOnly = false): Promise<T> =>
@@ -27,7 +35,7 @@ export const inlineOperation = <T,>(ctx: InlineWorkflowContext, label: string, r
 
 export function inlineQuestionProblem(question: InlineQuestion, value: unknown): string {
   const optional = question.required === false
-  if (value === null || value === undefined || value === '' || Array.isArray(value) && !value.length) return optional ? '' : 'Please answer this question to continue.'
+  if (value === null || value === undefined || value === '' && !(question.kind === 'choice' && question.choices?.some(row => row.value === '')) || Array.isArray(value) && !value.length) return optional ? '' : 'Please answer this question to continue.'
   if (question.kind === 'number') {
     if (typeof value !== 'number' || !Number.isFinite(value)) return 'Enter a valid number.'
     if (question.min !== undefined && value < question.min) return `Enter at least ${question.min}.`
@@ -53,6 +61,14 @@ export function inlineQuestionProblem(question: InlineQuestion, value: unknown):
     if (typeof value !== 'string' || !optional && !value.trim()) return 'Enter an answer.'
     if (question.maxLength && value.length > question.maxLength) return `Use ${question.maxLength} characters or less.`
     if (question.kind === 'date' && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value)) return 'Choose a valid date.'
+    if (question.kind === 'month' && !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(value)) return 'Choose a valid payroll month.'
+    if (question.kind === 'time' && !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) return 'Choose a valid time.'
+    if (question.kind === 'formula') {
+      const formulaContext = question.formulaContext
+      const tokens = formulaContext?.values.filter(row => (!row.componentId || formulaContext.includedComponentIds.includes(row.componentId)) && (!formulaContext.excludeComponentId || row.componentId !== formulaContext.excludeComponentId)).map(row => row.token)
+      const errors = validateSalaryTemplateFormula(value, tokens ? new Set(tokens) : undefined, { nonNegative: formulaContext?.nonNegative })
+      if (errors.length) return errors.join(' ')
+    }
     if (question.kind === 'datetime' && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value) || Number.isNaN(Date.parse(value)))) return 'Choose a valid date and time.'
   }
   return ''
@@ -75,7 +91,7 @@ export function inlineReviewText(value: unknown): string {
   if (value === null || value === undefined || value === '') return 'Not supplied'
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (Array.isArray(value)) return value.map(inlineReviewText).join('\n\n') || 'None'
-  if (typeof value === 'object') return Object.entries(value).filter(([key]) => !/^(id|clientId|requisitionId|jobDescriptionVersionId|pipelineDefinitionId|pipelineStageId|formVersionId|sectionId|createdByUserId)$/i.test(key))
+  if (typeof value === 'object') return Object.entries(value).filter(([key]) => key.toLowerCase() !== 'id' && !/(?:Id|Ids|Hash|Token)$/.test(key))
     .map(([key, entry]) => `${key.replace(/([A-Z])/g, ' $1').replace(/^./, first => first.toUpperCase())}: ${inlineReviewText(entry)}`).join('\n')
   return String(value)
 }
@@ -106,6 +122,6 @@ export async function inlineRequest<T>(ctx: InlineWorkflowContext, title: string
     const next = await ctx.ask<string>({ kind: 'choice', title: retrySafe ? 'Would you like to retry with the same answers?' : 'The save could not be confirmed. Shall we keep these answers and check the saved records?', choices: [
       ...(retrySafe ? [{ value: 'retry', label: 'Retry with these answers' }] : []), { value: 'pause', label: 'Keep answers and return to the conversation' },
     ] })
-    if (next !== 'retry') return null
+    if (next !== 'retry') { ctx.retainDraft?.(); return null }
   }
 }

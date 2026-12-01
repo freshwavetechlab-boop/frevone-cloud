@@ -44,6 +44,7 @@ function apiHarness(serviceName = 'excelPayrollSetupService.ts') {
     legacyTokenKey: 'synthetic-only', jsonContent: 'application/json',
     apiUrl: path => path, startLoading: () => () => {}, notifyMutation() {},
     activeClientHeader: () => undefined, beginClientScopedWrite: () => () => {}, configureClientRequestScope() {},
+    ensureBrowserSession: () => 'synthetic-browser-owner',
     fetch: (path, options) => {
       calls.push({ path, options })
       return new Promise((resolve, reject) => {
@@ -79,6 +80,7 @@ function syntheticRequest() {
 test('source setup context accepts a slow exact scoped read without submitting configuration', async () => {
   const h = apiHarness(), rows = Object.freeze(['source-1', 'source-2'])
   const pending = h.service.getPayrollSetupContext(11, 'saved-batch', rows)
+  await Promise.resolve()
   assert.equal(h.fakeClock.delays()[0], 120000)
   assert.equal(h.calls[0].path, '/api/excel-payroll-setup/context?clientId=11&batchId=saved-batch&rowIds=source-1%2Csource-2')
   assert.equal(h.calls[0].options.body, undefined)
@@ -93,6 +95,7 @@ test('source setup context accepts a slow exact scoped read without submitting c
 
 test('source context timeout is explicitly a read failure with no automatic retry', async () => {
   const h = apiHarness(), pending = h.service.getPayrollSetupContext(11, 'saved-batch', ['source-1'])
+  await Promise.resolve()
   h.fakeClock.advance(120000)
   const result = await pending
   assert.equal(result.ok, false)
@@ -105,6 +108,7 @@ test('source context timeout is explicitly a read failure with no automatic retr
 test('Apply accepts a 145-second committed response using one unchanged reviewed request', async () => {
   const h = apiHarness(), request = syntheticRequest(), before = JSON.stringify(request)
   const pending = h.service.applyPayrollSetup(11, request, 'reviewed-plan', 'stable-request-id')
+  await Promise.resolve()
   assert.equal(h.calls.length, 1)
   assert.equal(h.calls[0].path, '/api/excel-payroll-setup/apply?clientId=11')
   assert.equal(h.fakeClock.delays()[0], 240000)
@@ -123,6 +127,7 @@ test('Apply accepts a 145-second committed response using one unchanged reviewed
 test('a true Apply timeout remains uncertain and never retries or replaces request identity', async () => {
   const h = apiHarness(), request = syntheticRequest()
   const pending = h.service.applyPayrollSetup(11, request, 'reviewed-plan', 'stable-request-id')
+  await Promise.resolve()
   h.fakeClock.advance(240000)
   const result = await pending
   assert.equal(result.ok, false)
@@ -137,6 +142,7 @@ test('a true Apply timeout remains uncertain and never retries or replaces reque
 test('preview and draft retain their existing two-minute bounded window', async () => {
   for (const method of ['previewPayrollSetup', 'savePayrollSetupDraft']) {
     const h = apiHarness(), pending = h.service[method](11, syntheticRequest(), 'stable-request-id')
+    await Promise.resolve()
     assert.equal(h.fakeClock.delays()[0], 120000, method)
     h.reply({})
     await pending
@@ -146,6 +152,7 @@ test('preview and draft retain their existing two-minute bounded window', async 
 
 test('saved Employee simulation retains its two-minute window and is never changed to overrides', async () => {
   const h = apiHarness(), pending = h.service.verifyPayrollSetupEmployees(11, '2026-09', [101])
+  await Promise.resolve()
   assert.equal(h.fakeClock.delays()[0], 120000)
   const sent = JSON.parse(h.calls[0].options.body)
   assert.deepEqual(sent, { mode: 'Employee', clientId: 11, employeeId: 101, payPeriod: '2026-09', payrollDays: null, presentDays: null, payableDays: null, annualCtc: null, amountOverrides: {} })
@@ -162,6 +169,7 @@ test('selected processing accepts a 183-second completed Draft with the same run
   const h = apiHarness('selectedPayRunService.ts')
   const body = Object.freeze({ clientId: 11, payPeriod: '2026-09', expectedFingerprint: 'reviewed-current-fingerprint', confirmed: true })
   const pending = h.service.processSelectedPayRun(69, body)
+  await Promise.resolve()
   assert.equal(h.fakeClock.delays()[0], 300000)
   assert.equal(h.calls[0].path, '/api/pay-runs/69/process-selected')
   assert.deepEqual(JSON.parse(h.calls[0].options.body), body)
@@ -179,6 +187,7 @@ test('selected processing true timeout stays uncertain and never retries the con
   const h = apiHarness('selectedPayRunService.ts')
   const body = Object.freeze({ clientId: 11, payPeriod: '2026-09', expectedFingerprint: 'reviewed-current-fingerprint', confirmed: true })
   const pending = h.service.processSelectedPayRun(69, body)
+  await Promise.resolve()
   h.fakeClock.advance(300000)
   const result = await pending
   assert.equal(result.ok, false)
@@ -192,6 +201,7 @@ test('selected processing true timeout stays uncertain and never retries the con
 test('selected processing scope preview retains the 30-second shared read window', async () => {
   const h = apiHarness('selectedPayRunService.ts')
   const pending = h.service.getSelectedPayRunProcessingPreview(69, 11, '2026-09')
+  await Promise.resolve()
   assert.equal(h.fakeClock.delays()[0], 30000)
   assert.equal(h.calls[0].path, '/api/pay-runs/69/processing-preview?clientId=11&payPeriod=2026-09')
   h.reply({ payRunId: 69, clientId: 11, payPeriod: '2026-09' })

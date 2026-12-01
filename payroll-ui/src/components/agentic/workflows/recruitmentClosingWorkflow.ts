@@ -5,13 +5,15 @@ import { getDocumentTemplates, prepareDocumentTemplates, getDocumentRoster, getR
 import { getStandardRosterTemplate, uploadStandardRoster, type RosterExchangePreview, type RosterExchangeResult, type RosterExchangeSettings } from '../../../services/recruitmentRosterExchangeService'
 import { getOfferDocumentRequestFields, getOfferMailCompose, previewOfferMail, sendOfferMail, createOfferMailDraft, type OfferDocumentRequestSelection, type OfferMailCompose } from '../../../services/recruitmentOfferMailService'
 import { getEffectiveAttachmentConfigurationsResult, getEntityAttachmentsResult, uploadEntityAttachment, verifyEntityAttachment, rejectEntityAttachment } from '../../../services/attachmentService'
-import type { AttachmentFieldConfiguration, ConvertCandidateToEmployeeRequest, EntityAttachment, RecruitmentCandidateApplication, RecruitmentCandidateDetail, RecruitmentOffer, WorkLocation } from '../../../types/payroll'
+import type { AttachmentFieldConfiguration, ConvertCandidateToEmployeeRequest, EntityAttachment, RecruitmentCandidateApplication, RecruitmentCandidateDetail, RecruitmentOffer, WorkLocation, WorkflowRequestProgress } from '../../../types/payroll'
+import type { RecruitmentOrchestrationLookups } from '../../../types/recruitmentOrchestration'
 import type { WorkflowTask } from '../../WorkflowTasks'
-import { candidateAttachmentConfigurations } from '../../../utils/candidateAttachmentConfigurations'
+import { candidateAttachmentConfigurations, candidateDocumentGroups } from '../../../utils/candidateAttachmentConfigurations'
 import { attachmentUploadSizeError } from '../../../utils/attachmentUploadSize'
 import { joiningRecords, releasedJoiningRecords, joiningAcceptanceSelection } from '../../../utils/recruitmentJoiningSelection'
 import { releasedForEmployeeMaster } from '../../../utils/employeeOnboardingSelection'
 import { mailAddressTokens, offerMailComposeError, candidateMailTemplate } from '../../../utils/recruitmentMailComposer'
+import { parseOfferTermsInput } from '../../../utils/offerTermsInput'
 import { parseImportSourceSheets, selectImportHeader } from '../../../utils/importPreview'
 import { downloadStandardRosterTemplate, standardRosterSheets } from '../../../utils/recruitmentRosterExchangeTemplate'
 import { buildXlsxBlob } from '../../../utils/xlsx'
@@ -77,20 +79,27 @@ async function prepareOffer(ctx: Ctx): Promise<InlineWorkflowResult> {
   if (!apps) return pending('The current applications could not be checked.')
   const saved = await offers(ctx)
   if (!saved) return pending('The current offers could not be checked.')
-  const action = await ask<string>(ctx, { kind: 'choice', title: 'Prepare a new offer or edit a saved draft?', choices: [{ value: 'new', label: 'Prepare a new offer' }, { value: 'edit', label: 'Edit a draft offer' }] })
+  const focusedDraft = saved.find(row => row.id === ctx.context.offerId && row.status === 'Draft')
+  const action = focusedDraft ? 'edit' : await ask<string>(ctx, { kind: 'choice', title: 'Prepare a new offer or edit a saved draft?', choices: [{ value: 'new', label: 'Prepare a new offer' }, { value: 'edit', label: 'Edit a draft offer' }] })
   const draft = action === 'edit' ? await select(ctx, 'Which offer draft?', saved.filter(row => row.status === 'Draft'), offerLabel, ctx.context.offerId) : null
   if (action === 'edit' && !draft) return pending('No editable offer draft selected.')
   const app = action === 'edit' ? apps.find(row => row.id === draft?.applicationId) : await select(ctx, 'Which candidate application is this offer for?', apps.filter(row => !['Rejected', 'Withdrawn', 'Joined'].includes(row.currentStage)), applicationLabel, ctx.context.applicationId)
   if (!app) return pending('The offer has no eligible application in this client. No offer saved.')
+  ctx.focus?.({ applicationId: app.id, candidateId: app.candidateId, positionId: app.positionId, offerId: draft?.id || 0 })
+  if (draft && !draft.offerTemplateId && !draft.offerLetterAttachmentPublicId) ctx.say('This saved draft has no mapped offer template yet. You can save its compensation and dates; a configuration administrator must set up the Offer-stage template before PDF generation.', 'info')
   const attachments = await read(ctx, 'Checking existing offer-letter attachments', () => getEntityAttachmentsResult('CANDIDATE', app.candidateId))
   if (!attachments) return pending('Candidate attachments could not be checked.')
   const letters = attachments.filter(row => row.clientId === ctx.clientId && !row.isDeleted && row.isCurrent !== false && row.attributeCode === 'OFFER_LETTER')
   let amount = draft?.offeredCtc ?? 0, currency = draft?.currency || 'INR', joining = draft?.proposedJoiningDate || '', expiry = draft?.expiryDate || '', remarks = draft?.remarks || ''
+  const combined = await text(ctx, 'Enter CTC, joining and expiry together, or skip to answer one field at a time.', '', false, 1000)
+  let prefill = parseOfferTermsInput(combined, new Date().getFullYear())
+  if (prefill.warnings.length) ctx.say(prefill.warnings.join(' '), 'info')
   for (;;) {
-    amount = await number(ctx, 'What is the offered annual CTC?', amount)
-    currency = await text(ctx, 'Which currency?', currency, true, 10)
-    joining = await date(ctx, 'What is the proposed joining date?', joining)
-    expiry = await date(ctx, 'When does this offer expire? You can skip this.', expiry, false)
+    amount = prefill.annualCtc ?? await number(ctx, 'What is the offered annual CTC?', amount)
+    currency = prefill.currency ?? await text(ctx, 'Which currency?', currency, true, 10)
+    joining = prefill.joining ?? await date(ctx, 'What is the proposed joining date?', joining)
+    expiry = prefill.expiry ?? await date(ctx, 'When does this offer expire? You can skip this.', expiry, false)
+    prefill = { warnings: [] }
     remarks = await text(ctx, 'Any offer remarks? You can skip this.', remarks, false)
     const attachment = await ask<string>(ctx, { kind: 'choice', title: 'Use an existing offer-letter file, or generate it after saving?', choices: [{ value: 'generate', label: 'Generate after saving' }, ...letters.map(row => ({ value: row.publicId, label: row.originalFileName }))], initialValue: draft?.offerLetterAttachmentPublicId || 'generate' })
     if (!await review(ctx, 'Review the offer draft', rowsOf({ Candidate: applicationLabel(app), 'Annual CTC': amount, Currency: currency, 'Proposed joining': joining, 'Expiry date': expiry, 'Offer attachment': attachment === 'generate' ? 'Generate later' : attachment, Remarks: remarks }))) continue
@@ -100,7 +109,7 @@ async function prepareOffer(ctx: Ctx): Promise<InlineWorkflowResult> {
   }
 }
 
-async function documentRequests(ctx: Ctx): Promise<OfferDocumentRequestSelection[] | null> {
+async function documentRequests(ctx: Ctx): Promise<{ selections: OfferDocumentRequestSelection[]; review: Array<{ Document: string; Required: boolean }> } | null> {
   const source = await read(ctx, 'Checking the configured joining document requests', () => getOfferDocumentRequestFields(ctx.clientId))
   if (!source?.items.length) { ctx.say('Configure joining document request fields before releasing an offer.', 'error'); return null }
   const fields = source.items
@@ -111,7 +120,7 @@ async function documentRequests(ctx: Ctx): Promise<OfferDocumentRequestSelection
     const required = field.isRequired || await ask<string>(ctx, { kind: 'choice', title: `Is ${field.label} mandatory for joining?`, choices: [{ value: 'yes', label: 'Required' }, { value: 'no', label: 'Optional' }], initialValue: field.defaultRequired ? 'yes' : 'no' }) === 'yes'
     requests.push({ fieldConfigurationId: field.fieldConfigurationId, required })
   }
-  return requests
+  return { selections: requests, review: requests.map(row => ({ Document: fields.find(field => field.fieldConfigurationId === row.fieldConfigurationId)!.label, Required: row.required })) }
 }
 
 async function composeMail(ctx: Ctx): Promise<OfferMailCompose | null> {
@@ -152,11 +161,45 @@ async function composeMail(ctx: Ctx): Promise<OfferMailCompose | null> {
   }
 }
 
+async function offerSetupHandoff(ctx: Ctx, offer: RecruitmentOffer): Promise<InlineWorkflowResult> {
+  const patch = { offerId: offer.id, applicationId: offer.applicationId }
+  const missing = 'No offer template is mapped to this saved draft.'
+  // Only an explicitly configured setup route can own this work. A normal
+  // offer-approval workflow must never be repurposed as administrator setup.
+  const [lookup, requests] = await Promise.all([
+    getJsonResult<RecruitmentOrchestrationLookups | null>(`/api/recruitment-orchestration/lookups?clientId=${ctx.clientId}`, null, { loader: false, toast: false }),
+    getJsonResult<WorkflowRequestProgress[]>('/api/workflows/requests/mine', [], { loader: false, toast: false }),
+  ])
+  live(ctx)
+  const routes = lookup.ok ? lookup.data?.workflows?.filter(row => row.isActive && row.resourceType === 'RecruitmentOfferSetup' && (!row.clientId || row.clientId === ctx.clientId)) || [] : []
+  if (!requests.ok) return { ...pending(`${missing} Your existing setup requests could not be checked, so no duplicate task was created. A configuration administrator must map an active Offer-stage template. Resume and save this same draft after setup.`), patch }
+  const existing = requests.data.find(row => row.resourceType === 'RecruitmentOfferSetup' && row.resourceId === String(offer.id) && row.status === 'Pending')
+  if (existing) return { ...pending(`${missing} Setup is already pending with ${existing.pendingApproverName || existing.currentApproverType || 'the configured administrator'} · ${existing.currentStageName || existing.workflowName}. After setup, resume and save this same offer draft. No duplicate task was created.`), patch }
+  if (!routes.length) return { ...pending(`${missing} A configuration administrator must map an active template in its Offer stage. There is no accessible configured administrator setup workflow, so no task was claimed as assigned. Resume and save this same draft after setup. No letter was generated or emailed.`), patch }
+  const route = routes.length === 1 ? routes[0] : await select(ctx, 'Which configured administrator setup route owns this offer?', routes, row => row.name)
+  if (!route) return { ...pending('Administrator setup request paused. The saved offer draft remains available.'), patch }
+  const decision = await ask<string>(ctx, { kind: 'review', title: 'Request administrator setup for this same offer draft?', rows: [
+    { label: 'Offer', value: offerLabel(offer) }, { label: 'Responsible setup workflow', value: route.name },
+    { label: 'Required setup', value: 'Map an active offer template to the Offer stage; preserve the saved compensation and dates.' },
+  ], choices: [{ value: 'request', label: 'Request setup from the configured administrator' }, { value: 'keep', label: 'Keep this draft and resume later' }] })
+  if (decision !== 'request') return { ...pending('Offer draft retained. Administrator setup has not been requested.'), patch }
+  const started = await write(ctx, 'Requesting the configured administrator setup task', () => postJson('/api/workflows/start', {
+    workflowId: route.id, resourceType: 'RecruitmentOfferSetup', resourceId: String(offer.id),
+    payloadJson: JSON.stringify({ clientId: ctx.clientId, applicationId: offer.applicationId, offerId: offer.id, offerNumber: offer.offerNumber, candidateName: offer.candidateName, requiredSetup: 'Offer-stage template mapping', resumeTask: 'offers' }),
+  }, null as { id: number; status: string } | null))
+  if (!started?.value?.id) return { ...pending('Administrator setup task was not confirmed. Check My Requests before retrying. Your saved offer draft remains available.'), patch }
+  const progress = await getJsonResult<WorkflowRequestProgress[]>(`/api/workflows/requests/mine?instanceId=${started.value.id}`, [], { loader: false, toast: false })
+  live(ctx)
+  const owner = progress.ok ? progress.data.find(row => row.instanceId === started.value!.id)?.pendingApproverName : ''
+  return { ...pending(`Administrator setup requested through ${route.name}${owner ? ` · ${owner}` : ''}. Resume and save offer ${offer.offerNumber} after the active template is mapped. Its existing compensation and dates remain in the same draft; no letter was generated or emailed.`), patch }
+}
+
 async function releaseOffer(ctx: Ctx, final = false): Promise<InlineWorkflowResult> {
   const saved = await offers(ctx)
   if (!saved) return pending('Offers could not be checked.')
-  let offer = await select(ctx, final ? 'Which accepted offer needs final approval?' : 'Which offer shall we release?', saved.filter(row => final ? row.status === 'Accepted' && (row.canRequestFinalOffer || row.finalApprovalWorkflowInstanceId) : ['Draft', 'Approved'].includes(row.status)), offerLabel, ctx.context.offerId)
+  let offer = await select(ctx, final ? 'Which accepted offer needs final approval?' : 'Which offer shall we review for release or email?', saved.filter(row => final ? row.status === 'Accepted' && (row.canRequestFinalOffer || row.finalApprovalWorkflowInstanceId) : ['Draft', 'Approved', 'Pending Candidate'].includes(row.status)), offerLabel, ctx.context.offerId)
   if (!offer) return pending('No eligible offer selected.')
+  ctx.focus?.({ offerId: offer.id, applicationId: offer.applicationId })
   if (final) {
     if (offer.finalApprovalStatus === 'Pending') return pending(`Final offer approval for ${offer.candidateName} is already pending. No duplicate request submitted.`)
     if (!await review(ctx, 'Review the final offer request', rowsOf({ Offer: offerLabel(offer), 'Current final approval': offer.finalApprovalStatus || 'Not requested', 'Signed letter': offer.finalOfferLetterAttachmentPublicId || 'Not generated', 'Generation issue': offer.finalOfferError || '' }), 'Request final offer approval')) return releaseOffer(ctx, true)
@@ -166,24 +209,37 @@ async function releaseOffer(ctx: Ctx, final = false): Promise<InlineWorkflowResu
     return { message: result.finalOfferLetterAttachmentPublicId ? 'Final signed offer letter is available.' : `Final offer request recorded. Approval status: ${result.finalApprovalStatus || 'Pending'}.`, patch: { offerId: result.id, applicationId: result.applicationId }, pending: !result.finalOfferLetterAttachmentPublicId }
   }
   if (!offer.offerLetterAttachmentPublicId) {
-    if (!await review(ctx, 'Generate the offer letter from its configured template?', rowsOf({ Offer: offerLabel(offer), Template: offer.offerTemplateName || 'Configured offer template', 'Annual CTC': offer.offeredCtc }), 'Generate offer letter')) return pending('Offer letter generation paused. No offer sent.')
+    if (!offer.offerTemplateId) return offerSetupHandoff(ctx, offer)
+    if (!await review(ctx, 'Generate the offer letter from its mapped template?', rowsOf({ Offer: offerLabel(offer), Template: offer.offerTemplateName || 'Saved Offer-stage template', 'Annual CTC': offer.offeredCtc }), 'Generate offer letter')) return pending('Offer letter generation paused. No offer sent.')
     const response = await write(ctx, 'Generating the existing offer letter', () => generateOfferLetter(offer!.id))
     if (!response?.value?.offerLetterAttachmentPublicId) return pending('Offer letter generation was not confirmed. No email sent.')
     offer = response.value
   }
+  for (;;) {
+    const decision = await ask<string>(ctx, { kind: 'review', title: 'Review the actual offer PDF before continuing', document: { publicId: offer.offerLetterAttachmentPublicId!, title: offer.offerNumber }, rows: [{ label: 'Offer', value: offerLabel(offer) }, { label: 'Joining date', value: offer.proposedJoiningDate }, { label: 'Expiry date', value: offer.expiryDate }], choices: [{ value: 'continue', label: 'PDF reviewed · check approval and delivery' }, ...(offer.offerTemplateId && ['Draft', 'Approved'].includes(offer.status) ? [{ value: 'regenerate', label: 'Regenerate from the saved draft and template' }] : []), { value: 'keep', label: 'Keep the PDF; do not release or email' }] })
+    if (decision === 'keep') return { message: `Offer PDF saved for ${offer.offerNumber}. ${offer.status === 'Pending Candidate' ? 'The existing release remains; no new email was requested.' : 'It has not been released or emailed.'}`, patch: { offerId: offer.id, applicationId: offer.applicationId } }
+    if (decision === 'continue') break
+    const regenerated = await write(ctx, 'Regenerating the reviewed offer PDF', () => generateOfferLetter(offer!.id))
+    if (!regenerated?.value?.offerLetterAttachmentPublicId) return pending('PDF regeneration was not confirmed. No release or email was requested.')
+    offer = regenerated.value
+  }
   const intent = await read(ctx, 'Checking the current release approval and candidate recipient', () => getOfferReleaseIntent(offer!.id))
   if (!intent) return pending('The current offer release requirements could not be checked.')
-  const requests = await documentRequests(ctx)
-  if (!requests) return pending('Document request review is incomplete. No offer released.')
+  const requested = await documentRequests(ctx)
+  if (!requested) return pending('Document request review is incomplete. No offer released.')
+  const requests = requested.selections
   let compose: OfferMailCompose | null = null
-  if (!intent.requiresApproval) {
+  const delivery = intent.requiresApproval ? 'approval' : offer.status === 'Pending Candidate' ? 'email' : await ask<string>(ctx, { kind: 'choice', title: 'How should this reviewed offer be delivered?', choices: [{ value: 'email', label: 'Release and send the reviewed email' }, { value: 'manual', label: 'Release without email · manual delivery' }] })
+  if (delivery === 'email') {
     compose = await composeMail(ctx)
     if (!compose) return pending('Email review is incomplete. No email sent.')
   }
-  if (!await review(ctx, intent.requiresApproval ? 'Submit this offer for its configured approval?' : 'Review the offer email before sending', rowsOf({ Offer: offerLabel(offer), Recipient: intent.candidateEmail, Attachment: `${intent.fileName} · ${intent.fileSizeBytes} bytes`, 'Approval required': intent.requiresApproval, Documents: requests, Email: compose }), intent.requiresApproval ? 'Submit for approval' : 'Send offer email')) return releaseOffer(ctx)
-  const response = await write(ctx, 'Submitting the offer release', () => updateOfferStatus(offer!.id, 'Pending Candidate', '', requests, compose, intent.requiresApproval))
+  if (!await review(ctx, intent.requiresApproval ? 'Submit this offer for its configured approval?' : delivery === 'manual' ? 'Release this offer for manual delivery without sending email?' : 'Review the offer email before sending', rowsOf({ Offer: offerLabel(offer), Recipient: intent.candidateEmail, Attachment: `${intent.fileName} · ${intent.fileSizeBytes} bytes`, 'Approval required': intent.requiresApproval, Delivery: delivery === 'manual' ? 'Manual · no email will be queued by this release' : delivery === 'approval' ? 'Approval only · delivery is reviewed after approval' : 'Email', Documents: requested.review, Email: compose }), intent.requiresApproval ? 'Submit for approval' : delivery === 'manual' ? 'Release without email' : 'Send offer email')) return releaseOffer(ctx)
+  const response = await write(ctx, 'Submitting the offer release', () => delivery === 'manual'
+    ? updateOfferStatus(offer!.id, 'Pending Candidate', '', requests, null, intent.requiresApproval, 'Manual')
+    : updateOfferStatus(offer!.id, 'Pending Candidate', '', requests, compose, intent.requiresApproval))
   if (!response?.value) return pending('The release response could not be confirmed. Check saved offer and mail status before retrying.')
-  return { message: response.value.status === 'Pending Approval' ? 'Offer submitted for approval. It has not been reported as emailed.' : `Offer release recorded: ${response.value.status}.`, pending: response.value.status === 'Pending Approval', patch: { offerId: response.value.id, applicationId: response.value.applicationId } }
+  return { message: response.value.status === 'Pending Approval' ? 'Offer submitted for approval. It has not been reported as emailed.' : `Offer release recorded: ${response.value.status}.${delivery === 'manual' ? ' Manual delivery selected; no email was requested.' : ' Check the mail delivery result; queued does not mean delivered.'} ${response.value.pipelineTransitionMessage || ''}`.trim(), pending: response.value.status === 'Pending Approval' || Boolean(delivery === 'manual' && response.value.pipelineTransitionMessage), patch: { offerId: response.value.id, applicationId: response.value.applicationId } }
 }
 
 async function joining(ctx: Ctx, onboarding = false): Promise<InlineWorkflowResult> {
@@ -290,17 +346,19 @@ async function documents(ctx: Ctx): Promise<InlineWorkflowResult> {
     })
     if (!evidence?.detail || !evidence.detail.applications.some(row => row.id === app.id && row.clientId === ctx.clientId)) return pending('Document evidence could not be verified. No further document changes made.')
     const { detail, files, groups, joiningFields } = evidence
-    const current = files.filter(row => row.clientId === ctx.clientId && row.entityId === app.candidateId && !row.isDeleted && row.isCurrent !== false)
+    const current = files.filter(row => row.entityId === app.candidateId && !row.isDeleted && row.isCurrent !== false)
     const base = [...new Map(groups.flatMap(group => group || []).filter(row => row.isActive && [0, ctx.clientId].includes(row.clientId)).map(row => [row.id, row])).values()]
     const merged = candidateAttachmentConfigurations(base, joiningFields, current, ctx.clientId)
+    const documentGroups = candidateDocumentGroups(merged.configurations, current)
+    const fields = documentGroups.map(group => group.field)
     const checklist = detail.checklist.filter(row => row.applicationId === app.id)
-    const missing = merged.configurations.filter(row => row.isRequired && current.filter(file => file.fieldConfigurationId === row.id && file.verificationStatus !== 'Rejected').length < Math.max(1, row.minimumFileCount))
-    const unverified = current.filter(file => file.verificationStatus !== 'Verified' && merged.configurations.some(field => field.id === file.fieldConfigurationId && field.requiresVerification))
+    const missing = documentGroups.filter(group => group.missing)
+    const unverified = documentGroups.flatMap(group => group.field.requiresVerification ? group.files.filter(file => !['Verified', 'Rejected'].includes(file.verificationStatus)) : [])
     const incomplete = checklist.filter(row => row.mandatory && row.status !== 'Completed')
     const action = await ask<string>(ctx, { kind: 'choice', title: `${app.candidateName}: ${current.length} documents · ${missing.length} required uploads missing · ${incomplete.length} mandatory checklist items pending.`, description: current.map(row => `${row.fieldLabel}: ${row.originalFileName} (${row.verificationStatus})`).join('\n'), choices: [{ value: 'upload', label: 'Upload or replace a document' }, ...(permitted(ctx, 'attachment.recruitment.verify', 'recruitment.manage', 'security.manage') && current.length ? [{ value: 'verify', label: 'Review a document verification decision' }] : []), ...(checklist.some(row => row.status !== 'Completed') ? [{ value: 'checklist', label: 'Review a checklist item' }] : []), { value: 'finish', label: 'Finish this document review' }] })
     if (action === 'finish') return { message: `${changed} document/checklist change(s) recorded. ${missing.length} required uploads, ${unverified.length} verification decisions and ${incomplete.length} mandatory checklist items remain.`, pending: missing.length > 0 || unverified.length > 0 || incomplete.length > 0, patch: { candidateId: app.candidateId, applicationId: app.id, positionId: app.positionId } }
     if (action === 'upload') {
-      const field = await select(ctx, 'Which configured document?', merged.configurations.filter(row => !merged.supplementalIds.has(row.id)), row => `${row.fieldLabel} · ${row.attributeCode}${row.isRequired ? ' · required' : ''}`)
+      const field = await select(ctx, 'Which configured document?', fields.filter(row => !merged.supplementalIds.has(row.id)), row => `${row.fieldLabel}${row.isRequired ? ' · required' : ' · optional'}`)
       if (!field) continue
       let extensions: string[] = []
       try { extensions = JSON.parse(field.allowedExtensionsJson || '[]') } catch { /* Server remains the authority. */ }
@@ -453,12 +511,13 @@ async function bulkMail(ctx: Ctx, ids: number[]): Promise<InlineWorkflowResult> 
   preview.items.filter(row => row.status !== 'Ready').forEach(row => ctx.say(`${row.candidateName}: ${row.status} · ${row.message}`, row.status === 'Skipped' ? 'info' : 'error'))
   if (!ready.length) return pending('No released letters are ready to email. Check recipient and release details.')
   const selection = await ask<number[]>(ctx, { kind: 'multi', title: 'Which ready recipients should receive their released offer?', choices: ready.map(row => ({ value: row.rosterId, label: `${row.candidateName} · ${row.email}`, description: `Released version ${row.releaseId}` })), initialValue: ready.map(row => row.rosterId) })
-  const requests = await documentRequests(ctx)
-  if (!requests) return pending('Document request review is incomplete. No email sent.')
+  const requested = await documentRequests(ctx)
+  if (!requested) return pending('Document request review is incomplete. No email sent.')
+  const requests = requested.selections
   const compose = await composeMail(ctx)
   if (!compose) return pending('Email composition is incomplete. No email sent.')
   const items = ready.filter(row => selection.includes(row.rosterId))
-  if (!await review(ctx, 'Review the bulk offer emails', [...items.map(row => ({ label: row.candidateName, value: { Recipient: row.email, 'Released letter version': row.releaseId } })), ...rowsOf({ Documents: requests, Email: compose })], 'Queue these offer emails')) return pending('Email send paused. Nothing queued.')
+  if (!await review(ctx, 'Review the bulk offer emails', [...items.map(row => ({ label: row.candidateName, value: { Recipient: row.email, 'Released letter version': row.releaseId } })), ...rowsOf({ Documents: requested.review, Email: compose })], 'Queue these offer emails')) return pending('Email send paused. Nothing queued.')
   const requestId = crypto.randomUUID()
   const response = await write(ctx, 'Queuing the reviewed offer emails', () => sendOfferMail(ctx.clientId, selection, requestId, items, false, requests, compose))
   if (!response?.value) return pending(`The mail queue response could not be confirmed. Check existing mail jobs before sending again. Request: ${requestId}.`)

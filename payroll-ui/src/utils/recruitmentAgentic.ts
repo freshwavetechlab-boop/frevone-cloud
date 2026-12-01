@@ -16,6 +16,7 @@ export type RecruitmentAgenticContext = {
 
 export const recruitmentAgenticTasks = [
   { id: 'pipeline-setup', title: 'Hiring process', description: 'Review and configure the existing hiring pipeline.', route: 'hiring-pipeline', permissions: ['recruitment.configuration.manage'] },
+  { id: 'offer-templates', title: 'Offer templates', description: 'Create, preview, activate and map an offer template inside this conversation.', route: 'hiring-pipeline', permissions: ['recruitment.configuration.manage'] },
   { id: 'work-order', title: 'Work order', description: 'Register or review the client hiring demand.', route: 'work-orders-and-sla', permissions: ['recruitment.work-order.manage'] },
   { id: 'hiring-request', title: 'Hiring request', description: 'Prepare the request and use its existing approval flow.', route: 'requisitions', permissions: ['recruitment.rfr.create'] },
   { id: 'hiring-review', title: 'Hiring request · submit review', description: 'Review the saved request and submit through its configured approval flow.', route: 'requisitions', permissions: ['recruitment.rfr.create'] },

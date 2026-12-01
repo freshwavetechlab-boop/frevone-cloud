@@ -18,7 +18,13 @@
 @media (max-width: 560px) { .recruitment-agentic-drawer .ant-drawer-header { padding: 14px 12px; } }
 .agentic-conversation-actions { display:flex; gap:7px; flex-wrap:wrap; }
 .agentic-conversation-shell { display:flex; flex:1; min-width:0; min-height:0; }
-.agentic-conversation-main { display:flex; flex:1; min-width:0; min-height:0; }
+.agentic-conversation-main { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; }
+.agentic-current-work { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:10px 16px; border-bottom:1px solid #ece6ff; background:#faf8ff; font-size:12px; }
+.agentic-current-work > span { min-width:0; overflow-wrap:anywhere; }
+.agentic-current-work > div { display:flex; gap:6px; }
+.agentic-pdf-preview { display:flex; flex-direction:column; gap:8px; margin-top:12px; min-width:0; }
+.agentic-pdf-preview > div:first-child { display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center; }
+.agentic-technical-details { margin:12px 0; font-size:12px; }.agentic-technical-details pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:240px; overflow:auto; }
 .agentic-conversation-history { display:flex; flex-direction:column; gap:8px; width:220px; flex:none; padding:16px 12px; border-right:1px solid var(--border,#e9e7fc); overflow:auto; background:var(--primary-bg,#f8f5ff); }
 .agentic-conversation-history > strong { font-size:12px; padding:4px; }
 .agentic-conversation-history > button { display:flex; flex-direction:column; gap:5px; text-align:left; background:var(--card-bg,#fff); border:1px solid var(--border,#e9e7fc); border-radius:9px; padding:10px; color:inherit; cursor:pointer; overflow-wrap:anywhere; }
@@ -26,3 +32,6 @@
 .agentic-conversation-history small { font-size:10px; color:var(--text-secondary,#77728c); }
 .agentic-resume-draft { padding:24px; font-size:14px; }
 @media(max-width:600px) { .agentic-conversation-shell.has-history { flex-direction:column; }.agentic-conversation-history { width:100%; max-height:200px; box-sizing:border-box; border-right:0; border-bottom:1px solid var(--border,#e9e7fc); }.agentic-conversation-actions .ant-btn { font-size:11px; } }
+.agentic-paused-tasks { padding: 8px 16px; border-bottom: 1px solid #ece6ff; color: #68529a; }
+.agentic-paused-tasks summary { cursor: pointer; font-size: 12px; }
+.agentic-paused-tasks .ant-btn { margin: 6px 6px 0 0; max-width: 100%; height: auto; white-space: normal; text-align: left; }

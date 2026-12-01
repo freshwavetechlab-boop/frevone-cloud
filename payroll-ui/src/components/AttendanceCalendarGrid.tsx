@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, t
 import { Pagination } from 'antd'
 import { attendanceCellSelectionKey } from '../utils/attendanceCellSelection'
 import './AttendanceCalendarGrid.css'
+import PageFooterPortal from './layout/PageFooterPortal'
 
 export type AttendanceCalendarCell = { text: string; cls?: string; title?: string; hoursText?: string }
 type Props<T> = {
@@ -120,10 +121,10 @@ export default function AttendanceCalendarGrid<T>(p: Props<T>) {
       </tr>)}{!p.rows.length && <tr><td colSpan={p.dates.length + 1}>{p.emptyText || 'No employees match this review.'}</td></tr>}</tbody>
     </table>
   return <div className={`attendance-calendar-grid shared-attendance-calendar${p.selectionMode ? ' cell-selection-mode' : ''}`} style={paged ? { display: 'flex', flexDirection: 'column' } : undefined}>
-    {paged ? <div className="attendance-calendar-window" style={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'auto' }}>{table}</div> : table}
-    {paged && <div className="attendance-calendar-pagination" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, padding: 8, flex: 'none', fontSize: 11 }}>
+    <div className="attendance-calendar-window" style={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'auto' }}>{table}</div>
+    {paged && <PageFooterPortal><div className="attendance-calendar-pagination" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, padding: 8, flex: 'none', fontSize: 11 }}>
       <span>{start + 1}–{Math.min(start + pagination.size, p.rows.length)} of {p.rows.length} filtered rows. Selections and bulk actions include all filtered rows.</span>
       <Pagination size="small" current={page} pageSize={pagination.size} total={p.rows.length} showSizeChanger pageSizeOptions={[25, 50, 100]} onChange={(nextPage, size) => setPagination({ page: nextPage, size })} />
-    </div>}
+    </div></PageFooterPortal>}
   </div>
 }

@@ -1,5 +1,6 @@
 import type { Component, Structure } from '../types/payroll'
 import { inspectPayrollFormula } from './payrollFormula'
+import { nonNegativeSalaryAmount, validateSalaryTemplateFormula } from './salaryTemplateFormulaValidation'
 
 export type SalaryTemplateReadiness = { status: 'Draft' | 'Configured' | 'Inactive'; reason: string }
 
@@ -18,6 +19,7 @@ export function salaryTemplateReadiness(template: Structure, components: Compone
     seen.add(id)
     const type = line.calculationType || component.calculationType
     const source = (line.formula || line.value || component.formula || component.value || '').trim()
+    if (source && nonNegativeSalaryAmount(component) && validateSalaryTemplateFormula(source, undefined, { nonNegative: true }).some(message => message.startsWith('Salary amount cannot be negative'))) return { status: 'Draft', reason: `${component.name}: salary amount cannot be negative. Enter 0 or a positive amount.` }
     const requiresFormula = ['Formula', 'Percentage of CTC', 'Percentage of Component'].includes(type)
     if (requiresFormula && !source) return { status: 'Draft', reason: `Configure the ${component.name || component.code} formula.` }
     // Fixed/manual amounts and daily rates may be supplied by an employee's

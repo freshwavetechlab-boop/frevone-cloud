@@ -21,6 +21,105 @@ const count = { kind: 'number', title: 'How many stages?', min: 0, max: 100, pre
 const review = { kind: 'review', title: 'Review these exact records.', rows: [{ label: 'Record', value: 42 }] }
 function enter(controller, question, value) { const prepared = controller.prepare(question); assert.equal(prepared.replay, false); controller.answer(prepared.key, prepared.ordinal, prepared.question, value); return prepared }
 
+test('Keep answers after a rejected offer save retains CTC/dates but requires fresh review before retry', async () => {
+  const storage = memory(), first = createInlineResumeController(storage, identity)
+  const ctc = { kind: 'number', title: 'Annual CTC', min: 0 }, joining = { kind: 'date', title: 'Joining date' }, expiry = { kind: 'date', title: 'Expiry date' }
+  enter(first, ctc, 420000); enter(first, joining, '2026-12-15'); enter(first, expiry, '2026-12-10'); enter(first, review, 'confirm')
+  await first.operation('Saving offer draft', async () => ({ ok: false, error: 'Setup is not ready' }))
+  enter(first, { kind: 'choice', title: 'Retry or keep answers?', choices: [{ value: 'pause', label: 'Keep answers' }] }, 'pause')
+  first.retainForRetry()
+  const resumed = createInlineResumeController(storage, identity)
+  assert.equal(resumed.prepare(ctc).value, 420000); assert.equal(resumed.prepare(joining).value, '2026-12-15'); assert.equal(resumed.prepare(expiry).value, '2026-12-10')
+  const confirmation = resumed.prepare(review); assert.equal(confirmation.replay, false)
+  resumed.answer(confirmation.key, confirmation.ordinal, review, 'confirm')
+  let writes = 0
+  assert.equal((await resumed.operation('Saving offer draft', async () => { writes++; return { ok: true, data: { id: 23 } } })).ok, true)
+  assert.equal(writes, 1)
+})
+
+test('Cancel at a validation failure then History/Resume requires confirmation and can retry the unchanged policy draft once', async () => {
+  const storage = memory(), first = createInlineResumeController(storage, identity)
+  enter(first, name, 'Synthetic attendance policy'); enter(first, review, 'confirm')
+  await first.operation('Saving the reviewed attendance policy', async () => ({ ok: false, status: 400, data: null, error: '8 employees invalid' }))
+  const failedQuestion = { kind: 'choice', title: 'Keep these answers and check saved records?', choices: [{ value: 'pause', label: 'Keep answers' }] }
+  first.prepare(failedQuestion)
+  // Cancel unmounts the runner and calls pause(), rather than retainForRetry().
+  first.pause()
+  const resumed = createInlineResumeController(storage, identity)
+  assert.equal(resumed.prepare(name).replay, true); assert.equal(resumed.prepare(review).replay, true)
+  assert.equal(resumed.needsConfirmation('Saving the reviewed attendance policy'), true)
+  let writes = 0
+  assert.equal(writes, 0, 'opening History/Resume alone must not repeat a write')
+  resumed.confirmContinuation()
+  assert.equal((await resumed.operation('Saving the reviewed attendance policy', async () => { writes++; return { ok: true, status: 200, data: { id: 12 } } })).data.id, 12)
+  assert.equal(writes, 1)
+  const again = createInlineResumeController(storage, identity)
+  again.prepare(name); again.prepare(review)
+  assert.equal(again.needsConfirmation('Saving the reviewed attendance policy'), false)
+  await again.operation('Saving the reviewed attendance policy', async () => { writes++; throw Error('Do not repeat a confirmed policy update') })
+  assert.equal(writes, 1)
+})
+
+test('known validation rejections explain the needed confirmation instead of claiming a successful prior save', async () => {
+  const storage = memory(), first = createInlineResumeController(storage, identity)
+  enter(first, review, 'confirm')
+  await first.operation('Save policy', async () => ({ ok: false, status: 400, error: 'Invalid scope' })); first.pause()
+  const resumed = createInlineResumeController(storage, identity); resumed.prepare(review)
+  await assert.rejects(resumed.operation('Save policy', async () => { throw Error('Must not run before confirmation') }), /was rejected.*Confirm the reviewed action again/)
+})
+
+test('a returned timeout, unreadable success or server failure remains uncertain even after manual confirmation', async () => {
+  for (const status of [0, 200, 408, 500, 503]) {
+    const storage = memory(), first = createInlineResumeController(storage, identity)
+    enter(first, review, 'confirm')
+    await first.operation('Save policy', async () => ({ ok: false, status, data: null, error: 'Synthetic unconfirmed outcome' })); first.pause()
+    const resumed = createInlineResumeController(storage, identity); resumed.prepare(review)
+    assert.equal(resumed.needsConfirmation('Save policy'), false)
+    resumed.confirmContinuation()
+    await assert.rejects(resumed.operation('Save policy', async () => { throw Error('Must not repeat an uncertain write') }), /not confirmed.*saved record/)
+  }
+})
+
+test('a newly returned unknown mutation outcome also blocks another review loop or action in the same open run', async () => {
+  const storage = memory(), first = createInlineResumeController(storage, identity); let writes = 0
+  enter(first, review, 'confirm')
+  await first.operation('Save policy', async () => { writes++; return { ok: false, status: 0, error: 'Connection was lost after sending' } })
+  assert.throws(() => first.prepare(review), /could not be confirmed/)
+  await assert.rejects(first.operation('Save policy', async () => { writes++; return { ok: true } }), /could not be confirmed/)
+  assert.equal(writes, 1)
+  const entry = loadInlineJournal(storage, identity).journal.entries.find(row => row.kind === 'operation')
+  assert.equal(entry.status, 'uncertain')
+})
+
+test('a returned unknown read outcome can still be refreshed without blocking the guided conversation', async () => {
+  const storage = memory(), first = createInlineResumeController(storage, identity)
+  await first.operation('Read policies', async () => ({ ok: false, status: 0, error: 'Read timed out' }), { readOnly: true })
+  enter(first, name, 'Fresh explicit answer')
+  assert.deepEqual(await first.operation('Read policies', async () => ({ ok: true, data: [] }), { readOnly: true }), { ok: true, data: [] })
+})
+
+test('resume refreshes record reads while retaining parser prefill and confirmed writes', async () => {
+  const storage = memory(), first = createInlineResumeController(storage, identity)
+  await first.operation('Checking current offers', async () => ({ ok: true, data: [] }), { readOnly: true })
+  await first.operation('Parsing resume document', async () => ({ ok: true, data: { title: 'Reviewed title' } }), { readOnly: true })
+  const resumed = createInlineResumeController(storage, identity); let reads = 0
+  assert.deepEqual(await resumed.operation('Checking current offers', async () => { reads++; return { ok: true, data: [{ id: 23 }] } }, { readOnly: true }), { ok: true, data: [{ id: 23 }] })
+  assert.deepEqual(await resumed.operation('Parsing resume document', async () => { throw new Error('Parser must not repeat') }, { readOnly: true }), { ok: true, data: { title: 'Reviewed title' } })
+  assert.equal(reads, 1)
+})
+
+test('component draft snapshots keep the starting choices stable after a reviewed master was created, while ordinary reads still refresh', async () => {
+  const storage = memory(), first = createInlineResumeController(storage, identity)
+  await first.operation('Read component journey starting records', async () => ({ ok: true, data: { salaryComponents: [] } }), { readOnly: true, cacheRead: true })
+  enter(first, name, 'Telephone Allowance')
+  await first.operation('Create reviewed component master TELEPHONE', async () => ({ ok: true, data: { id: 71, code: 'TELEPHONE' } }))
+  const resumed = createInlineResumeController(storage, identity)
+  const snapshot = await resumed.operation('Read component journey starting records', async () => { throw Error('Do not reinterpret a partly completed component draft using its own newly created master') }, { readOnly: true, cacheRead: true })
+  assert.deepEqual(snapshot.data.salaryComponents, [])
+  assert.equal(resumed.prepare(name).value, 'Telephone Allowance')
+  assert.equal((await resumed.operation('Create reviewed component master TELEPHONE', async () => { throw Error('Never create the confirmed master twice') })).data.id, 71)
+})
+
 test('reload replays confirmed answers including numeric zero and false without asking them again', () => {
   const storage = memory(), first = createInlineResumeController(storage, identity)
   enter(first, name, 'Synthetic process'); enter(first, count, 0)

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Progress, Segmented, Tag, Tooltip } from 'antd'
 import { Line } from 'react-chartjs-2'
 import { CategoryScale, Chart as ChartJS, Filler, Legend, LinearScale, LineElement, PointElement, Tooltip as ChartTooltip } from 'chart.js'
-import { emptyEngineMonitoringSnapshot, engineMonitoringStreamUrl, getEngineMonitoring, type EngineMonitoringSnapshot, type EngineRuntimeMetric } from '../services/engineMonitoringService'
+import { emptyEngineMonitoringSnapshot, engineMonitoringStreamUrl, getEngineMonitoring, readEngineMonitoringStream, type EngineMonitoringSnapshot, type EngineRuntimeMetric } from '../services/engineMonitoringService'
 import './EngineMonitoring.css'
 import { engineActivityData, type EngineChartMetric } from './engineActivityChart'
 import EngineHistoryPanel from './EngineHistoryPanel'
@@ -34,7 +34,7 @@ export default function EngineMonitoring() {
   useEffect(() => {
     let active = true
     let retryTimer = 0
-    let stream: EventSource | null = null
+    const streamController = new AbortController()
     const connect = async () => {
       const result = await getEngineMonitoring()
       if (!active) return
@@ -45,20 +45,17 @@ export default function EngineMonitoring() {
       }
       setSnapshot(result.data)
       setError('')
-      stream = new EventSource(engineMonitoringStreamUrl(), { withCredentials: true })
-      stream.addEventListener('snapshot', event => {
-        if (!active) return
-        try { setConnected(true); setSnapshot(JSON.parse((event as MessageEvent<string>).data) as EngineMonitoringSnapshot); setError('') }
-        catch { /* Ignore a single malformed snapshot and keep the stream alive. */ }
-      })
-      stream.onerror = () => {
-        stream?.close()
-        setConnected(false)
-        if (active) retryTimer = window.setTimeout(connect, 3000)
-      }
+      try {
+        await readEngineMonitoringStream(next => {
+          if (active) { setConnected(true); setSnapshot(next); setError('') }
+        }, streamController.signal)
+      } catch { /* Reconnect through the API so session and role checks run again. */ }
+      if (!active) return
+      setConnected(false)
+      retryTimer = window.setTimeout(connect, 3000)
     }
     void connect()
-    return () => { active = false; stream?.close(); window.clearTimeout(retryTimer) }
+    return () => { active = false; streamController.abort(); window.clearTimeout(retryTimer) }
   }, [])
 
   const chartData = useMemo(() => engineActivityData(snapshot.engines, chartMetric), [snapshot.engines, chartMetric])

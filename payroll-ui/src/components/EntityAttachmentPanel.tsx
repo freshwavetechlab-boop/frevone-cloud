@@ -3,7 +3,7 @@ import { Button, Input, Progress, Space, Tag } from 'antd'
 import { useToast } from './ToastProvider'
 import { deleteEntityAttachment, getEffectiveAttachmentConfigurations, getEntityAttachments, getJoiningDocumentConfigurations, openAttachmentWithTicket, rejectEntityAttachment, uploadEntityAttachment, verifyEntityAttachment } from '../services/attachmentService'
 import type { AttachmentFieldConfiguration, EntityAttachment } from '../types/payroll'
-import { candidateAttachmentConfigurations } from '../utils/candidateAttachmentConfigurations'
+import { candidateAttachmentConfigurations, candidateDocumentGroups } from '../utils/candidateAttachmentConfigurations'
 import { attachmentUploadSizeError } from '../utils/attachmentUploadSize'
 import './EmployeeAttachmentPanel.css'
 
@@ -54,12 +54,10 @@ export default function EntityAttachmentPanel({ entityType, entityId, clientId, 
   }, [clientId, entityId, entityType, formKey, moduleCode, selfService])
   useEffect(() => { void load(); return () => { loadGeneration.current++ } }, [load])
 
-  const displayConfigurations = useMemo(() => configurations.filter((row, index, rows) => rows.findIndex(candidate => candidate.attachmentAttributeId === row.attachmentAttributeId) === index).map(defaultRow => {
-    const latestFile = attachments.filter(item => item.attachmentAttributeId === defaultRow.attachmentAttributeId).sort((a, b) => String(b.uploadedAtUtc).localeCompare(String(a.uploadedAtUtc)))[0]
-    return configurations.find(row => row.id === latestFile?.fieldConfigurationId) ?? defaultRow
-  }), [attachments, configurations])
-  const grouped = useMemo(() => new Map(displayConfigurations.map(row => [row.id, attachments.filter(item => item.attachmentAttributeId === row.attachmentAttributeId)])), [attachments, displayConfigurations])
-  const requiredMissing = displayConfigurations.filter(row => row.isRequired && !(grouped.get(row.id)?.length))
+  const documentGroups = useMemo(() => candidateDocumentGroups(configurations, attachments), [configurations, attachments])
+  const displayConfigurations = documentGroups.map(group => group.field)
+  const grouped = new Map(documentGroups.map(group => [group.field.id, group.files]))
+  const requiredMissing = documentGroups.filter(group => group.missing)
   const hasRequiredFields = displayConfigurations.some(row => row.isRequired)
   const visibleFileCount = displayConfigurations.reduce((count, row) => count + (grouped.get(row.id)?.length ?? 0), 0)
   const patchDraft = (id: number, patch: Partial<EntityAttachmentDraft>) => setDrafts(current => ({ ...current, [id]: { ...(current[id] ?? blankDraft()), ...patch } }))

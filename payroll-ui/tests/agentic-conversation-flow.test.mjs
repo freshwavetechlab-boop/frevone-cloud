@@ -6,6 +6,8 @@ import ts from 'typescript'
 const file = new URL('../src/components/agentic/RecruitmentAgenticConversation.tsx', import.meta.url)
 const code = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText
 const inline = {}, guidance = {}
+const conversationModel = {}
+new Function('exports', 'require', ts.transpileModule(readFileSync(new URL('../src/utils/recruitmentAgenticConversation.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(conversationModel, () => ({}))
 const compileDependency = path => ts.transpileModule(readFileSync(new URL(`../src/components/agentic/${path}`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 new Function('exports', 'require', compileDependency('inlineWorkflow.ts'))(inline, () => ({}))
 new Function('exports', 'require', compileDependency('inlineQuestionGuidance.ts'))(guidance, name => name === './inlineWorkflow' ? inline : {})
@@ -54,6 +56,7 @@ function harness(options = {}) {
     './AgenticChat': { __esModule: true, default: 'AgenticChat' }, '../../hooks/useRecruitmentPreferences': { useSessionPreference },
     './InlineRecruitmentWorkflow': { __esModule: true, default: 'InlineWorkflow' },
     './inlineQuestionGuidance': guidance,
+    '../../utils/recruitmentAgenticConversation': conversationModel,
     '../../services/recruitmentAgenticConversation': { loadRecruitmentConversationSnapshot: async (...args) => { calls.checks.push(args); return options.load ? options.load(...args) : ready() } },
     '../../services/recruitmentOfferSetupService': {
       getOfferSetupOptions: async () => options.copyOptions || ({ ok: true, data: { pipelines: [{ id: 2, versionId: 8, name: 'Other saved process', clientName: 'Other allowed client' }] } }),

@@ -50,6 +50,7 @@ export function activeClientHeader(path: string, method = 'GET') {
     // Bell reminders aggregate only clients authorised by the original session.
     // Explicit client queries retain the ordinary shell validation.
     if (route === '/api/employees/email-reminders' && !hasExplicitClient) return undefined
+    if (route === '/api/employees/payroll-inactivity' && !hasExplicitClient) return undefined
     if (route === '/api/communication/mail-notifications' && !hasExplicitClient) return undefined
     // An explicit TA picker may be editing a different assigned client from the
     // shell. The API validates that query instead of receiving a conflicting header.

@@ -120,6 +120,27 @@ test('an unfinished inline task survives provider remount and pause/resume keeps
   assert.deepEqual(next.navigation, [])
 })
 
+test('changing candidate or task parks the exact paused draft and can resume it after remount', () => {
+  const view = provider({ realPreferences: true, props: { user: { id: 81 } } })
+  view.open(); view.conversation().onStart('offers', { candidateId: 1, applicationId: 7, offerId: 9 }); view.render()
+  const originalSession = view.conversation().inlineTask.sessionId
+  view.conversation().onInlineCancel(); view.render(); view.conversation().onExitTask('Original candidate · Original draft'); view.render()
+  assert.equal(view.conversation().inlineTask, null)
+  assert.equal(view.conversation().pausedTasks[0].sessionId, originalSession)
+  view.conversation().onStart('offers', { candidateId: 2, applicationId: 8, offerId: 10 }); view.render()
+  view.conversation().onInlineDone({ message: 'Other draft saved.' }); view.render(); view.unmount()
+  const next = provider({ realPreferences: true, local: view.local, props: { user: { id: 81 } } })
+  assert.equal(next.conversation().pausedTasks[0].recordLabel, 'Original candidate · Original draft')
+  next.conversation().onResumePausedTask(originalSession); next.render()
+  assert.equal(next.conversation().inlineTask.sessionId, originalSession)
+  assert.equal(next.conversation().inlineTask.suspended, false)
+  assert.equal(next.conversation().context.offerId, 9)
+  assert.equal(next.conversation().context.candidateId, 1)
+  assert.equal(next.conversation().pausedTasks.length, 0)
+  next.render({ clientId: 70 }); assert.equal(next.conversation().pausedTasks.length, 0)
+  assert.deepEqual(next.navigation, [])
+})
+
 test('legacy main history migrates only for its actor/client and does not populate a new chat or another actor', () => {
   const scope = 'legacy-user-81', session = new Map([
     [`recruitment.agentic:${scope}:55:context`, JSON.stringify({ clientId: 55, workOrderId: 21 })],
@@ -169,13 +190,14 @@ test('a hidden saved task cannot block a currently permitted task after scope or
 test('catalogue and dispatcher cover every task with exactly one inline workflow owner', async () => {
   const calls = [], domains = {
     './recruitmentPipelineWorkflow': { runRecruitmentPipelineWorkflow: async ctx => { calls.push(['pipeline', ctx.clientId]); return { message: 'pipeline' } } },
+    './recruitmentOfferTemplateWorkflow': { runRecruitmentOfferTemplateWorkflow: async ctx => { calls.push(['template', ctx.clientId]); return { message: 'template' } } },
     './recruitmentCandidateWorkflow': { runRecruitmentCandidateWorkflow: async task => { calls.push(['candidate', task]); return { message: 'candidate' } } },
     './recruitmentClosingWorkflow': { runRecruitmentClosingWorkflow: async task => { calls.push(['closing', task]); return { message: 'closing' } } },
     './recruitmentPlanningWorkflow': { runRecruitmentPlanningWorkflow: async task => { calls.push(['planning', task]); return { message: 'planning' } } },
   }
   const dispatcher = evaluate('components/agentic/workflows/index.ts', name => domains[name] || {})
   const owners = {
-    pipeline: ['pipeline-setup'], candidate: ['resumes', 'application', 'screening', 'interview', 'feedback', 'interview-decision', 'bulk-resume-bank', 'bulk-ats', 'bulk-interviews', 'bulk-candidate-return'],
+    pipeline: ['pipeline-setup'], template: ['offer-templates'], candidate: ['resumes', 'application', 'screening', 'interview', 'feedback', 'interview-decision', 'bulk-resume-bank', 'bulk-ats', 'bulk-interviews', 'bulk-candidate-return'],
     closing: ['negotiation', 'offers', 'offer-release', 'documents', 'joining', 'final-offer', 'onboarding', 'roster-onboarding', 'bulk-offer-import', 'bulk-offer-update', 'bulk-offer-release', 'approvals'],
     planning: ['work-order', 'hiring-request', 'hiring-review', 'jd', 'jd-approval', 'publish-job', 'hiring-journey', 'candidate-journey', 'profile-batches'],
   }

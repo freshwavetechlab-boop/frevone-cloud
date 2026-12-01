@@ -176,8 +176,9 @@ WHERE documentRow.Id=@Id AND documentRow.Status='Signed' AND documentRow.Documen
     }
 
     public async Task QueueOfferMilestoneAsync(long offerId, string status, AuthUser actor, string candidateActionToken = "",
-        IReadOnlyList<RecruitmentRequestedDocument>? documentRequests = null, RecruitmentOfferMailCompose? compose = null)
+        IReadOnlyList<RecruitmentRequestedDocument>? documentRequests = null, RecruitmentOfferMailCompose? compose = null, bool manualDelivery = false)
     {
+        if (manualDelivery) return;
         await using var db = Db();
         await db.OpenAsync();
         var context = await db.QueryFirstOrDefaultAsync<OfferContext>(@"SELECT offerRow.Id,offerRow.OfferNumber,offerRow.Status,
@@ -258,6 +259,24 @@ WHERE EventKey=@EventKey AND RecipientEmail=@Email", new { EventKey = eventKey +
         }
         await QueueAsync(db, eventKey + ":INTERNAL", internalRecipients, subject, Render(rule.InternalBodyTemplate, tokens),
             "RECRUITMENT_OFFER_MILESTONE", "RecruitmentOffer", context.Id.ToString(), context.ClientId, actor);
+    }
+
+    public async Task<bool> PrepareManualOfferDocumentsAsync(long offerId, AuthUser actor, IReadOnlyList<RecruitmentRequestedDocument> requests)
+    {
+        await using var db = Db(); await db.OpenAsync();
+        var recipient = await db.QuerySingleOrDefaultAsync<(long CandidateId, long ApplicationId, int ClientId, string Email)>(@"SELECT a.CandidateId,a.Id ApplicationId,o.ClientId,c.Email
+FROM recruitment_offers o JOIN recruitment_candidate_applications a ON a.Id=o.ApplicationId JOIN recruitment_candidates c ON c.Id=a.CandidateId
+WHERE o.Id=@Id AND (@ClientId IS NULL OR o.ClientId=@ClientId)", new { Id = offerId, actor.ClientId });
+        if (recipient.CandidateId <= 0) throw new UnauthorizedAccessException();
+        if (!ValidEmail(recipient.Email)) return false;
+        if (documentCollections is null) throw new InvalidOperationException("The candidate document collection service is unavailable.");
+        await RecruitmentDocumentCollectionRepository.EnsureSchemaAsync(db);
+        await RecruitmentDocumentCollectionRepository.EnsureCatalogAsync(db);
+        await using var tx = await db.BeginTransactionAsync();
+        await documentCollections.EnsureLinkAsync(db, tx, recipient.ClientId, recipient.CandidateId, recipient.Email, actor.Id,
+            offerId: offerId, applicationId: recipient.ApplicationId, documentRequests: requests);
+        await tx.CommitAsync();
+        return true;
     }
 
     public async Task QueueOfferMilestoneForApplicationAsync(long applicationId, string status, AuthUser actor)

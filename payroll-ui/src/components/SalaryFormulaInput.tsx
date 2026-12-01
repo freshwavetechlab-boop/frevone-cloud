@@ -14,6 +14,7 @@ type Props = {
   excludeComponentId?: string
   reviewTokens?: Set<string>
   reviewSyntax?: boolean
+  nonNegative?: boolean
   defaultOnClear?: boolean
   label: string
   placeholder?: string
@@ -23,7 +24,7 @@ type Props = {
   onFocus?: () => void
 }
 
-export default function SalaryFormulaInput({ id, value, onChange, values, includedComponentIds, excludeComponentId, reviewTokens, reviewSyntax = true, defaultOnClear = false, label, placeholder = '0', title, disabled = false, multiline = false, onFocus }: Props) {
+export default function SalaryFormulaInput({ id, value, onChange, values, includedComponentIds, excludeComponentId, reviewTokens, reviewSyntax = true, nonNegative = false, defaultOnClear = false, label, placeholder = '0', title, disabled = false, multiline = false, onFocus }: Props) {
   const input = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null)
   const edited = useRef(false)
   const feedbackId = useId()
@@ -45,7 +46,7 @@ export default function SalaryFormulaInput({ id, value, onChange, values, includ
     return [...functions, ...tokens.filter(token => !functions.some(fn => fn.value === token.value))]
   }, [focused, query, values, includedComponentIds, excludeComponentId, value, selection])
   const dropdownOpen = focused && !dismissed && options.length > 0
-  const hint = !disabled && reviewSyntax && value.trim() ? suggestSalaryTemplateFormula(value, reviewTokens) : undefined
+  const hint = !disabled && reviewSyntax && value.trim() ? suggestSalaryTemplateFormula(value, reviewTokens, { nonNegative }) : undefined
   const suggestion = dropdownOpen && hint?.message.startsWith('Unknown value:') ? undefined : hint
   const captureSelection = (event: SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     input.current = event.currentTarget

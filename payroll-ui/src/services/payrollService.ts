@@ -1,31 +1,47 @@
 import type { Client, Employee, PayRun, PayRunDiagnostics, PayrollAdjustment, RunEmployee } from '../types/payroll'
-import { deleteJson, getJson, getJsonResult, postEmpty, postJson, putJson } from './apiClient'
+import { deleteJson, getJson, getJsonResult, postEmpty, postJson, putJson, type ApiResult } from './apiClient'
 import { payrollAdjustmentPayload } from '../utils/payrollAdjustmentIdentity'
 import { clientDirectoryScopeVersion, filterActiveClientOptions } from './clientRequestScope'
 
-type ClientDirectoryOptions = { loader?: boolean }
-type ClientDirectoryCacheEntry = { expires: number; pending: Promise<EmployeeDirectoryClient[] | null> }
+type ClientDirectoryOptions = { loader?: boolean; forceRefresh?: boolean; timeoutMs?: number }
+type ClientDirectoryCacheEntry = { expires: number; pending: Promise<ApiResult<EmployeeDirectoryClient[]>> }
 const normalizeClientDirectoryRows = (rows: EmployeeDirectoryClient[]) => rows.map(client => ({ ...client, id: Number(client.id) })).filter(client => client.isActive && Number.isSafeInteger(client.id) && client.id > 0)
 const clientDirectoryCache = new Map<string, ClientDirectoryCacheEntry>()
 let clientDirectoryCacheScope = -1
 export const clearClientDirectoryCache = () => { clientDirectoryCache.clear() }
-async function clientDirectoryRows(path: string, options: ClientDirectoryOptions = {}) {
+async function clientDirectoryResult(path: string, options: ClientDirectoryOptions = {}) {
   const scope = clientDirectoryScopeVersion()
   if (scope !== clientDirectoryCacheScope) { clearClientDirectoryCache(); clientDirectoryCacheScope = scope }
   const cached = clientDirectoryCache.get(path)
-  if (cached && cached.expires > Date.now()) return cached.pending
-  const entry: ClientDirectoryCacheEntry = { expires: Infinity, pending: Promise.resolve(null) }
-  entry.pending = getJsonResult<EmployeeDirectoryClient[]>(path, [], { toast: false, ...options }).then(result => {
-    if (!result.ok) { if (clientDirectoryCache.get(path) === entry) clientDirectoryCache.delete(path); return null }
+  if (!options.forceRefresh && cached && cached.expires > Date.now()) return cached.pending
+  const timeoutMs = options.timeoutMs ?? 15000
+  const unavailable = (error: string): ApiResult<EmployeeDirectoryClient[]> => ({ ok: false, status: 0, data: [], error })
+  const entry: ClientDirectoryCacheEntry = { expires: Date.now() + timeoutMs, pending: Promise.resolve(unavailable('Clients are loading.')) }
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // Bound the whole lookup, including session preparation before fetch starts.
+  const deadline = new Promise<ApiResult<EmployeeDirectoryClient[]>>(resolve => { timer = setTimeout(() => { controller.abort(); resolve(unavailable('Client list timed out. Retry loading clients.')) }, timeoutMs) })
+  const read = getJsonResult<EmployeeDirectoryClient[]>(path, [], { toast: false, loader: options.loader, timeoutMs, signal: controller.signal })
+  entry.pending = Promise.race([read, deadline]).then(result => {
+    if (scope !== clientDirectoryScopeVersion()) return unavailable('Client access changed. Reload the current client list.')
+    if (!result.ok) return result
+    if (!Array.isArray(result.data)) return unavailable('Unable to read clients. Retry loading clients.')
     entry.expires = Date.now() + 60_000
-    return normalizeClientDirectoryRows(result.data)
-  }).catch(() => { if (clientDirectoryCache.get(path) === entry) clientDirectoryCache.delete(path); return null })
+    return { ...result, data: normalizeClientDirectoryRows(result.data) }
+  }).catch(() => unavailable('Clients could not be loaded. Retry loading clients.')).then(result => {
+    if (!result.ok && clientDirectoryCache.get(path) === entry) clientDirectoryCache.delete(path)
+    return result
+  }).finally(() => { if (timer !== undefined) clearTimeout(timer) })
   clientDirectoryCache.set(path, entry)
   return entry.pending
 }
+async function clientDirectoryRows(path: string, options: ClientDirectoryOptions = {}) {
+  const result = await clientDirectoryResult(path, options)
+  return result.ok ? result.data : null
+}
 export const getClients = async (lookup = false, includeAssigned = false, options: ClientDirectoryOptions = {}) => filterActiveClientOptions(await clientDirectoryRows(`/api/clients${lookup ? '?lookup=true' : ''}`, options) || [], includeAssigned)
 export const getClientsResult = async (lookup = false, includeAssigned = false, options: ClientDirectoryOptions = {}) => {
-  const result = await getJsonResult<EmployeeDirectoryClient[]>(`/api/clients${lookup ? '?lookup=true' : ''}`, [], { toast: false, ...options })
+  const result = await clientDirectoryResult(`/api/clients${lookup ? '?lookup=true' : ''}`, options)
   if (!result.ok) return result
   if (!Array.isArray(result.data)) return { ...result, ok: false, data: [], error: 'Unable to read clients. Try loading settings again.' }
   return { ...result, data: filterActiveClientOptions(normalizeClientDirectoryRows(result.data), includeAssigned) }

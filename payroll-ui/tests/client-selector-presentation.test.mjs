@@ -115,5 +115,5 @@ test('requested module entry points route client selections through the shared r
   for (const [module, [file, shared]] of Object.entries(modules)) assert.match(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'), shared, module)
   const shell = readFileSync(new URL('../src/SettingsApp.tsx', import.meta.url), 'utf8')
   assert.match(shell, /ClientOptionLabel choice=\{clientChoice\(scopedClient\)\}/, 'Fixed client scope shares uploaded logo and count rendering')
-  assert.match(shell, /return <ClientMetadataProvider>/, 'One provider enriches selectors across every shell module')
+  assert.match(shell, /<ClientMetadataProvider><div className=\{shellClassName\}>/, 'One provider enriches selectors across every shell module inside the agentic providers')
 })

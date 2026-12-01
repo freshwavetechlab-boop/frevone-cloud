@@ -1,0 +1,10 @@
+{
+  "syntheticOnly": true,
+  "allInline": true,
+  "checks": [
+    "draft offer wins over publication; real secured PDF opens/downloads in chat and manual release sends no email request",
+    "direct offer-reference command keeps the same record/context; combined CTC/date input reviews 420000 and 10 Dec without saving",
+    "Pause then Change task preserves the original offer draft; resuming restores 420000 and 10 Dec in the same chat without mutation"
+  ],
+  "errors": []
+}

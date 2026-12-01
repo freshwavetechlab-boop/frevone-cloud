@@ -3,6 +3,7 @@ import { Alert, Button, Input, Modal, Space, Spin } from 'antd'
 import { FilePdfOutlined } from '@ant-design/icons'
 import type { ApiCatalogRow } from '../data/apiCatalog'
 import { apiUrl } from '../services/apiClient'
+import { currentBrowserSessionOwner } from '../services/browserSession'
 import { loadSwaggerAssets, type ApiDocument, type SwaggerRequest } from '../services/apiDocumentationService'
 import './ApiExplorer.css'
 
@@ -43,7 +44,8 @@ export default function ApiExplorer({ row, document, onClose, onManageKeys }: { 
           } else {
             const session = sessionStorage.getItem('payroll.auth.token')
             if (session && !request.headers.Authorization) request.headers.Authorization = 'Bearer ' + session
-            request.credentials = 'include'
+            request.headers['X-Session-Owner'] = currentBrowserSessionOwner()
+            request.credentials = 'omit'
           }
           setError(''); return request
         },

@@ -12,12 +12,12 @@ public partial class AuthRepository
     private static readonly ConcurrentDictionary<string, bool> NavigationColumnAvailability = new(StringComparer.Ordinal);
     private static string NavigationSchemaKey(MySqlConnection db) => db.ConnectionString;
 
-    private static async Task<bool> HasNavigationVisibilityColumnAsync(MySqlConnection db)
+    private static async Task<bool> HasNavigationVisibilityColumnAsync(MySqlConnection db, MySqlTransaction? transaction = null)
     {
         var key = NavigationSchemaKey(db);
         if (NavigationColumnAvailability.TryGetValue(key, out var available)) return available;
         available = await db.ExecuteScalarAsync<bool>(@"SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS
-WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='authroles' AND COLUMN_NAME='HiddenNavigationJson')");
+WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='authroles' AND COLUMN_NAME='HiddenNavigationJson')", transaction: transaction);
         // Another API/worker may apply the additive column during a rolling
         // deployment. Do not keep a negative result after that schema exists.
         if (available) NavigationColumnAvailability[key] = true;

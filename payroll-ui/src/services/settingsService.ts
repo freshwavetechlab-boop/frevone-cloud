@@ -91,8 +91,12 @@ export const getPublicOrganizationBrand = () => getJson<{ name: string; logoData
 export const saveOrganization = (organization: Org) => postJson('/api/organization', organization, organization)
 export const getSetup = (fallback: Setup) => getJson<Setup>('/api/setup', fallback)
 export const saveSetup = (setup: Setup, options: ApiOptions = {}) => postJson('/api/setup', setup, setup, options)
-export const saveSalaryComponent = (component: Component, expected?: Component, options: ApiOptions = {}) =>
-  postJson('/api/salary-components', { component, expected: expected ?? null }, component, options)
+let lastNewComponentId = 0
+export const saveSalaryComponent = (component: Component, expected?: Component, options: ApiOptions = {}) => {
+  // Match the existing component form contract for every inline creation path.
+  const draft = !expected && component.id === 0 ? { ...component, id: lastNewComponentId = Math.max(Date.now(), lastNewComponentId + 1) } : component
+  return postJson('/api/salary-components', { component: draft, expected: expected ?? null }, draft, options)
+}
 const salaryTemplatePayload = (template: Structure) => ({
   name: template.name, annualCtc: template.annualCtc, active: template.active,
   lines: template.lines.map(line => ({ componentId: line.componentId, value: line.value,

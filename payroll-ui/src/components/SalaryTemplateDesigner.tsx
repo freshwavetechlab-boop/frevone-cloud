@@ -10,13 +10,14 @@ import { calculateSalaryDetails } from '../utils/salary'
 import { PageHeaderPortal } from './layout/AppPageHeader'
 import PayrollScopeSelect from './PayrollScopeSelect'
 import { useAuthSession } from './AuthGate'
+import { usePayrollAgenticPage } from './agentic/PayrollAgenticBridge'
 import { RecruitmentViewContext, useSessionPreference } from '../hooks/useRecruitmentPreferences'
 import SalaryTemplateComponents from './SalaryTemplateComponents'
 import SalaryTemplateDeleteDialog from './SalaryTemplateDeleteDialog'
 import SalaryFormulaInput from './SalaryFormulaInput'
 import { salaryFormulaSuggestions } from '../utils/salaryFormulaSuggestions'
 import { moveSalaryTemplateLine } from '../utils/salaryTemplateComponentOrder'
-import { validateSalaryTemplateFormula } from '../utils/salaryTemplateFormulaValidation'
+import { nonNegativeSalaryAmount, validateSalaryTemplateFormula } from '../utils/salaryTemplateFormulaValidation'
 import { salaryTemplateClientIds, scopeSalaryTemplates, preferredSalaryTemplate, templateForClient } from '../utils/salaryTemplateContext'
 import { salaryTemplateReadiness } from '../utils/salaryTemplateReadiness'
 import SalaryFieldHelp from './SalaryFieldHelp'
@@ -55,6 +56,7 @@ type SalaryTemplateDesignerProps = {
   setStructure: (s: Structure) => void
   templates: Structure[]
   onTemplateDeleted: (id: number) => void
+  onRefreshReferences?: () => void
   saveTemplate: (newComponents: Component[], openedTemplate?: Structure) => void | boolean | Structure | Promise<void | boolean | Structure>
   saving?: boolean
   templateDownloaded?: boolean
@@ -62,7 +64,7 @@ type SalaryTemplateDesignerProps = {
   onUploadTemplate?: (file: File | null) => void | Promise<void>
 }
 
-export default function SalaryTemplateDesigner({ fixedClientId, initialClientId, clients, employees = [], employeesLoaded = false, locations = [], canCreateComponentMasters = false, onCreateComponent, onOpenLocationSalaryRules, components: savedComponents, structure, setStructure, templates, onTemplateDeleted, saveTemplate, saving = false, templateDownloaded = false, onDownloadTemplate, onUploadTemplate }: SalaryTemplateDesignerProps) {
+export default function SalaryTemplateDesigner({ fixedClientId, initialClientId, clients, employees = [], employeesLoaded = false, locations = [], canCreateComponentMasters = false, onCreateComponent, onOpenLocationSalaryRules, components: savedComponents, structure, setStructure, templates, onTemplateDeleted, onRefreshReferences, saveTemplate, saving = false, templateDownloaded = false, onDownloadTemplate, onUploadTemplate }: SalaryTemplateDesignerProps) {
   const session = useAuthSession()
   const templateNameId = useId()
   const [draftComponents, setDraftComponents] = useState<Component[]>([])
@@ -76,6 +78,7 @@ export default function SalaryTemplateDesigner({ fixedClientId, initialClientId,
   const initialClientApplied = useRef(0)
   const [chosenClientId, setChosenClientId] = useSessionPreference(`salary-templates.client:${session?.user.id}`, fixedClientId || requestedClientId || idsFor(structure.clientId)[0] || 0)
   const clientId = fixedClientId || (requestedClientId && initialClientApplied.current !== requestedClientId ? requestedClientId : clients.some(client => client.id === chosenClientId) ? chosenClientId : 0)
+  usePayrollAgenticPage({ clientId, task: 'templates', refresh: onRefreshReferences })
   useEffect(() => {
     if (!fixedClientId && requestedClientId && initialClientApplied.current !== requestedClientId) {
       initialClientApplied.current = requestedClientId
@@ -120,6 +123,8 @@ export default function SalaryTemplateDesigner({ fixedClientId, initialClientId,
   const playerTemplate = simulationTemplate ?? structure
   const pendingLocationRows = calculated.filter(row => { const token = /^Unknown or unresolved value: (LOCATION_[A-Z0-9_]+)\.$/.exec(row.error || '')?.[1]; return token && declaredLocationTokens.has(token) })
   const calculationErrors = calculated.filter(row => row.error && !pendingLocationRows.includes(row)).map(row => `${row.component.code}: ${row.error}`)
+  const amountReadiness = salaryTemplateReadiness({ ...structure, lines }, components)
+  if (amountReadiness.reason.includes('salary amount cannot be negative')) calculationErrors.push(amountReadiness.reason)
   if (lines.some(line => !components.some(component => String(component.id) === String(line.componentId) && component.active))) calculationErrors.push('Template contains missing or inactive components.')
   if (new Set(lines.map(line => String(line.componentId))).size !== lines.length) calculationErrors.push('Template contains duplicate components.')
   const clientName = (id: string | number) => clients.find(client => String(client.id) === String(id).split(':')[0])?.name || (id ? `Client #${String(id).split(':')[0]}` : 'Default')
@@ -198,7 +203,7 @@ export default function SalaryTemplateDesigner({ fixedClientId, initialClientId,
     setSimulationOpen(true)
   }
   const formulaText = selectedLine?.formula || selectedLine?.value || selectedComponent?.formula || selectedComponent?.value || ''
-  const formulaProblems = validateFormula(formulaText, knownFormulaTokens)
+  const formulaProblems = validateSalaryTemplateFormula(formulaText, knownFormulaTokens, { nonNegative: nonNegativeSalaryAmount(selectedComponent) })
   const componentTokenRows = availableFormulaValues.filter(v => v.componentId && (!tokenSearch.trim() || (v.token + ' ' + v.meaning).toLowerCase().includes(tokenSearch.toLowerCase()))).map(v => ({ token: v.token, meaning: v.meaning + '. ' + v.availability, unavailable: false }))
   const insertFormulaToken = (token: string) => {
     if (!selectedLine) return
@@ -313,7 +318,7 @@ export default function SalaryTemplateDesigner({ fixedClientId, initialClientId,
   }, [clientId, view, editorIntent, openedTemplateId, templates, rememberedTemplateId]) // eslint-disable-line react-hooks/exhaustive-deps
   const configure = (id: string) => { const line = lines.find(row => String(row.componentId) === id); setSelectedLineId(id); setFormulaMode(line?.calculationType ? 'advanced' : 'default'); setBuilderOpen(true) }
   const saveAndClose = async () => {
-    if (busy) return
+    if (busy || !clientId || !structure.name.trim() || !lines.length || calculationErrors.length) return
     const result = await saveTemplate(draftComponents, structure.id ? editorBaseline.current : undefined)
     if (!result) return
     clearExtractedDraft()
@@ -431,7 +436,7 @@ export default function SalaryTemplateDesigner({ fixedClientId, initialClientId,
               {formulaMode === 'ceiling' && <label>Ceiling<input value={ceiling} onChange={event => setCeiling(event.target.value.replace(/[^\d.]/g, ''))} placeholder="15000" /></label>}
               <div className="formula-builder-field"><div className="formula-builder-field-heading"><label htmlFor={`${templateNameId}-pro-rata`}>Pro-rata</label><SalaryFieldHelp label="Template attendance adjustment" text="Decide whether to reduce this result for unpaid days. Already-earned formulas usually need no second adjustment." example="18,000 x 26/30 = 15,600; a formula based on WAGES_EARNED already uses attendance." options={[{ label:'Use component setting',meaning:'Inherit the master setting. Future changes to that default can affect this line.',example:'If the master says Yes, this line applies attendance adjustment.' }, { ...attendanceHelp[0], label:'Apply pro-rata' }, { ...attendanceHelp[1], label:'Do not pro-rate' }]} /></div><Select id={`${templateNameId}-pro-rata`} aria-label="Pro-rata" showSearch optionFilterProp="label" value={selectedLine.proRataOverride || 'inherit'} onChange={value => updateLine(selectedLine.componentId, { proRataOverride: value })} options={[{ value: 'inherit', label: 'Use component setting' }, { value: 'true', label: 'Apply pro-rata' }, { value: 'false', label: 'Do not pro-rate' }]} /></div>
             </div>
-            {formulaMode === 'advanced' && <div className="formula-editor"><label htmlFor={`${templateNameId}-advanced-formula`}>Formula</label><SalaryFormulaInput id={`${templateNameId}-advanced-formula`} reviewTokens={reviewTokens} disabled={busy} label="Advanced salary formula" multiline value={selectedLine.formula || selectedLine.value || ''} values={formulaValues} includedComponentIds={includedComponentIds} excludeComponentId={String(selectedComponent.id)} onChange={value => updateLine(selectedLine.componentId, { calculationType: 'Formula', formula: value, value: '' })} defaultOnClear title={`Example: ${formulaExample}`} /></div>}
+            {formulaMode === 'advanced' && <div className="formula-editor"><label htmlFor={`${templateNameId}-advanced-formula`}>Formula</label><SalaryFormulaInput id={`${templateNameId}-advanced-formula`} nonNegative={nonNegativeSalaryAmount(selectedComponent)} reviewTokens={reviewTokens} disabled={busy} label="Advanced salary formula" multiline value={selectedLine.formula || selectedLine.value || ''} values={formulaValues} includedComponentIds={includedComponentIds} excludeComponentId={String(selectedComponent.id)} onChange={value => updateLine(selectedLine.componentId, { calculationType: 'Formula', formula: value, value: '' })} defaultOnClear title={`Example: ${formulaExample}`} /></div>}
             {formulaMode !== 'advanced' && <button type="button" className="formula-apply" onClick={applyGeneratedFormula}>{formulaMode === 'default' ? 'Reset to component default' : 'Apply formula'}</button>}
             {catalogue.loading && <Alert type="info" message="Loading engine inputs..." />}
             {catalogue.error && <Alert type="error" message={catalogue.error} action={<Button onClick={catalogue.reload}>Retry</Button>} />}
@@ -470,8 +475,4 @@ export default function SalaryTemplateDesigner({ fixedClientId, initialClientId,
       </div>}
     </div>
   </section>
-}
-
-function validateFormula(text: string, knownTokens: Set<string>) {
-  return validateSalaryTemplateFormula(text, knownTokens)
 }

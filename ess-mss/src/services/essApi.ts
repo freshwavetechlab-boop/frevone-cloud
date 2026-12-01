@@ -1,25 +1,52 @@
 import type { AdminMaintenanceResult, AttachmentAccessTicket, AttachmentFieldConfiguration, AttendanceBatchJob, AttendanceGroup, AttendanceSummary, Birthday, DailyAttendance, EmployeeProfileDocuments, EntityAttachment, ExpenseClaim, ExpenseDashboard, ExpenseOptions, FeatureAccess, Holiday, LeaveBalance, LeaveRequest, ManagedDailyAttendance, ManagedMonthlyAttendance, OrganizationBrand, Payslip, PayslipDocument, ProfileData, RecruitmentDashboard, RecruitmentEmployeeReferral, RecruitmentInternalOpening, RecruitmentOptions, RecruitmentRequisition, SaveEmployeeReferral, SaveExpenseClaim, SaveProfileData, SaveRecruitmentRequisition, SaveTravelRequest, Task, TaxPortal, TravelDashboard, TravelOptions, TravelRequest, User, WorkflowTrail } from '../types'
+import { currentBrowserSessionOwner, ensureBrowserSession } from './browserSession'
 
 export const apiBase = import.meta.env.VITE_API_URL ?? 'http://localhost:5062'
 const tokenKey = 'ess.auth.token'
+export const essSessionEndedEvent = 'ess:session-ended'
 
 export function getToken() {
-  return localStorage.getItem(tokenKey)
+  return sessionStorage.getItem(tokenKey)
 }
 
 export function setToken(token: string) {
-  localStorage.setItem(tokenKey, token)
+  sessionStorage.setItem(tokenKey, token)
 }
 
 export function clearToken() {
-  localStorage.removeItem(tokenKey)
+  sessionStorage.removeItem(tokenKey)
 }
 
 export async function essFetch(path: string, init?: RequestInit) {
+  const owner = await ensureBrowserSession()
   const token = getToken()
   const headers = new Headers(init?.headers)
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  return fetch(`${apiBase}${path}`, { ...init, headers })
+  else headers.delete('Authorization')
+  headers.set('X-Session-Owner', owner)
+  const response = await fetch(`${apiBase}${path}`, { ...init, credentials: 'omit', headers })
+  if (response.status === 401 && token && getToken() === token) {
+    const data = await response.clone().json().catch(() => ({}))
+    if (getToken() === token) {
+      clearToken()
+      window.dispatchEvent(new CustomEvent(essSessionEndedEvent, {
+        detail: { message: data.message || data.error || 'Your session has ended. Please sign in again.' },
+      }))
+    }
+  }
+  return response
+}
+
+export async function logoutSession() {
+  // Capture this tab's credentials before clearing them; a late logout must not use a newer login.
+  const token = getToken()
+  const owner = currentBrowserSessionOwner()
+  clearToken()
+  if (!token) return
+  await fetch(`${apiBase}/api/auth/logout`, {
+    method: 'POST', credentials: 'omit', cache: 'no-store',
+    headers: { Authorization: `Bearer ${token}`, 'X-Session-Owner': owner },
+  }).catch(() => undefined)
 }
 
 async function jsonOrThrow<T>(response: Response): Promise<T> {
@@ -34,13 +61,33 @@ async function jsonOrDefault<T>(response: Response, fallback: T): Promise<T> {
   return body.trim() ? JSON.parse(body) as T : fallback
 }
 
-export async function login(email: string, password: string) {
+export type EssActiveSession = { startedAtUtc?: string; expiresAtUtc?: string; device?: string }
+export type EssSessionConflict = { code: 'ACTIVE_SESSION_EXISTS'; message: string; sessionConflictToken: string; activeSession?: EssActiveSession }
+export class EssSessionConflictError extends Error {
+  readonly conflict: EssSessionConflict
+  constructor(conflict: EssSessionConflict) {
+    super(conflict.message)
+    this.name = 'EssSessionConflictError'
+    this.conflict = conflict
+  }
+}
+export async function login(email: string, password: string, options: {
+  terminateExistingSession?: boolean; sessionConflictToken?: string; signal?: AbortSignal
+} = {}) {
+  const clientSessionId = await ensureBrowserSession()
   const response = await fetch(`${apiBase}/api/auth/login`, {
-    method: 'POST',
+    method: 'POST', credentials: 'omit', cache: 'no-store', signal: options.signal,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, portal: 'ESS' }),
+    body: JSON.stringify({ email, password, portal: 'ESS', clientSessionId,
+      terminateExistingSession: options.terminateExistingSession === true,
+      sessionConflictToken: options.sessionConflictToken }),
   })
-  return jsonOrThrow<{ token: string; user: User }>(response)
+  const data = await response.json().catch(() => ({}))
+  if (response.status === 409 && data.code === 'ACTIVE_SESSION_EXISTS' && typeof data.sessionConflictToken === 'string' && data.sessionConflictToken) {
+    throw new EssSessionConflictError(data as EssSessionConflict)
+  }
+  if (!response.ok) throw new Error(data.error || data.message || 'Unable to sign in.')
+  return data as { token: string; user: User }
 }
 
 export type EssActivationChallenge = { challengeToken: string; message: string; retryAfterSeconds: number; codeSent: boolean }
@@ -82,8 +129,8 @@ export const completeEssActivation = (resetToken: string, password: string, sign
 export const lookupEssRegisteredEmail = (identifierType: 'EmployeeCode' | 'Aadhaar', identifier: string, signal?: AbortSignal) =>
   essActivationRequest<EssRegisteredEmailHint>('lookup-email', { identifierType, identifier }, signal)
 
-export async function me() {
-  const response = await essFetch('/api/auth/me')
+export async function me(signal?: AbortSignal) {
+  const response = await essFetch('/api/auth/me', { cache: 'no-store', signal })
   return response.ok ? (response.json() as Promise<User>) : null
 }
 

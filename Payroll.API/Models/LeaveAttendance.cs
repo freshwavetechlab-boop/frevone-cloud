@@ -149,7 +149,16 @@ public class AttendanceGroup : AttendancePolicyShiftConfig
     public DateTime? UpdatedAt { get; set; }
 }
 
-public class SaveAttendanceGroupRequest : AttendanceGroup { }
+public class AttendancePolicyReassignment
+{
+    public int EmployeeId { get; set; }
+    public List<int> FromGroupIds { get; set; } = [];
+}
+
+public class SaveAttendanceGroupRequest : AttendanceGroup
+{
+    public List<AttendancePolicyReassignment> Reassignments { get; set; } = [];
+}
 
 public class SaveAttendanceGroupBatchRequest : AttendancePolicyShiftConfig
 {
@@ -166,6 +175,7 @@ public class SaveAttendanceGroupBatchRequest : AttendancePolicyShiftConfig
     public int PayrollReportGenerationDay { get; set; } = 28;
     public bool IsActive { get; set; } = true;
     public List<int> EmployeeIds { get; set; } = [];
+    public List<AttendancePolicyReassignment> Reassignments { get; set; } = [];
 }
 
 public class EmployeeMonthlyAttendance

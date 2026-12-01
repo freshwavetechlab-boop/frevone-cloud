@@ -1,0 +1,223 @@
+{
+  "checks": [
+    "1366-settings-submit: 48 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "1366: portalled Save submits its associated native form exactly once and dialog footer stays local",
+    "390-settings-submit: 48 rendered records, middle scroll only, fixed header/client/footer, final records reachable, no horizontal overflow",
+    "390: portalled Save submits its associated native form exactly once and dialog footer stays local"
+  ],
+  "layouts": [
+    {
+      "name": "1366-settings-submit",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "top": {
+        "top": 0,
+        "left": 256,
+        "width": 1110,
+        "height": 152,
+        "bottom": 152
+      },
+      "sidebar": {
+        "top": 0,
+        "left": 0,
+        "width": 256,
+        "height": 768,
+        "bottom": 768
+      },
+      "header": {
+        "top": 58,
+        "left": 276,
+        "width": 1070,
+        "height": 83,
+        "bottom": 141
+      },
+      "client": {
+        "top": 66,
+        "left": 1219.28125,
+        "width": 118.71875,
+        "height": 36,
+        "bottom": 102
+      },
+      "footer": {
+        "top": 724,
+        "left": 276,
+        "width": 1070,
+        "height": 36,
+        "bottom": 760
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-form-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 768,
+          "scrollHeight": 768
+        }
+      ],
+      "owner": {
+        "top": 152,
+        "left": 256,
+        "width": 1110,
+        "height": 563,
+        "bottom": 715,
+        "scrollHeight": 2640,
+        "clientHeight": 563,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 262.390625,
+        "left": 276,
+        "width": 1060,
+        "height": 2496,
+        "bottom": 2758.390625
+      },
+      "rowCount": 48,
+      "mainScrollHeight": 2640,
+      "mainClientHeight": 563,
+      "horizontalOverflow": false
+    },
+    {
+      "name": "390-settings-submit",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "top": {
+        "top": 0,
+        "left": 0,
+        "width": 390,
+        "height": 206,
+        "bottom": 206
+      },
+      "sidebar": {
+        "top": 0,
+        "left": -285.6000061035156,
+        "width": 280,
+        "height": 844,
+        "bottom": 844
+      },
+      "header": {
+        "top": 104,
+        "left": 12,
+        "width": 366,
+        "height": 91,
+        "bottom": 195
+      },
+      "client": {
+        "top": 112,
+        "left": 243.515625,
+        "width": 126.484375,
+        "height": 36,
+        "bottom": 148
+      },
+      "footer": {
+        "top": 800,
+        "left": 12,
+        "width": 366,
+        "height": 36,
+        "bottom": 836
+      },
+      "footerAncestors": [
+        {
+          "className": "workspace-form-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 36,
+          "scrollHeight": 36
+        },
+        {
+          "className": "hrms-page-footer",
+          "position": "static",
+          "overflowX": "visible",
+          "overflowY": "visible",
+          "height": 52,
+          "scrollHeight": 52
+        },
+        {
+          "className": "hrms-main",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "hrms-shell",
+          "position": "relative",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        },
+        {
+          "className": "",
+          "position": "static",
+          "overflowX": "hidden",
+          "overflowY": "hidden",
+          "height": 844,
+          "scrollHeight": 844
+        }
+      ],
+      "owner": {
+        "top": 206,
+        "left": 0,
+        "width": 390,
+        "height": 585,
+        "bottom": 791,
+        "scrollHeight": 2636,
+        "clientHeight": 585,
+        "className": "hrms-content"
+      },
+      "data": {
+        "top": 312.75,
+        "left": 12,
+        "width": 366,
+        "height": 2496,
+        "bottom": 2808.75
+      },
+      "rowCount": 48,
+      "mainScrollHeight": 2636,
+      "mainClientHeight": 585,
+      "horizontalOverflow": false
+    }
+  ],
+  "unknown": [],
+  "writes": [],
+  "errors": []
+}

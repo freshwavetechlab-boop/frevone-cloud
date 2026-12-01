@@ -73,7 +73,7 @@ function harness({ answer, overrides = {}, requests = [request], jdVersions = []
     '../../../services/requisitionTextLimits': limits,
     '../../../utils/requisitionAccess': { canEditHiringRequest: () => true },
     '../../../utils/apiDateTime': apiTime,
-    ...Object.fromEntries(['recruitmentCaseService', 'recruitmentService', 'recruitmentOrchestrationService', 'attachmentService', 'settingsService', 'payrollService', 'recruitmentTalentService', 'apiClient'].map(name => [`../../../services/${name}`, service])),
+    ...Object.fromEntries(['recruitmentCaseService', 'recruitmentService', 'recruitmentOrchestrationService', 'attachmentService', 'settingsService', 'payrollService', 'recruitmentTalentService', 'recruitmentApplicationDecisionService', 'apiClient'].map(name => [`../../../services/${name}`, service])),
   })
   const ctx = { clientId: 55, context: { clientId: 55, ...context }, permissions, operation, user: { id: 81, permissions }, alive: () => true, status: () => {}, say: (text, tone) => messages.push({ text, tone }), ask: async q => {
     assert.ok(questions.length < 180, 'The chat must not loop without progress')
@@ -100,6 +100,19 @@ test('work order records and role lines are collected in chat, reviewed, and sav
   assert.equal(result.patch.workOrderId, 31)
   const source = readFileSync(new URL('../src/components/agentic/workflows/recruitmentPlanningWorkflow.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /navigate\(|window\.location|<Recruitment|createElement\(|Drawer|Modal/)
+})
+
+test('an ineligible application remains selectable for its configured Reject decision inside the same chat', async () => {
+  const row = { ...applications[0], applicationType: 'Application', currentStage: 'ATS', eligibilityStatus: 'Ineligible' }
+  const app = harness({ overrides: {
+    getJsonResult: async path => ({ ok: true, data: path.includes('/applications?') ? [row, { ...row, id: 999, clientId: 77 }] : [] }),
+    getApplicationDecisionOptions: async selected => { assert.equal(selected.id, row.id); return { ok: true, data: [{ value: 'transition:71', transitionId: 71, label: 'Reject', requiresReason: true }] } },
+    recordApplicationDecision: async (...args) => { assert.deepEqual(args, [row.id, { value: 'transition:71', transitionId: 71, label: 'Reject', requiresReason: true }, 'Mandatory evidence reviewed']); return { ok: true, data: { status: 'Applied', message: 'Rejected with recorded reason' } } },
+  }, answer: q => q.kind === 'text' ? 'Mandatory evidence reviewed' : undefined })
+  const result = await app.run('candidate-journey')
+  assert.match(result.message, /Rejected with recorded reason/)
+  const picker = app.questions.find(q => q.title.startsWith('Which candidate’s next stage'))
+  assert.equal(picker.choices.length, 1); assert.match(picker.choices[0].label, /Ineligible/)
 })
 
 test('RFR uses native parser prefill, exact authorized requester and work order, reviewed edits, attachment then submit IDs', async () => {

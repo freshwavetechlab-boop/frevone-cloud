@@ -10,6 +10,20 @@ public sealed class ResumeParsingServiceTests
 {
     private static readonly CancellationToken NoCancellation = CancellationToken.None;
 
+    [Fact]
+    public async Task PdfDrawingCoordinatesCannotBecomeAMissingContactNumber()
+    {
+        var bytes = CreateTextPdf([
+            "SYNTHETIC CANDIDATE", "synthetic@example.test", "PROFILE",
+            "Software engineer with 5 years of experience.", "SKILLS", "SQL, JavaScript",
+            "EXPERIENCE", "Software Engineer | Example Systems Ltd", "2021-11 to 2026-11",
+            "EDUCATION", "Bachelor of Technology"
+        ], "832 974.1211 m\n");
+        var parsed = await CreateParser().ParseAsync(new MemoryStream(bytes), "no-phone.pdf", bytes.Length, NoCancellation);
+        Assert.Contains("Software engineer", parsed.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(parsed.Facts.Phone);
+    }
+
     [Theory]
     [InlineData("Overall, 12 years in corporate and cybersecurity professional with 9.5+ years of experience leading security operations.", 144)]
     [InlineData("Total experience: 15 years, including 4 years of experience in cloud security.", 180)]
@@ -524,7 +538,7 @@ public sealed class ResumeParsingServiceTests
         return "{\\rtf1\\ansi " + string.Join("\\par ", sourceText.Split('\n').Select(line => Escape(line.TrimEnd('\r')))) + "}";
     }
 
-    private static byte[] CreateTextPdf(IReadOnlyList<string> lines)
+    private static byte[] CreateTextPdf(IReadOnlyList<string> lines, string drawingCommands = "")
     {
         static string EscapePdf(string value) => value
             .Replace("\\", "\\\\", StringComparison.Ordinal)
@@ -537,7 +551,7 @@ public sealed class ResumeParsingServiceTests
             if (index > 0) content.Append("0 -16 Td\n");
             content.Append('(').Append(EscapePdf(lines[index])).Append(") Tj\n");
         }
-        content.Append("ET\n");
+        content.Append("ET\n").Append(drawingCommands);
 
         var objects = new[]
         {

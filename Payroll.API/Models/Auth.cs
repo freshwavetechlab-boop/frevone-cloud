@@ -14,6 +14,7 @@ public class AuthUser
     public List<int> RecruitmentLocationIds { get; set; } = [];
     public bool IsActive { get; set; }
     public bool MustChangePassword { get; set; }
+    public bool AllowMultipleSessions { get; set; }
     public List<string> Roles { get; set; } = [];
     public List<string> Permissions { get; set; } = [];
     public List<string> HiddenNavigationIds { get; set; } = [];
@@ -45,6 +46,7 @@ public class SaveAuthUserRequest
     public List<int> RecruitmentLocationIds { get; set; } = [];
     public bool IsActive { get; set; } = true;
     public bool? MustChangePassword { get; set; }
+    public bool? AllowMultipleSessions { get; set; }
     public List<string> Roles { get; set; } = [];
     public int? RoleSourceUserId { get; set; }
     public bool TransferRoles { get; set; }
@@ -153,7 +155,14 @@ public class LoginRequest
     public string Email { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
     public string Portal { get; set; } = string.Empty;
+    public bool TerminateExistingSession { get; set; }
+    public string SessionConflictToken { get; set; } = string.Empty;
+    public string ClientSessionId { get; set; } = string.Empty;
 }
+
+public sealed record ActiveLoginSession(DateTime StartedAtUtc, DateTime ExpiresAtUtc, string Device);
+public sealed record LoginSessionConflict(string Code, string Message, string SessionConflictToken, ActiveLoginSession ActiveSession);
+public sealed record LoginAttemptResult(LoginResponse? Response = null, LoginSessionConflict? Conflict = null);
 
 public class ChangePasswordRequest
 {

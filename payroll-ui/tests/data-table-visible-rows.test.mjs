@@ -41,6 +41,7 @@ function mountTable(initialProps) {
   const antd = Object.fromEntries(['Button', 'Checkbox', 'Empty', 'Input', 'Pagination', 'Table'].map(name => [name, component(name)]))
   antd.Dropdown = { Button: component('DropdownButton') }
   const dependencies = { react: hooks, 'react/jsx-runtime': jsxRuntime, antd, '@ant-design/icons': new Proxy({}, { get: () => component('Icon') }), jspdf: { jsPDF: class {} }, 'jspdf-autotable': { default: () => {} }, '../utils/xlsx': { downloadXlsx: (...args) => downloads.push(args) } }
+  dependencies['./layout/PageFooterPortal'] = { __esModule: true, default: component('PageFooterPortal') }
   const exported = {}
   const source = readFileSync(process.env.FREVO_DATA_TABLE_SOURCE || `${uiRoot}/src/components/DataTable.tsx`, 'utf8')
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText
@@ -52,7 +53,7 @@ function mountTable(initialProps) {
     return null
   }
   render()
-  return { render, downloads, table: () => find(output, node => node.type === antd.Table), reset: () => find(output, node => node.type === antd.Button && node.props.children === 'Reset'), export: () => find(output, node => node.type === antd.Dropdown.Button), summary: () => find(output, node => node.props.className === 'ant-table-summary'), search: () => find(output, node => node.type === antd.Input) }
+  return { render, downloads, table: () => find(output, node => node.type === antd.Table), footer: () => find(output, node => node.type === antd.Pagination), reset: () => find(output, node => node.type === antd.Button && node.props.children === 'Reset'), export: () => find(output, node => node.type === antd.Dropdown.Button), summary: () => find(output, node => node.props.className === 'ant-table-summary'), search: () => find(output, node => node.type === antd.Input) }
 }
 
 const rows = Array.from({ length: 12 }, (_, index) => ({ id: index + 1, candidateName: `Test ${index + 1}`, workLocation: index === 11 ? 'Mumbai' : 'Sikkim', workLocationId: index === 11 ? 111 : 222, sourceGroup: 'Sikkim project', documentIssues: [], revision: `r${index + 1}` }))
@@ -150,4 +151,24 @@ test('default Excel export uses the filtered set after refresh and leaves source
   assert.equal(sheets[0].rows.length, 12, 'eleven filtered records plus the header')
   assert.ok(sheets[0].rows.slice(1).every(row => row[1] === 'Sikkim' && row[3] === '2345.67891'))
   assert.equal(JSON.stringify(refreshed), before)
+})
+
+test('fixed workspace pagination controls the native table and retains facets until Reset', () => {
+  const source = Array.from({ length: 80 }, (_, index) => ({ id: index + 1, candidateName: `Employee ${index + 1}`, workLocation: index % 2 ? 'Mumbai' : 'Sikkim' }))
+  const host = mountTable({ rows: source, columns, fillHeight: true })
+  assert.equal(host.footer().props.total, 80)
+  assert.equal(host.footer().props.pageSize, 25)
+  assert.deepEqual(host.table().props.pagination.position, [])
+  host.footer().props.onChange(3, 25); host.render()
+  assert.equal(host.table().props.pagination.current, 3)
+  const facet = host.table().props.columns.find(column => column.key === 'workLocation')
+  const filtered = source.filter(row => facet.onFilter('Sikkim', row))
+  host.table().props.onChange({ current: 1, pageSize: 25 }, { workLocation: ['Sikkim'] }, {}, { currentDataSource: filtered, action: 'filter' }); host.render()
+  assert.equal(host.footer().props.total, 40)
+  host.footer().props.onChange(2, 25); host.render()
+  assert.equal(host.table().props.pagination.current, 2)
+  assert.deepEqual(host.table().props.columns.find(column => column.key === 'workLocation').filteredValue, ['Sikkim'])
+  host.reset().props.onClick(); host.render()
+  assert.equal(host.footer().props.current, 1)
+  assert.equal(host.footer().props.total, 80)
 })

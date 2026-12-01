@@ -52,7 +52,7 @@ export function useRecruitmentAgenticTask({ id, clientId, ready = true, enabled 
 
 type Props = { children: ReactNode; clientId: number; clients: Array<{ id: number; name: string; code?: string }>; permissions: readonly string[];
   scope: string; historyScope?: string; user?: AuthUser; allowGlobalTalent?: boolean; onClientChange: (id: number) => void; onNavigate?: (path: string, start: () => boolean) => void }
-export type RecruitmentInlineTask = { id: RecruitmentAgenticTaskId; sessionId: string; context: RecruitmentAgenticContext; suspended?: boolean }
+export type RecruitmentInlineTask = { id: RecruitmentAgenticTaskId; sessionId: string; context: RecruitmentAgenticContext; suspended?: boolean; recordLabel?: string }
 export type RecruitmentChatHistory = { id: string; title: string; updatedAt: string }
 function legacyPreference<T>(key: string, fallback: T): T {
   try { const value = JSON.parse(localStorage.getItem(key) ?? sessionStorage.getItem(key) ?? 'null'); return value !== null && typeof value === typeof fallback && Array.isArray(value) === Array.isArray(fallback) ? value : fallback } catch { return fallback }
@@ -75,6 +75,8 @@ export function RecruitmentAgenticProvider({ children, clientId, clients, permis
   const preferenceKey = `recruitment.agentic:${conversationOwner}:${clientId}:${conversationId}`
   const [storedTask, setInlineTask] = useSessionPreference<RecruitmentInlineTask | null>(`${preferenceKey}:task`, null, 'local')
   const inlineTask = storedTask && typeof storedTask.sessionId === 'string' && storedTask.context?.clientId === clientId && recruitmentAgenticTasks.some(row => row.id === storedTask.id) ? storedTask : null
+  const [storedPausedTasks, setPausedTasks] = useSessionPreference<RecruitmentInlineTask[]>(`${preferenceKey}:paused-tasks`, [], 'local')
+  const pausedTasks = storedPausedTasks.filter(row => row && typeof row.sessionId === 'string' && row.context?.clientId === clientId && availableRecruitmentAgenticTasks(permissions).some(task => task.id === row.id)).slice(-30)
   const oldPreferenceKey = `recruitment.agentic:${scope}:${clientId}`
   const [savedContext, setContext] = useSessionPreference<RecruitmentAgenticContext>(`${preferenceKey}:context`, conversationId === 'main' ? legacyPreference(`${oldPreferenceKey}:context`, { clientId }) : { clientId }, 'local')
   const context = recruitmentAgenticContext(clientId, savedContext)
@@ -136,7 +138,7 @@ export function RecruitmentAgenticProvider({ children, clientId, clients, permis
     if (!inlineTask || inlineTask.context.clientId !== clientId) return
     setContext(mergeRecruitmentAgenticContext(inlineTask.context, result.patch || {}))
     setReceipts(previous => [...previous.filter(validReceipt), { id: `${Date.now()}:${inlineTask.sessionId}`, task: inlineTask.id, message: result.message.slice(0, 1000), suggestNext: !result.pending }].slice(-30))
-    setInlineTask(null); setOpen(true)
+    setInlineTask(result.resumeDraft ? { ...inlineTask, suspended: true } : null); setOpen(true)
     notifyRecruitmentChanged({ clientId, taskId: inlineTask.id })
   }
   useEffect(() => {
@@ -152,12 +154,22 @@ export function RecruitmentAgenticProvider({ children, clientId, clients, permis
     const id = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     setHistory(previous => [...previous, { id, title: 'New conversation', updatedAt: new Date().toISOString() }].slice(-50)); setConversationId(id); setOpen(true)
   }
+  const parkTask = (recordLabel?: string) => {
+    if (inlineTask) setPausedTasks(previous => [...previous.filter(row => row.sessionId !== inlineTask.sessionId), { ...inlineTask, suspended: true, recordLabel: recordLabel || inlineTask.recordLabel }].slice(-30))
+    setInlineTask(null)
+  }
+  const resumePausedTask = (sessionId: string) => {
+    const saved = pausedTasks.find(row => row.sessionId === sessionId)
+    if (!saved || inlineTask && !inlineTask.suspended) return
+    setPausedTasks(previous => [...previous.filter(row => row.sessionId !== sessionId && row.sessionId !== inlineTask?.sessionId), ...(inlineTask ? [{ ...inlineTask, suspended: true }] : [])].slice(-30))
+    setContext(recruitmentAgenticContext(clientId, saved.context)); setInlineTask({ ...saved, suspended: false }); setOpen(true)
+  }
   return <Context.Provider value={registry}>{children}
     {attempt && !open && <PageHeaderPortal slot="recruitment-page-controls"><Tag color="purple" icon={<RobotOutlined />} aria-live="polite">Agent · {task?.title}</Tag></PageHeaderPortal>}
     <RecruitmentAgenticConversation key={`${conversationOwner}:${clientId}:${conversationId}`} open={open} clientId={clientId} clientName={client?.name || ''} clients={clients} scope={conversationOwner} legacyScope={scope} conversationId={conversationId} history={history} onNewConversation={newConversation} onSelectConversation={selectConversation} permissions={permissions}
       context={context} available={available} attempt={attempt} choice={choice} latestReceipt={receipts.at(-1)} error={error} retryTask={failedTask}
-      inlineTask={inlineTask && available.some(row => row.id === inlineTask.id) ? inlineTask : null} user={user} onInlineDone={finishInline} onInlineCancel={() => setInlineTask(previous => previous ? { ...previous, suspended: true } : null)} onResumeTask={() => setInlineTask(previous => previous ? { ...previous, suspended: false } : null)}
-      onStart={start} onPatch={patch => setContext(previous => mergeRecruitmentAgenticContext(previous, patch))} onClientChange={onClientChange}
+      inlineTask={inlineTask && available.some(row => row.id === inlineTask.id) ? inlineTask : null} pausedTasks={pausedTasks} onResumePausedTask={resumePausedTask} user={user} onInlineDone={finishInline} onInlineCancel={() => setInlineTask(previous => previous ? { ...previous, suspended: true } : null)} onResumeTask={() => setInlineTask(previous => previous ? { ...previous, suspended: false } : null)} onExitTask={parkTask}
+      onStart={start} onPatch={patch => { setContext(previous => mergeRecruitmentAgenticContext(previous, patch)); setInlineTask(previous => previous ? { ...previous, context: mergeRecruitmentAgenticContext(previous.context, patch) } : previous) }} onClientChange={onClientChange}
       onClose={() => setOpen(false)} onCancelTask={() => { if (attempt) cancel(attempt.token) }} onAnswerChoice={value => { if (!choice?.choices.some(item => item.value === value)) return; setOpen(false); closeChoice(value) }} />
   </Context.Provider>
 }

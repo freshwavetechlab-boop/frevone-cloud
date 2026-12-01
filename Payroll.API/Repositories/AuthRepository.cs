@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
         await EnsureColumnAsync(connection, "authroles", "ClientId", "INT NULL AFTER Id");
         await EnsureNavigationVisibilityColumnAsync(connection);
         await EnsureEssActivationSchemaAsync(connection);
+        await EnsureSessionOwnershipSchemaAsync(connection);
         await EnsureForeignKeyAsync(connection, "authuser_recruitment_locations", "FK_AuthUserRecruitmentLocations_User", "FOREIGN KEY (UserId) REFERENCES authusers(Id) ON DELETE CASCADE");
         await EnsureForeignKeyAsync(connection, "authuser_recruitment_locations", "FK_AuthUserRecruitmentLocations_Location", "FOREIGN KEY (WorkLocationId) REFERENCES worklocations(Id) ON DELETE CASCADE");
         await SeedSecurityCatalogAsync(connection);
@@ -152,32 +153,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
     public async Task<LoginResponse?> LoginAsync(LoginRequest request, string ipAddress, string userAgent)
     {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync();
-        var row = await connection.QueryFirstOrDefaultAsync<AuthUserRecord>("SELECT * FROM authusers WHERE Email = @Email", new { Email = NormalizeEmail(request.Email) });
-        // An existing login ID always keeps its original meaning, including a numeric
-        // employee code. A wrong password must never fall through to another user's phone.
-        var phoneLogin = row is null && IsEmployeePhoneLoginPortal(request.Portal);
-        if (phoneLogin)
-            row = await FindEmployeePhoneLoginAsync(connection, request.Email);
-        if (row is null || !row.IsActive || !VerifyPassword(request.Password, row.PasswordHash))
-            return null;
-
-        var user = await BuildUserAsync(connection, row.Id);
-        if (user is null || !user.IsActive) return null;
-        if (phoneLogin && (!user.IsActive || user.EmployeeId is null ||
-            !user.Permissions.Contains("ess.self", StringComparer.OrdinalIgnoreCase)))
-            return null;
-        if (request.Portal.Equals("Admin", StringComparison.OrdinalIgnoreCase) && !HasBackofficeAccess(user))
-            return null;
-
-        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(TokenBytes));
-        var tokenHash = HashToken(token);
-        var expiresAt = DateTime.UtcNow.AddHours(12);
-        await connection.ExecuteAsync(@"INSERT INTO authsessions (UserId, TokenHash, IpAddress, UserAgent, ExpiresAt) VALUES (@UserId, @TokenHash, @IpAddress, @UserAgent, @ExpiresAt);
-UPDATE authusers SET LastLoginAt = UTC_TIMESTAMP() WHERE Id = @UserId;", new { UserId = row.Id, TokenHash = tokenHash, IpAddress = ipAddress, UserAgent = userAgent, ExpiresAt = expiresAt });
-        await WriteAuditAsync(connection, row.Id, row.Email, "auth.login", "AuthSession", "POST", "/api/auth/login", 200, ipAddress, userAgent, "{}");
-        return new LoginResponse { Token = token, ExpiresAt = expiresAt, User = user };
+        // Keep the existing repository contract for non-HTTP callers. HTTP callers
+        // use LoginWithSessionPolicyAsync to show the explicit takeover confirmation.
+        return (await LoginWithSessionPolicyAsync(request, ipAddress, userAgent)).Response;
     }
 
     private static readonly string[] BackofficePermissionCodes =
@@ -263,13 +241,19 @@ UPDATE authusers SET LastLoginAt = UTC_TIMESTAMP() WHERE Id = @UserId;", new { U
     public static bool HasBackofficeAccess(AuthUser user) =>
         user.Permissions.Any(permission => BackofficePermissionCodes.Contains(permission, StringComparer.OrdinalIgnoreCase));
 
-    public async Task<AuthUser?> GetUserByTokenAsync(string token)
+    public async Task<AuthUser?> GetUserByTokenAsync(string token, string? sessionOwnerId = null)
     {
         await using var connection = CreateConnection();
         await connection.OpenAsync();
-        var userId = await connection.ExecuteScalarAsync<int?>(@"SELECT UserId FROM authsessions WHERE TokenHash = @TokenHash AND RevokedAt IS NULL AND ExpiresAt > UTC_TIMESTAMP()", new { TokenHash = HashToken(token) });
-        if (userId is null) return null;
-        var user = await BuildUserAsync(connection, userId.Value);
+        await EnsureSessionOwnershipSchemaAsync(connection);
+        var session = await connection.QuerySingleOrDefaultAsync<BoundAuthSession>(@"
+SELECT UserId,SessionOwnerId FROM authsessions WHERE TokenHash=@TokenHash AND RevokedAt IS NULL AND ExpiresAt>UTC_TIMESTAMP()",
+            new { TokenHash = HashToken(token) });
+        if (session is null || (string.IsNullOrEmpty(session.SessionOwnerId) && !string.IsNullOrEmpty(sessionOwnerId))
+            || (!string.IsNullOrEmpty(session.SessionOwnerId)
+            && (string.IsNullOrEmpty(sessionOwnerId) || !IsValidClientSessionId(sessionOwnerId)
+                || !SessionOwnerMatches(session.SessionOwnerId, sessionOwnerId)))) return null;
+        var user = await BuildUserAsync(connection, session.UserId);
         return user?.IsActive == true ? user : null;
     }
 
@@ -285,7 +269,8 @@ UPDATE authusers SET LastLoginAt = UTC_TIMESTAMP() WHERE Id = @UserId;", new { U
     {
         await using var connection = CreateConnection();
         await connection.OpenAsync();
-        var users = (await connection.QueryAsync<AuthUser>(@"SELECT Id, Email, DisplayName, Mobile, ClientId, ClientAccessMode, EmployeeId, RecruitmentScopeMode, IsActive, MustChangePassword
+        await EnsureSessionOwnershipSchemaAsync(connection);
+        var users = (await connection.QueryAsync<AuthUser>(@"SELECT Id, Email, DisplayName, Mobile, ClientId, ClientAccessMode, EmployeeId, RecruitmentScopeMode, IsActive, MustChangePassword, AllowMultipleSessions
 FROM authusers
 WHERE (@ClientId IS NULL OR ClientId = @ClientId)
 ORDER BY DisplayName;", new { ClientId = clientId })).ToList();
@@ -370,26 +355,26 @@ ORDER BY r.Name;", new { ClientId = clientId, AssignableRoleCodes = ClientAssign
         await WriteAuditAsync(connection, user?.Id, user?.Email ?? "", action, resource, method, path, statusCode, ipAddress, userAgent, detailsJson);
     }
 
-    private static async Task<AuthUser?> BuildUserAsync(MySqlConnection connection, int userId)
+    private static async Task<AuthUser?> BuildUserAsync(MySqlConnection connection, int userId, MySqlTransaction? transaction = null)
     {
         // Evaluate dated exits inside the existing identity read: scheduled exits
         // are enforced even while background workers are disabled, without an
         // extra round trip on every ESS request. Employer-only users are unchanged.
         var user = await connection.QueryFirstOrDefaultAsync<AuthUser>(@"SELECT u.Id,u.Email,u.DisplayName,u.Mobile,u.ClientId,u.ClientAccessMode,u.EmployeeId,u.RecruitmentScopeMode,
 (u.IsActive=TRUE AND (u.EmployeeId IS NULL OR EXISTS(SELECT 1 FROM employees e WHERE e.Id=u.EmployeeId AND "
-            + Payroll.API.Services.EmployeeEmploymentRules.EligibleOn("e", "@Today") + @"))) IsActive,u.MustChangePassword
-FROM authusers u WHERE u.Id=@UserId", new { UserId = userId, Today = Payroll.API.Services.EmployeeEmploymentRules.Today });
+            + Payroll.API.Services.EmployeeEmploymentRules.EligibleOn("e", "@Today") + @"))) IsActive,u.MustChangePassword,u.AllowMultipleSessions
+FROM authusers u WHERE u.Id=@UserId", new { UserId = userId, Today = Payroll.API.Services.EmployeeEmploymentRules.Today }, transaction);
         if (user is null) return null;
-        var hasNavigationVisibility = await HasNavigationVisibilityColumnAsync(connection);
+        var hasNavigationVisibility = await HasNavigationVisibilityColumnAsync(connection, transaction);
         var roleRows = (await connection.QueryAsync<UserRoleNavigationRow>(@"SELECT r.Code," + (hasNavigationVisibility ? "CAST(r.HiddenNavigationJson AS CHAR)" : "NULL") + @" NavigationJson
-FROM authroles r JOIN authuserroles ur ON ur.RoleId=r.Id WHERE ur.UserId=@UserId ORDER BY r.Code", new { UserId = userId })).ToList();
+FROM authroles r JOIN authuserroles ur ON ur.RoleId=r.Id WHERE ur.UserId=@UserId ORDER BY r.Code", new { UserId = userId }, transaction)).ToList();
         user.Roles = roleRows.Select(row => row.Code).ToList();
         user.HiddenNavigationIds = EffectiveHiddenNavigationIds(user, roleRows);
-        user.Permissions = (await connection.QueryAsync<string>(@"SELECT DISTINCT p.Code FROM authpermissions p JOIN authrolepermissions rp ON rp.PermissionId = p.Id JOIN authuserroles ur ON ur.RoleId = rp.RoleId WHERE ur.UserId = @UserId ORDER BY p.Code", new { UserId = userId })).ToList();
+        user.Permissions = (await connection.QueryAsync<string>(@"SELECT DISTINCT p.Code FROM authpermissions p JOIN authrolepermissions rp ON rp.PermissionId = p.Id JOIN authuserroles ur ON ur.RoleId = rp.RoleId WHERE ur.UserId = @UserId ORDER BY p.Code", new { UserId = userId }, transaction)).ToList();
         user.DashboardAccess = BuildDashboardAccess(user.Permissions);
         user.DefaultDashboardCode = user.DashboardAccess.FirstOrDefault()?.Code ?? string.Empty;
-        user.RecruitmentLocationIds = (await connection.QueryAsync<int>("SELECT WorkLocationId FROM authuser_recruitment_locations WHERE UserId=@UserId ORDER BY WorkLocationId", new { UserId = userId })).ToList();
-        user.AssignedClientIds = (await connection.QueryAsync<int>("SELECT uc.ClientId FROM authuser_clients uc JOIN clients c ON c.Id=uc.ClientId AND c.IsActive=TRUE WHERE uc.UserId=@UserId ORDER BY uc.ClientId", new { UserId = userId })).ToList();
+        user.RecruitmentLocationIds = (await connection.QueryAsync<int>("SELECT WorkLocationId FROM authuser_recruitment_locations WHERE UserId=@UserId ORDER BY WorkLocationId", new { UserId = userId }, transaction)).ToList();
+        user.AssignedClientIds = (await connection.QueryAsync<int>("SELECT uc.ClientId FROM authuser_clients uc JOIN clients c ON c.Id=uc.ClientId AND c.IsActive=TRUE WHERE uc.UserId=@UserId ORDER BY uc.ClientId", new { UserId = userId }, transaction)).ToList();
         return user;
     }
 
@@ -740,6 +725,7 @@ SELECT @UserId, Id FROM authroles WHERE Code = 'employee';", new { UserId = resu
             return (null, "Choose a new password different from your current password.");
         await using var connection = CreateConnection();
         await connection.OpenAsync();
+        await EnsureSessionOwnershipSchemaAsync(connection);
         var row = await connection.QueryFirstOrDefaultAsync<AuthUserRecord>("SELECT * FROM authusers WHERE Id=@UserId AND IsActive=TRUE", new { UserId = userId });
         if (row is null) return (null, "User was not found.");
         if (!VerifyPassword(currentPassword, row.PasswordHash)) return (null, "Current password is incorrect.");
@@ -752,8 +738,16 @@ SELECT @UserId, Id FROM authroles WHERE Code = 'employee';", new { UserId = resu
         NormalizeClientAccess(request, actorClientId);
         await using var connection = CreateConnection();
         await connection.OpenAsync();
+        await EnsureSessionOwnershipSchemaAsync(connection);
         await SeedSecurityCatalogAsync(connection);
         await using var transaction = await connection.BeginTransactionAsync();
+        AuthUserRecord? previousUser = null;
+        if (request.Id > 0)
+        {
+            previousUser = await connection.QuerySingleOrDefaultAsync<AuthUserRecord>(
+                "SELECT * FROM authusers WHERE Id=@Id FOR UPDATE", new { request.Id }, transaction)
+                ?? throw new InvalidOperationException("The selected user was not found.");
+        }
         if (request.ClientAccessMode == "Selected")
         {
             var activeClients = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM clients WHERE Id IN @ClientIds AND IsActive=TRUE", new { ClientIds = request.AssignedClientIds }, transaction);
@@ -830,13 +824,15 @@ WHERE Code IN @RequestedRoles
         var userId = request.Id;
         if (userId == 0)
         {
-            userId = (int)await connection.ExecuteScalarAsync<long>(@"INSERT INTO authusers (Email, DisplayName, Mobile, PasswordHash, ClientId, ClientAccessMode, EmployeeId, RecruitmentScopeMode, IsActive, MustChangePassword)
-VALUES (@Email, @DisplayName, @Mobile, @PasswordHash, @ClientId, @ClientAccessMode, @EmployeeId, @RecruitmentScopeMode, @IsActive, @MustChangePassword);
-SELECT LAST_INSERT_ID();", new { Email = email, request.DisplayName, Mobile = request.Mobile.Trim(), PasswordHash = HashPassword(request.Password), request.ClientId, request.ClientAccessMode, request.EmployeeId, RecruitmentScopeMode = recruitmentScopeMode, request.IsActive, MustChangePassword = request.MustChangePassword ?? true }, transaction);
+            userId = (int)await connection.ExecuteScalarAsync<long>(@"INSERT INTO authusers (Email, DisplayName, Mobile, PasswordHash, ClientId, ClientAccessMode, EmployeeId, RecruitmentScopeMode, IsActive, MustChangePassword, AllowMultipleSessions)
+VALUES (@Email, @DisplayName, @Mobile, @PasswordHash, @ClientId, @ClientAccessMode, @EmployeeId, @RecruitmentScopeMode, @IsActive, @MustChangePassword, @AllowMultipleSessions);
+SELECT LAST_INSERT_ID();", new { Email = email, request.DisplayName, Mobile = request.Mobile.Trim(), PasswordHash = HashPassword(request.Password), request.ClientId, request.ClientAccessMode, request.EmployeeId, RecruitmentScopeMode = recruitmentScopeMode, request.IsActive, MustChangePassword = request.MustChangePassword ?? true, AllowMultipleSessions = request.AllowMultipleSessions ?? false }, transaction);
         }
         else
         {
-            await connection.ExecuteAsync(@"UPDATE authusers SET Email=@Email, DisplayName=@DisplayName, Mobile=@Mobile, ClientId=@ClientId, ClientAccessMode=@ClientAccessMode, EmployeeId=@EmployeeId, RecruitmentScopeMode=@RecruitmentScopeMode, IsActive=@IsActive WHERE Id=@Id", new { Id = userId, Email = email, request.DisplayName, Mobile = request.Mobile.Trim(), request.ClientId, request.ClientAccessMode, request.EmployeeId, RecruitmentScopeMode = recruitmentScopeMode, request.IsActive }, transaction);
+            await connection.ExecuteAsync(@"UPDATE authusers SET Email=@Email, DisplayName=@DisplayName, Mobile=@Mobile, ClientId=@ClientId, ClientAccessMode=@ClientAccessMode, EmployeeId=@EmployeeId, RecruitmentScopeMode=@RecruitmentScopeMode, IsActive=@IsActive, AllowMultipleSessions=COALESCE(@AllowMultipleSessions,AllowMultipleSessions) WHERE Id=@Id", new { Id = userId, Email = email, request.DisplayName, Mobile = request.Mobile.Trim(), request.ClientId, request.ClientAccessMode, request.EmployeeId, RecruitmentScopeMode = recruitmentScopeMode, request.IsActive, request.AllowMultipleSessions }, transaction);
+            if (previousUser!.AllowMultipleSessions && request.AllowMultipleSessions == false)
+                await RetainNewestActiveSessionAsync(connection, transaction, userId);
             if (!string.IsNullOrWhiteSpace(request.Password))
                 await connection.ExecuteAsync("UPDATE authusers SET PasswordHash=@PasswordHash, MustChangePassword=@MustChangePassword WHERE Id=@Id", new { Id = userId, PasswordHash = HashPassword(request.Password), MustChangePassword = request.MustChangePassword ?? true }, transaction);
             else if (request.MustChangePassword.HasValue)
@@ -1101,6 +1097,7 @@ LIMIT 5;", new { Id = id }, transaction)).ToList();
     {
         await using var connection = CreateConnection();
         await connection.OpenAsync();
+        await EnsureSessionOwnershipSchemaAsync(connection);
         return await BuildUserAsync(connection, userId);
     }
 
@@ -1459,6 +1456,7 @@ WHERE e.Id=@EmployeeId AND e.ClientId=@ClientId", new { employee.EmployeeId, emp
         public string Email { get; set; } = string.Empty;
         public string PasswordHash { get; set; } = string.Empty;
         public bool IsActive { get; set; }
+        public bool AllowMultipleSessions { get; set; }
     }
 
     private sealed class ClientPasswordSetting

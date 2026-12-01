@@ -5,6 +5,7 @@ import { SearchOutlined } from '@ant-design/icons'
 import type { TableRowSelection } from 'antd/es/table/interface'
 import DataTable, { type Column } from './DataTable'
 import './RecruitmentTalentWorkspace.css'
+import PageFooterPortal from './layout/PageFooterPortal'
 
 export function RecruitmentQuickFilters<K extends string>({ metrics, value, onChange, label }: {
   metrics: { key: K; label: string; count: number; tone: string }[]
@@ -105,7 +106,7 @@ export default function RecruitmentRecordList<T extends { id: string | number }>
             </article>)}
             {loading ? <Spin /> : !visible.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />}
           </div>
-          {visible.length > 10 && <Pagination className="recruitment-record-pagination" current={currentPage} pageSize={10} total={visible.length} showSizeChanger={false} onChange={setPage} />}
+          {visible.length > 10 && <PageFooterPortal><Pagination className="recruitment-record-pagination" current={currentPage} pageSize={10} total={visible.length} showSizeChanger={false} onChange={setPage} /></PageFooterPortal>}
         </>}
       </div>
       {view !== 'Table' && <RecruitmentFilterPanel count={Object.values(values).filter(Boolean).length} onReset={reset}>

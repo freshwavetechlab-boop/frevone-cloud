@@ -1,4 +1,4 @@
-import { apiUrl, getJsonResult } from './apiClient'
+import { apiRequest, apiUrl, getJsonResult } from './apiClient'
 
 export type EngineTrendPoint = { timeUtc: string; loadPercent: number; requests: number; failures: number; averageDurationMs: number }
 export type EngineRuntimeMetric = {
@@ -35,6 +35,37 @@ export const emptyEngineMonitoringSnapshot = (): EngineMonitoringSnapshot => ({
 
 export const getEngineMonitoring = () => getJsonResult('/api/system/engine-monitoring', emptyEngineMonitoringSnapshot(), { loader: false, timeoutMs: 8000 })
 export const engineMonitoringStreamUrl = () => apiUrl('/api/system/engine-monitoring/stream')
+
+// Native EventSource cannot send the tab-owner header. Read the same SSE stream through the authenticated client.
+export async function readEngineMonitoringStream(onSnapshot: (value: EngineMonitoringSnapshot) => void, signal: AbortSignal) {
+  const response = await apiRequest('/api/system/engine-monitoring/stream', {
+    headers: { Accept: 'text/event-stream' }, cache: 'no-store', loader: false, timeoutMs: 15000, signal,
+  })
+  if (!response.ok || !response.body) throw new Error('Monitoring stream is unavailable.')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let pending = ''
+  try {
+    while (!signal.aborted) {
+      const { done, value } = await reader.read()
+      if (done) break
+      pending += decoder.decode(value, { stream: true }).replace(/\r/g, '')
+      let boundary: number
+      while ((boundary = pending.indexOf('\n\n')) >= 0) {
+        const frame = pending.slice(0, boundary)
+        pending = pending.slice(boundary + 2)
+        const lines = frame.split('\n')
+        if (!lines.some(line => line === 'event: snapshot')) continue
+        const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
+        try { onSnapshot(JSON.parse(data) as EngineMonitoringSnapshot) }
+        catch { /* A malformed frame must not interrupt later snapshots. */ }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
 
 export type EngineActivity = {
   id: string; engineCode: string; operation: string; referenceType: string; referenceId: string

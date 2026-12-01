@@ -32,19 +32,19 @@
 .payroll-location-attendance > .ant-space { flex: 0 0 auto; }
 .payroll-location-attendance .app-search-select { max-width: 100%; }
 
-/* Attendance uses the same persistent header and bounded records region as payroll. */
-.hrms-content:has(.payroll-attendance-page) { display: flex; overflow: hidden; scrollbar-gutter: auto; }
-.hrms-content:has(.payroll-attendance-page) > .hrms-page-body,
+/* Attendance rows grow in the page's content scroller. */
 .pay-runs.payroll-attendance-page,
 .payroll-attendance-page > .payroll-location-attendance {
   display: flex !important;
   flex-direction: column;
-  flex: 1;
+  flex: 0 0 auto;
+  height: auto;
+  max-height: none;
   min-height: 0;
   min-width: 0;
 }
-.payroll-attendance-page > .payroll-location-attendance { gap: 8px; padding: 12px; overflow: hidden; }
-.payroll-attendance-page > .manual-attendance { min-height: 0; min-width: 0; overflow: auto; }
+.payroll-attendance-page > .payroll-location-attendance { gap: 8px; padding: 12px; overflow: visible; }
+.payroll-attendance-page > .manual-attendance { min-height: 0; min-width: 0; overflow: visible; }
 .payroll-attendance-page .payroll-location-attendance > :is(.ant-alert, .attendance-review-readiness) { flex: 0 0 auto; }
 .payroll-attendance-page > .attendance-policy-empty { display: flex !important; flex: 1; min-height: 0 !important; }
 .attendance-review-client { display: flex; align-items: center; gap: 8px; min-width: 0; color: #475569; font-size: 12px; }

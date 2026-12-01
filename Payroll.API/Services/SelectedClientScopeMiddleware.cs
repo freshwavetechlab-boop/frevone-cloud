@@ -34,10 +34,11 @@ public sealed class SelectedClientScopeMiddleware(RequestDelegate next)
         if (HttpMethods.IsGet(context.Request.Method) && path.Equals("/api/employees/import-jobs", StringComparison.OrdinalIgnoreCase)
             && !context.Request.Headers.ContainsKey(Header) && !context.Request.Query.Keys.Any(IsClientKey))
         { await next(context); return; }
-        // The bell's live contact reminders are read across the permitted client
-        // list. The handler checks employee-management permission and the query
+        // Live contact/payroll alerts are read across the permitted client
+        // list. Each handler checks its employee read/management permission and the query
         // filters current assigned clients; explicit client context stays scoped.
-        if (HttpMethods.IsGet(context.Request.Method) && path.Equals("/api/employees/email-reminders", StringComparison.OrdinalIgnoreCase)
+        if (HttpMethods.IsGet(context.Request.Method) && (path.Equals("/api/employees/email-reminders", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/employees/payroll-inactivity", StringComparison.OrdinalIgnoreCase))
             && !context.Request.Headers.ContainsKey(Header) && !context.Request.Query.Keys.Any(IsClientKey))
         { await next(context); return; }
         // Incoming mail notices resolve existing record contexts and reapply

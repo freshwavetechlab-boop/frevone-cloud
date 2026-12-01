@@ -1,5 +1,6 @@
 import { clientChoice, clientSelectProps } from '../components/ClientOption'
-import { useEffect, useRef, useState } from 'react'
+import { usePayrollAgenticPage } from '../components/agentic/PayrollAgenticBridge'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { Dispatch, FormEvent, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
@@ -20,6 +21,7 @@ import { LegacyPayslipSample, SavedPayslipDesignSample } from '../components/Pay
 import PayslipTemplateCopyDialog from '../components/PayslipTemplateCopyDialog'
 import PayrollSimulation from '../components/PayrollSimulation'
 import { PageHeaderPortal } from '../components/layout/AppPageHeader'
+import PageFooterPortal from '../components/layout/PageFooterPortal'
 import { salaryTemplateClientIds } from '../utils/salaryTemplateContext'
 import './PayslipSetup.css'
 import SearchSelect from '../components/SearchSelect'
@@ -192,6 +194,7 @@ const workWeekPayload = (config: WorkWeekConfig) => {
 }
 
 export default function SettingsPage({ tab, onMessage }: { tab: SettingsTab; onMessage: (message: string) => void }) {
+  const settingsFormId = useId()
   const session = useAuthSession()
   const [searchParams] = useSearchParams()
   const requestedPayslipClientId = Number(searchParams.get('clientId')) || 0
@@ -206,6 +209,7 @@ export default function SettingsPage({ tab, onMessage }: { tab: SettingsTab; onM
   const [employees, setEmployees] = useState<SettingsEmployeeReference[]>([]), [attendanceGroups, setAttendanceGroups] = useState<AttendanceGroup[]>([])
   const [employeeReferencesLoaded, setEmployeeReferencesLoaded] = useState(false)
   const [component, setComponent] = useState(component0), [structure, setStructure] = useState(structure0), [payslip, setPayslip] = useState(() => newExcelPayslipDraft()), [componentTab, setComponentTab] = useState<ComponentCategory>('Earning')
+  usePayrollAgenticPage({ enabled: tab !== 'Salary Templates', clientId: payslipFixedClientId || Number(structure.clientId) || requestedPayslipClientId, task: tab === 'Salary Components' ? 'components' : tab === 'Work Locations' ? 'work-locations' : 'templates', refresh: () => { void load() } })
   const [billingEnabled, setBillingEnabled] = useState(false), [billingRows, setBillingRows] = useState<ClientBillingConfiguration[]>([]), [billingRow, setBillingRow] = useState<ClientBillingConfiguration>(billing0), [billingDrawerOpen, setBillingDrawerOpen] = useState(false)
   const [billingAdvancedEnabled, setBillingAdvancedEnabled] = useState(false), [billingAdvancedHeaders, setBillingAdvancedHeaders] = useState<ClientBillingCostRuleHeader[]>([]), [billingAdvancedLines, setBillingAdvancedLines] = useState<ClientBillingCostRuleLine[]>([]), [billingAdvancedLine, setBillingAdvancedLine] = useState<ClientBillingCostRuleLine>(billingAdvancedLine0), [billingAdvancedLineDrawerOpen, setBillingAdvancedLineDrawerOpen] = useState(false)
   const [billingGuideOpen, setBillingGuideOpen] = useState(false)
@@ -1063,7 +1067,7 @@ export default function SettingsPage({ tab, onMessage }: { tab: SettingsTab; onM
   if (!managesOwnData && loadGroup !== 'Payslip Templates' && loadedScope !== dataScope) return loadError
     ? <Alert type="error" message={loadError} action={<Button onClick={() => void load()}>Retry</Button>} />
     : <div role="status">Loading settings…</div>
-  return <form className={pfPolicyTab ? 'pf-policy-settings-page' : undefined} onSubmit={event => { if (managesOwnData || pfPolicyTab || tab === 'Salary Templates' || tab === 'Payslip Templates' && payslip.theme === excelPayslipTheme) event.preventDefault(); else void saveAll(event) }}>
+  return <form id={settingsFormId} className={pfPolicyTab ? 'pf-policy-settings-page' : undefined} onSubmit={event => { if (managesOwnData || pfPolicyTab || tab === 'Salary Templates' || tab === 'Payslip Templates' && payslip.theme === excelPayslipTheme) event.preventDefault(); else void saveAll(event) }}>
     {tab === 'Organization' && <AntCard size="small" className="settings-panel organization-settings-page" aria-label="Organization configuration"><PageTabs items={organizationTabs} value={organizationTab} onChange={setOrganizationTab} label="Organization sections" />{renderOrganizationBody()}</AntCard>}
     {tab === 'Clients' && <>
       <AntCard size="small" className="settings-panel settings-table-panel" aria-label="Client master">
@@ -1121,7 +1125,7 @@ export default function SettingsPage({ tab, onMessage }: { tab: SettingsTab; onM
     {tab === 'Scheduled Jobs' && <ScheduledJobsManager />}
     {tab === 'Attachments' && <AttachmentSettings />}
     {tab === 'Salary Components' && <Card t="Salary components"><PageTabs items={componentTabs} value={componentTab} onChange={item => { setComponentTab(item); setComponent(normalizeComponentForUi({ ...component0, category: item })); setComponentEditor(null) }} label="Salary component categories" getLabel={item => `${item}s`} /><div className="component-table-head"><div><b>{componentTab}s</b><span>Maintain salary component formulas, flags, and payroll order.</span></div><Space className="settings-master-actions" size={8} wrap><Button className="settings-toolbar-secondary" icon={<DownloadOutlined />} onClick={downloadSalaryComponentTemplate}>Template</Button><label className={`settings-upload-action ${!componentTemplateDownloaded ? 'disabled' : ''}`} title={componentTemplateDownloaded ? 'Upload Excel or CSV' : 'Download template first'}><input type="file" disabled={!componentTemplateDownloaded} accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={event => { void uploadSalaryComponents(event.target.files?.[0] ?? null); event.currentTarget.value = '' }} /><UploadOutlined />Bulk upload</label><Button type="primary" icon={<PlusOutlined />} disabled={componentSaving} onClick={() => openNewComponent(componentTab)}>Add {componentTab}</Button></Space></div><DataTable rows={componentRows} actions={row => <span className="row-actions"><button type="button" onClick={() => editComponent(row)}>Edit</button><button type="button" className="danger" disabled={componentSaving} onClick={() => void deleteComponent(row)}>Delete</button></span>} emptyText={`No ${componentTab.toLowerCase()} components configured yet.`} exportFileName={`salary-${componentTab.toLowerCase()}-components`} columns={[{ key: 'code', label: 'Code' }, { key: 'name', label: 'Name' }, { key: 'componentType', label: 'Type' }, { key: 'componentRole', label: 'Role' }, { key: 'statutoryType', label: 'Statutory', render: item => item.statutoryType && item.statutoryType !== 'None' ? item.statutoryType : '-' }, { key: 'calculationType', label: 'Calculation' }, { key: 'payType', label: 'Pay Type' }, { key: 'priority', label: 'Priority' }, { key: 'locked', label: 'Lock', render: item => componentUsed(item.id, setup) ? 'Locked' : 'Open' }, { key: 'active', label: 'Status', render: item => item.active ? 'Active' : 'Inactive' }]} /></Card>}
-    {tab === 'Salary Templates' && <SalaryTemplateDesigner fixedClientId={clientScopedAdmin ? Number(session?.user.clientId || 0) : undefined} initialClientId={Number(searchParams.get('clientId')) || undefined} clients={clients} employees={employees} employeesLoaded={employeeReferencesLoaded} locations={locations} canCreateComponentMasters={canCreateSharedSalaryMaster} onCreateComponent={canCreateSharedSalaryMaster ? openNewComponent : undefined} onOpenLocationSalaryRules={(id, componentIds, templateLines, templateId) => openLocationRules(id, undefined, componentIds, templateLines, templateId)} components={setup.salaryComponents} structure={structure} setStructure={setStructure} templates={salaryTemplatesForVisibleClients(setup.salaryStructures, activeClientIds)} onTemplateDeleted={id => {
+    {tab === 'Salary Templates' && <SalaryTemplateDesigner onRefreshReferences={() => void load()} fixedClientId={clientScopedAdmin ? Number(session?.user.clientId || 0) : undefined} initialClientId={Number(searchParams.get('clientId')) || undefined} clients={clients} employees={employees} employeesLoaded={employeeReferencesLoaded} locations={locations} canCreateComponentMasters={canCreateSharedSalaryMaster} onCreateComponent={canCreateSharedSalaryMaster ? openNewComponent : undefined} onOpenLocationSalaryRules={(id, componentIds, templateLines, templateId) => openLocationRules(id, undefined, componentIds, templateLines, templateId)} components={setup.salaryComponents} structure={structure} setStructure={setStructure} templates={salaryTemplatesForVisibleClients(setup.salaryStructures, activeClientIds)} onTemplateDeleted={id => {
       setSetup(current => ({ ...current, salaryStructures: current.salaryStructures.filter(item => item.id !== id) }))
       notify('Salary template deleted.')
     }} saveTemplate={saveStructure} saving={templateSaving} templateDownloaded={salaryTemplateDownloaded} onDownloadTemplate={downloadSalaryTemplateTemplate} onUploadTemplate={uploadSalaryTemplates} />}
@@ -1164,7 +1168,7 @@ export default function SettingsPage({ tab, onMessage }: { tab: SettingsTab; onM
       </Modal>}
       <PayslipTemplateCopyDialog open={!!payslipCopyDialog} initialSourceId={payslipCopyDialog?.sourceId} templates={setup.payslipTemplates.filter(item => !item.clientId || activeClientIds.has(refId(item.clientId)))} clients={clients} targetClientIds={[...payslipReadyClientIds]} targetClientId={payslipClientId} fixedTargetClientId={payslipFixedClientId || undefined} onClose={() => setPayslipCopyDialog(null)} onUse={(draft, seed) => { setPayslip(draft); setPayslipCopySeed(seed); setPayslipDesignRevision(current => current + 1); setPayslipCopyDialog(null); notify('Independent payslip draft created. Review it and save, or edit it first.') }} />
     </AntCard>}
-    {!pfPolicyTab && !['Clients', 'Client Billing Configuration', 'Travel & Expense Policies', 'Notifications', 'AI Integration', 'Attendance API Integrator', 'Scheduled Jobs', 'Attachments', 'Salary Components', 'Salary Templates', 'Payslip Templates', 'Work Locations', 'Dropdown Masters', 'ESS Settings'].includes(tab) && <div className="actions"><p>Structures are client-wise. Components are global.</p><button disabled={saving}>{saving ? 'Saving...' : 'Save settings'}</button></div>}
+    {!pfPolicyTab && !['Clients', 'Client Billing Configuration', 'Travel & Expense Policies', 'Notifications', 'AI Integration', 'Attendance API Integrator', 'Scheduled Jobs', 'Attachments', 'Salary Components', 'Salary Templates', 'Payslip Templates', 'Work Locations', 'Dropdown Masters', 'ESS Settings'].includes(tab) && <PageFooterPortal><div className="actions"><p>Structures are client-wise. Components are global.</p><button form={settingsFormId} disabled={saving}>{saving ? 'Saving...' : 'Save settings'}</button></div></PageFooterPortal>}
     <BulkUploadProgressModal open={clientUpload.open} title="Client bulk upload" state={clientUpload.state} percent={clientUpload.percent} summary={clientUpload.summary} onClose={() => setClientUpload(current => ({ ...current, open: false }))} />
     <BulkUploadProgressModal open={locationUpload.open} title="Work-location bulk upload" state={locationUpload.state} percent={locationUpload.percent} summary={locationUpload.summary} onClose={() => setLocationUpload(current => ({ ...current, open: false }))} />
     <BulkUploadProgressModal open={dropUpload.open} title="Dropdown master bulk upload" state={dropUpload.state} percent={dropUpload.percent} summary={dropUpload.summary} onClose={() => setDropUpload(current => ({ ...current, open: false }))} />

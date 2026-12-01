@@ -16,6 +16,8 @@ export type InlineJournalAnswer = {
 export type InlineJournalOperation = {
   kind: 'operation'; key: string; label: string; inputKey?: string
   status: 'running' | 'uncertain' | 'confirmed'; result?: PackedJournalValue
+  /** A native result exists only in this tab; never substitute a truncated result after reload. */
+  volatileResult?: boolean; readOnly?: boolean
 }
 export type InlineJournal = InlineJournalIdentity & {
   version: 1; status: 'active' | 'paused' | 'completed'; updatedAt: string
@@ -23,10 +25,13 @@ export type InlineJournal = InlineJournalIdentity & {
   drafts?: Record<string, PackedJournalValue>
   pendingQuestion?: { key: string; title: string; kind: InlineQuestion['kind']; value?: PackedJournalValue }
 }
-type JournalStorage = Pick<Storage, 'getItem' | 'setItem'>
-type Saved = { ok: boolean; error?: string }
-type Loaded = Saved & { journal?: InlineJournal }
-const kinds = new Set(['text', 'number', 'choice', 'multi', 'file', 'date', 'datetime', 'review'])
+export type JournalStorage = Pick<Storage, 'getItem' | 'setItem'>
+export type InlinePersistenceStatus = { persistence: 'browser' | 'recovery' | 'memory'; error?: string }
+export type SavedInlineJournal = { ok: boolean; error?: string }
+export type LoadedInlineJournal = SavedInlineJournal & { journal?: InlineJournal }
+type Saved = SavedInlineJournal
+type Loaded = LoadedInlineJournal
+const kinds = new Set(['text', 'number', 'choice', 'multi', 'file', 'date', 'datetime', 'month', 'time', 'formula', 'review'])
 const MAX_LENGTH = 4_000_000, MAX_ENTRIES = 10_000, MAX_DEPTH = 40, MAX_NODES = 100_000
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const own = (value: object, name: string) => Object.prototype.hasOwnProperty.call(value, name)
@@ -108,7 +113,8 @@ export function unpackJournalValue<T = unknown>(input: PackedJournalValue): { va
 export function questionKey(question: InlineQuestion): string {
   const packed = packJournalValue([question.kind, question.title, question.required !== false, question.min, question.max, question.precision,
     question.maxLength, question.accept, question.multiple, question.maxBytes,
-    ...(question.kind === 'review' ? [question.rows || [], question.choices || []] : [])]).value
+    ...(question.kind === 'formula' ? [question.formulaContext?.values.map(row => [row.token, row.componentId]), question.formulaContext?.includedComponentIds, question.formulaContext?.excludeComponentId, ...(question.formulaContext?.nonNegative ? ['non-negative amount'] : [])] : []),
+    ...(question.kind === 'review' ? [question.rows || [], question.choices || [], ...(question.document ? [question.document] : []), ...(question.htmlPreview ? [question.htmlPreview] : [])] : [])]).value
   const input = JSON.stringify(packed, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) : value)
   let first = 0x811c9dc5, second = 0x9e3779b9
@@ -116,7 +122,7 @@ export function questionKey(question: InlineQuestion): string {
   return `q:${(first >>> 0).toString(16)}:${(second >>> 0).toString(16)}`
 }
 
-function validateJournal(input: unknown): asserts input is InlineJournal {
+export function validateInlineJournal(input: unknown): asserts input is InlineJournal {
   const record = input as Record<string, unknown> | null
   if (!validIdentity(input) || !record || record.version !== 1) throw new Error('This guided-task journal version or identity is not supported. The saved record has been kept.')
   if (!['active', 'paused', 'completed'].includes(String(record.status)) || typeof record.updatedAt !== 'string' || !Number.isFinite(Date.parse(record.updatedAt))) throw new Error('The guided-task journal status is invalid.')
@@ -130,6 +136,8 @@ function validateJournal(input: unknown): asserts input is InlineJournal {
       unpackJournalValue(entry.value as PackedJournalValue)
     } else if (entry.kind === 'operation') {
       if (!text(entry.label, 10000) || !['running', 'uncertain', 'confirmed'].includes(String(entry.status)) || entry.inputKey !== undefined && !text(entry.inputKey, 10000)) throw new Error('A saved guided-task operation is invalid.')
+      if (entry.volatileResult !== undefined && typeof entry.volatileResult !== 'boolean'
+        || entry.readOnly !== undefined && typeof entry.readOnly !== 'boolean') throw new Error('A saved guided-task receipt marker is invalid.')
       // Confirmed void results use an explicit packed undefined marker, never an absent receipt.
       if (entry.status === 'confirmed' && !own(entry, 'result')) throw new Error('A confirmed operation is missing its saved result.')
       if (own(entry, 'result')) unpackJournalValue(entry.result as PackedJournalValue)
@@ -154,7 +162,7 @@ export function loadInlineJournal(storage: JournalStorage, identity: InlineJourn
     if (raw === null) return { ok: true }
     if (raw.length > MAX_LENGTH) return { ok: false, error: 'This saved guided task is too large to restore safely. It has been kept for review.' }
     const value: unknown = JSON.parse(raw)
-    validateJournal(value)
+    validateInlineJournal(value)
     if (JSON.stringify(identityTuple(value)) !== JSON.stringify(identityTuple(identity))) return { ok: false, error: 'This saved task belongs to another user, client, conversation or task. It was not restored.' }
     // A refresh while a mutation was running is uncertain, never a fresh retry.
     return { ok: true, journal: { ...value, entries: value.entries.map(entry => entry.kind === 'operation' && entry.status === 'running' ? { ...entry, status: 'uncertain' } : entry) } }
@@ -162,7 +170,7 @@ export function loadInlineJournal(storage: JournalStorage, identity: InlineJourn
 }
 export function saveInlineJournal(storage: JournalStorage, journal: InlineJournal): Saved {
   try {
-    validateJournal(journal)
+    validateInlineJournal(journal)
     const raw = JSON.stringify({ ...journal, updatedAt: new Date().toISOString() })
     if (raw.length > MAX_LENGTH) return { ok: false, error: 'This guided task exceeds browser storage capacity. The previous saved journal remains available; do not repeat an unconfirmed action.' }
     storage.setItem(inlineJournalStorageKey(journal), raw)
@@ -170,5 +178,39 @@ export function saveInlineJournal(storage: JournalStorage, journal: InlineJourna
   } catch (problem) {
     const detail = problem instanceof Error ? problem.message : 'Browser storage is unavailable.'
     return { ok: false, error: `The guided task could not be retained: ${detail} Earlier saved data was not deleted. Check any unconfirmed action before continuing.` }
+  }
+}
+
+/** Lossless snapshot compaction: a pending edit already exists under its exact draft key. */
+export function inlineJournalSnapshot(journal: InlineJournal, updatedAt = new Date().toISOString()): string {
+  validateInlineJournal(journal)
+  const snapshot = { ...journal, updatedAt } as InlineJournal & { pendingValueFromDraft?: true }
+  const pending = snapshot.pendingQuestion
+  if (pending && own(pending, 'value') && journal.drafts && own(journal.drafts, pending.key)
+    && JSON.stringify(pending.value) === JSON.stringify(journal.drafts[pending.key])) {
+    snapshot.pendingQuestion = { ...pending }; delete snapshot.pendingQuestion.value
+    snapshot.pendingValueFromDraft = true
+  }
+  return JSON.stringify(snapshot)
+}
+
+export function restoreInlineJournalSnapshot(raw: string, identity: InlineJournalIdentity, maximum = MAX_LENGTH): LoadedInlineJournal {
+  try {
+    if (raw.length > maximum) return { ok: false, error: 'This saved guided task is too large to restore safely. It has been kept for review.' }
+    const value: unknown = JSON.parse(raw)
+    validateInlineJournal(value)
+    if (JSON.stringify(identityTuple(value)) !== JSON.stringify(identityTuple(identity)))
+      return { ok: false, error: 'This saved task belongs to another user, client, conversation or task. It was not restored.' }
+    const snapshot = value as InlineJournal & { pendingValueFromDraft?: true }
+    if (snapshot.pendingValueFromDraft) {
+      if (!snapshot.pendingQuestion || !snapshot.drafts || !own(snapshot.drafts, snapshot.pendingQuestion.key))
+        return { ok: false, error: 'A retained pending edit is incomplete. The existing journal has been kept for review.' }
+      snapshot.pendingQuestion = { ...snapshot.pendingQuestion, value: snapshot.drafts[snapshot.pendingQuestion.key] }
+      delete snapshot.pendingValueFromDraft
+    }
+    return { ok: true, journal: { ...snapshot, entries: snapshot.entries.map(entry => entry.kind === 'operation' && entry.status === 'running'
+      ? { ...entry, status: 'uncertain' } : entry) } }
+  } catch (problem) {
+    return { ok: false, error: problem instanceof Error ? problem.message : 'The saved guided task could not be restored. It has been kept for review.' }
   }
 }

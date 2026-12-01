@@ -1544,8 +1544,7 @@ ORDER BY s.EnteredAtUtc", new { PositionId = positionId, assignment.PipelineVers
         await RecruitmentTalentRepository.ApplyBoardEligibilityAsync(db, cards.Select(x => x.Card).ToList());
         foreach (var card in cards) { card.ClientId = position.ClientId; card.WorkLocationId = position.WorkLocationId; card.WorkLocationName = position.WorkLocationName; }
         foreach (var lane in board.Lanes)
-            lane.Applications = cards.Where(x => x.StageId == lane.StageId
-                && RecruitmentEligibility.CanEnterPipeline(x.Card.EligibilityStatus, x.Card.AtsScore, x.Card.AtsShortlistThreshold)).Select(x => x.Card).ToList();
+            lane.Applications = cards.Where(x => x.StageId == lane.StageId).Select(x => x.Card).ToList();
         await ApplyBoardStageAccessAsync(db, board, user);
         return board;
     }
@@ -1842,7 +1841,7 @@ WHERE stageInstance.Status IN ('Active','Paused')
 ORDER BY stageInstance.EnteredAtUtc",
             parameters)).ToList();
         await RecruitmentTalentRepository.ApplyBoardEligibilityAsync(db, candidateCards.Cast<RecruitmentPipelineBoardCard>().ToList());
-        foreach (var candidate in candidateCards.Where(x => RecruitmentEligibility.CanEnterPipeline(x.EligibilityStatus, x.AtsScore, x.AtsShortlistThreshold)))
+        foreach (var candidate in candidateCards)
         {
             var lane = workspace.Lanes.FirstOrDefault(row => row.PipelineVersionId == candidate.PipelineVersionId && row.StageId == candidate.StageId);
             if (lane is not null) lane.Applications.Add(candidate);

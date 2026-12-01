@@ -45,7 +45,7 @@ public partial class AuthRepository
             ? normalized : string.Empty;
     }
 
-    private static async Task<AuthUserRecord?> FindEmployeePhoneLoginAsync(MySqlConnection connection, string? loginId)
+    private static async Task<AuthUserRecord?> FindEmployeePhoneLoginAsync(MySqlConnection connection, string? loginId, MySqlTransaction? transaction = null)
     {
         var phone = NormalizeEmployeeLoginPhone(loginId);
         if (phone.Length == 0) return null;
@@ -55,7 +55,7 @@ public partial class AuthRepository
         if (!await connection.ExecuteScalarAsync<bool>(@"
 SELECT EXISTS(SELECT 1 FROM ResourceStates r
 JOIN ess_client_settings s ON r.ResourceId=CAST(s.ClientId AS CHAR) AND s.IsActive=TRUE
-WHERE r.ResourceType='EmployeePhoneLogin' AND r.CurrentState='Enabled')"))
+WHERE r.ResourceType='EmployeePhoneLogin' AND r.CurrentState='Enabled')", transaction: transaction))
             return null;
 
         var owners = (await connection.QueryAsync<EmployeePhoneLoginOwner>(@"
@@ -70,7 +70,7 @@ LEFT JOIN employeepersonaldetails p ON p.EmployeeId=e.Id
 LEFT JOIN ess_client_settings clientSetting ON clientSetting.ClientId=e.ClientId
 LEFT JOIN ResourceStates phonePolicy ON phonePolicy.ResourceType='EmployeePhoneLogin'
      AND phonePolicy.ResourceId=CAST(e.ClientId AS CHAR)
-WHERE e.IsActive=TRUE"))
+WHERE e.IsActive=TRUE", transaction: transaction))
             .Where(owner => NormalizeEmployeeLoginPhone(owner.Mobile) == phone)
             .ToList();
 
@@ -82,10 +82,10 @@ WHERE e.IsActive=TRUE"))
 
         var accountIds = (await connection.QueryAsync<int>(@"
 SELECT Id FROM authusers WHERE EmployeeId=@EmployeeId AND ClientId=@ClientId AND IsActive=TRUE",
-            new { owner.EmployeeId, owner.ClientId })).ToList();
+            new { owner.EmployeeId, owner.ClientId }, transaction)).ToList();
         if (accountIds.Count != 1) return null;
         return await connection.QueryFirstOrDefaultAsync<AuthUserRecord>(
-            "SELECT * FROM authusers WHERE Id=@Id AND IsActive=TRUE", new { Id = accountIds[0] });
+            "SELECT * FROM authusers WHERE Id=@Id AND IsActive=TRUE", new { Id = accountIds[0] }, transaction);
     }
 
     private sealed class EmployeePhoneLoginOwner

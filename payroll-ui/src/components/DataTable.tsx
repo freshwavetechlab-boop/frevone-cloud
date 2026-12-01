@@ -6,6 +6,7 @@ import type { MenuProps } from 'antd'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { downloadXlsx } from '../utils/xlsx'
+import PageFooterPortal from './layout/PageFooterPortal'
 
 export type Column<T> = {
   key: keyof T | string
@@ -97,8 +98,9 @@ export default function DataTable<T extends object>(props: DataTableProps<T>) {
   const [columnFilters, setColumnFilters] = useState<Record<string, FilterValue | null>>({})
   const [exportFormat, setExportFormat] = useState<ExportFormat>('excel')
   const [cardPage, setCardPage] = useState(1)
-  const pageSizeOptions = props.pageSizeOptions ?? [10, 25, 50, 100]
+  const pageSizeOptions = props.pageSizeOptions ?? [25, 50, 100]
   const [tablePageSize, setTablePageSize] = useState(pageSizeOptions[0])
+  const [tablePage, setTablePage] = useState(1)
   const actionsWidth = props.actionsWidth ?? 170
   const selectionWidth = props.rowSelection ? columnWidthInPixels(props.rowSelection.columnWidth, 32) : 0
   const tableScrollX = Math.ceil(Math.max(640, columns.reduce((total, column) => total + resolvedColumnWidth(column), selectionWidth) + (actions || onEdit ? actionsWidth : 0)))
@@ -149,8 +151,8 @@ export default function DataTable<T extends object>(props: DataTableProps<T>) {
   const tableBodyHeight = props.scrollY ?? Math.max(rowHeight * Math.max(1, tablePageSize), 360)
   const tableStyle = { '--data-table-body-min-height': typeof tableBodyHeight === 'number' ? `${tableBodyHeight}px` : String(tableBodyHeight) } as CSSProperties
   const tableVerticalScroll = props.fillHeight || props.scrollY !== undefined ? tableBodyHeight : undefined
-  const pagination: TablePaginationConfig = { pageSize: tablePageSize, pageSizeOptions: pageSizeOptions.map(String), showSizeChanger: true, showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}` }
-  const clear = () => { setQuery(''); setDirtyTable(false); setVisibleTableState(null); setColumnFilters({}); setTableKey(value => value + 1) }
+  const pagination: TablePaginationConfig = { current: Math.min(tablePage, Math.max(1, Math.ceil(visibleRows.length / tablePageSize))), pageSize: tablePageSize, pageSizeOptions: pageSizeOptions.map(String), showSizeChanger: true, showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}` }
+  const clear = () => { setQuery(''); setTablePage(1); setDirtyTable(false); setVisibleTableState(null); setColumnFilters({}); setTableKey(value => value + 1) }
   const exportValueOf = (row: T, column: Column<T>) => {
     if (column.exportValue) return column.exportValue(row)
     const value = valueOf(row, column)
@@ -246,7 +248,7 @@ export default function DataTable<T extends object>(props: DataTableProps<T>) {
         </article>)}
         {!data.length && <Empty description={emptyText} />}
       </div>
-      {data.length > 10 && <Pagination current={Math.min(cardPage, Math.ceil(data.length / 10))} pageSize={10} total={data.length} showSizeChanger={false} onChange={setCardPage} />}
+      {data.length > 10 && (props.fillHeight ? <PageFooterPortal><div className="workspace-table-footer"><Pagination current={Math.min(cardPage, Math.ceil(data.length / 10))} pageSize={10} total={data.length} showSizeChanger={false} onChange={setCardPage} /></div></PageFooterPortal> : <Pagination current={Math.min(cardPage, Math.ceil(data.length / 10))} pageSize={10} total={data.length} showSizeChanger={false} onChange={setCardPage} />)}
     </> : <Table<T>
       key={tableKey}
       size="middle"
@@ -260,11 +262,12 @@ export default function DataTable<T extends object>(props: DataTableProps<T>) {
       }}
       rowClassName={row => rowClassName?.(row) ?? ''}
       locale={{ emptyText }}
-      pagination={pagination}
+      pagination={props.fillHeight ? { ...pagination, position: [] } : pagination}
       rowSelection={props.rowSelection ? { preserveSelectedRowKeys: true, ...props.rowSelection, selectedRowKeys: props.rowSelection.selectedRowKeys?.map(String) } : undefined}
       tableLayout="fixed"
       scroll={tableVerticalScroll === undefined ? { x: tableScrollX } : { x: tableScrollX, y: tableVerticalScroll }}
       onChange={(paginationState, filters, ___, extra) => {
+        if (paginationState.current) setTablePage(paginationState.current)
         if (paginationState.pageSize && paginationState.pageSize !== tablePageSize) setTablePageSize(paginationState.pageSize)
         setDirtyTable(true)
         setVisibleTableState({ source: data, rows: extra.currentDataSource as T[] })
@@ -272,5 +275,6 @@ export default function DataTable<T extends object>(props: DataTableProps<T>) {
         props.onVisibleRowsChange?.(extra.currentDataSource as T[])
       }}
     />}
+    {props.fillHeight && props.view !== 'Cards' && <PageFooterPortal><div className="workspace-table-footer"><Pagination {...pagination} total={visibleRows.length} onChange={(next, size) => { setTablePage(next); setTablePageSize(size); setDirtyTable(true) }} /></div></PageFooterPortal>}
   </div>
 }

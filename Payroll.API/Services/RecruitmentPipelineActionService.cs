@@ -24,7 +24,8 @@ public sealed class RecruitmentPipelineActionService(
         string triggerEvent,
         AuthUser user,
         long? stageInstanceId = null,
-        string executionKey = "")
+        string executionKey = "",
+        bool suppressNotifications = false)
     {
         var trigger = NormalizeTrigger(triggerEvent);
         var result = new RecruitmentStageActionExecutionResult
@@ -89,7 +90,9 @@ WHERE Id=@Id AND Status IN ('Pending','Failed')", new { Id = executionId });
 
             try
             {
-                await ExecuteOneAsync(db, executionId, action, context, user);
+                if (suppressNotifications && action.ActionCode.Equals("SEND_NOTIFICATION", StringComparison.OrdinalIgnoreCase))
+                    await db.ExecuteAsync("UPDATE recruitment_stage_action_executions SET Status='Completed',ErrorMessage='Manual offer delivery selected; no email queued.',CompletedAtUtc=UTC_TIMESTAMP(6) WHERE Id=@Id", new { Id = executionId });
+                else await ExecuteOneAsync(db, executionId, action, context, user);
             }
             catch (Exception exception)
             {
@@ -111,8 +114,8 @@ SET Status='Failed',ErrorMessage=@Error,CompletedAtUtc=UTC_TIMESTAMP(6) WHERE Id
             var (qualified, _) = await pipelines.AdvanceQualifiedProfileAsync(applicationId, user);
             if (qualified?.Status == "Applied")
             {
-                await ExecuteAsync(applicationId, "OnExit", user, context.StageInstanceId);
-                await ExecuteAsync(applicationId, "OnEntry", user);
+                await ExecuteAsync(applicationId, "OnExit", user, context.StageInstanceId, suppressNotifications: suppressNotifications);
+                await ExecuteAsync(applicationId, "OnEntry", user, suppressNotifications: suppressNotifications);
                 await hiringCases.AdvanceHiringCaseForCandidateMilestoneAsync(applicationId, "ProfilesSelected", user);
             }
         }

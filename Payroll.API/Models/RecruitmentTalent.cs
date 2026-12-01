@@ -151,6 +151,7 @@ public class RecruitmentResumeParsedSkill
 
 public class RecruitmentCandidateApplication
 {
+    public long? PipelineInstanceId { get; set; }
     public bool InterviewSettingsMissing { get; set; }
     public bool CanMoveToGlobalTalentPool { get; set; }
     public bool IsInterviewReady { get; set; }

@@ -166,7 +166,7 @@ public sealed class RecruitmentRequestDocumentParsingService(
             SetAi("benefits", CompactList(string.Join("; ", ai.Benefits)), value => draft.Benefits = value, requireExact: true);
             SetAi("businessJustification", ai.BusinessJustification, value => draft.BusinessJustification = value, requireExact: true);
             SetAi("reasonForHiring", ai.HiringNotes, value => draft.ReasonForHiring = value, requireExact: true);
-            if (ai.NumberOfOpenings is > 0 and <= 999)
+            if (!openings.HasValue && ai.NumberOfOpenings is > 0 and <= 999)
             {
                 SetAiValue("numberOfOpenings", () => draft.NumberOfOpenings = ai.NumberOfOpenings.Value, requireExact: true);
             }
@@ -480,10 +480,13 @@ public sealed class RecruitmentRequestDocumentParsingService(
         return Regex.IsMatch(text, @"\bUIDAI\b|Unique Identification Authority of India", RegexOptions.IgnoreCase) ? "UIDAI" : "";
     }
 
-    private static int? NumberOfOpenings(string text)
+    internal static int? NumberOfOpenings(string text)
     {
         foreach (var pattern in new[]
         {
+            @"(?im)^[\t ]*(?:openings?|vacancies|positions?)(?:[\t ]*/[\t ]*(?:employment(?:[\t ]+type)?|work[\t ]+type))?(?:\s*[:=|–-]\s*|\s+)(?<n>\d{1,3})\b",
+            @"(?im)^\s*(?:openings?|vacancies|positions?)\s*(?::|=|\||[-–])\s*(?<n>\d{1,3})\b",
+            @"(?im)(?:number|no\.?|total)\s+(?:of\s+)?(?:positions?|vacancies|openings?)\s*[:\-]?\s*(?<n>\d{1,3})\b",
             @"(?im)(?:number|no\.?|total)\s+of\s+(?:positions?|vacancies|openings?)\s*[:\-]?\s*(?<n>\d{1,3})",
             @"(?im)\b(?<n>\d{1,3})\s*(?:positions?|vacancies|openings?)\b"
         })

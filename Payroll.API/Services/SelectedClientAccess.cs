@@ -15,7 +15,8 @@ public static class SelectedClientAccess
         Id=user.Id, Email=user.Email, DisplayName=user.DisplayName, Mobile=user.Mobile, ClientId=clientId,
         EmployeeId=user.EmployeeId, ClientAccessMode=user.ClientAccessMode, AssignedClientIds=[..user.AssignedClientIds],
         RecruitmentScopeMode=user.RecruitmentScopeMode, RecruitmentLocationIds=[..user.RecruitmentLocationIds],
-        IsActive=user.IsActive, MustChangePassword=user.MustChangePassword, Roles=[..user.Roles], Permissions=[..user.Permissions], HiddenNavigationIds=[..user.HiddenNavigationIds],
+        IsActive=user.IsActive, MustChangePassword=user.MustChangePassword, AllowMultipleSessions=user.AllowMultipleSessions,
+        Roles=[..user.Roles], Permissions=[..user.Permissions], HiddenNavigationIds=[..user.HiddenNavigationIds],
         DashboardAccess=[..user.DashboardAccess], DefaultDashboardCode=user.DefaultDashboardCode
     };
     public static bool IsExcelWorkspace(PathString path) => path.StartsWithSegments("/api/excel-payslips")

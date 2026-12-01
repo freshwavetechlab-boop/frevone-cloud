@@ -32,7 +32,7 @@ export default function EmployeeResignationAction({ clientId, employees, disable
     setError(''); setDate(''); setDates({}); setMonths({}); setDefaults({}); setReason('Employment ended; reviewed client roster.'); setLoadingDates(true)
     const loadDefaults = async () => {
     try {
-      const response = await postJson('/api/employees/resignation-defaults', { clientId, employeeIds: selected.map(row => row.id) }, [] as ResignationDefault[], { toast: false, loader: false })
+      const response = await postJson('/api/employees/resignation-defaults', { clientId, employeeIds: selected.map(row => row.id) }, [] as ResignationDefault[], { toast: false, loader: false, headers: { 'X-Client-Id': String(clientId) } })
       if (version !== generation.current) return
       if (!response.ok) { setError(response.error || 'Enter reviewed last working dates; payroll defaults could not be loaded.'); return }
       const values = Object.fromEntries(response.data.map(row => [row.employeeId, row.defaultSource === 'PaidPolicyCycle' ? row.lastWorkingDate || '' : '']))
@@ -53,7 +53,7 @@ export default function EmployeeResignationAction({ clientId, employees, disable
     saveInFlight.current = true
     setBusy(true); setError('')
     try {
-      const response = await postJson(rosterPreviewToken ? '/api/employees/roster-reconciliation/resign' : '/api/employees/mark-resigned', { clientId, employeeIds: employees.map(row => row.id), lastWorkingDate, lastWorkingDates: dates, reason, ...(rosterPreviewToken ? { previewToken: rosterPreviewToken } : {}) }, null, { toast: false })
+      const response = await postJson(rosterPreviewToken ? '/api/employees/roster-reconciliation/resign' : '/api/employees/mark-resigned', { clientId, employeeIds: employees.map(row => row.id), lastWorkingDate, lastWorkingDates: dates, reason, ...(rosterPreviewToken ? { previewToken: rosterPreviewToken } : {}) }, null, { toast: false, headers: { 'X-Client-Id': String(clientId) } })
       if (!response.ok) { setError(response.error || 'Unable to mark these employees as resigned.'); return }
       changeOpen(false); await onSaved()
     } catch {

@@ -44,6 +44,7 @@ function mount(options = {}) {
     if (name === '../hooks/useRecruitmentPreferences') return { useSessionPreference: (_, initial) => react.useState(initial) }
     if (name === '../services/payrollCalculationService') return { usePayrollCatalogue: (...args) => { catalogueCalls.push(args); return catalogue } }
     if (name === '../utils/locationSalaryRules') return helpers
+    if (name === '../utils/salaryTemplateFormulaValidation') return utility('salaryTemplateFormulaValidation')
     if (name === '../utils/salaryTemplateContext') return utility('salaryTemplateContext')
     if (name === '../services/locationSalaryRulesService') return {
       getLocationSalaryRules: (...args) => { const pending = deferred(); loads.push({ args, ...pending }); return pending.promise },

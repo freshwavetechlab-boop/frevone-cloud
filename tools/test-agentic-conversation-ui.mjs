@@ -20,7 +20,16 @@ const version = id => ({ id: id === 900 ? 9001 : 1001, pipelineDefinitionId: id,
 const candidate = id => ({ sourceType: 'Offer', sourceId: id, rowKey: `offer:${id}`, offerId: id, applicationId: id * 10, candidateId: id * 100, candidateCode: `SYN-${id}`, candidateName: `Synthetic candidate ${id} with a deliberately long name`, clientId: 42, positionTitle: 'Technical Assistant', jobLocation: 'Site A', proposedJoiningDate: '2026-12-01', offeredCtc: 240000, currency: 'INR', offerStatus: 'Released', acceptanceRecorded: false, importStatus: 'Pending acceptance', issue: '' })
 const task = (id, resourceType, clientId) => ({ id, instanceId: id + 1000, resourceType, resourceId: String(id + 100), stageName: `Synthetic assigned stage ${id}`, createdAt: '2026-11-30', payloadJson: JSON.stringify(clientId ? { clientId } : {}) })
 const tasks = [task(401, 'RecruitmentJobDescription', 42), task(402, 'RecruitmentStageTransition', 99), task(403, 'RecruitmentStageTransition'), task(404, 'LeaveRequest', 42)]
-const seed = () => ({ orders: [], writes: [], failed: false, pipelineCreated: false, candidates: Array.from({ length: 28 }, (_, i) => candidate(i + 1)) })
+const uatOffer = status => ({ id: 701, applicationId: 801, candidateName: 'Synthetic Offer Candidate', clientId: 42, positionTitle: 'Software Support Engineer', offerNumber: 'OFF-SYN-000701', status, offeredCtc: 420000, currency: 'INR', proposedJoiningDate: '2026-12-15', expiryDate: '2026-12-10', offerTemplateId: 6, offerTemplateName: 'Synthetic Main offer', offerLetterAttachmentPublicId: 'synthetic-offer-pdf' })
+const syntheticOfferPdf = (() => {
+  const text = 'BT /F1 18 Tf 72 720 Td (Synthetic Offer - Test only) Tj 0 -30 Td (Joining: 15 December 2026) Tj 0 -30 Td (Expiry: 10 December 2026) Tj ET'
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${text.length} >>\nstream\n${text}\nendstream`]
+  let document = '%PDF-1.4\n'; const offsets = [0]
+  objects.forEach((object, index) => { offsets.push(Buffer.byteLength(document)); document += `${index + 1} 0 obj\n${object}\nendobj\n` })
+  const xref = Buffer.byteLength(document); document += `xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map(offset => `${String(offset).padStart(10, '0')} 00000 n `).join('\n')}\ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(document)
+})()
+const seed = () => ({ orders: [], writes: [], failed: false, pipelineCreated: false, showTasks: false, showJoining: false, candidates: Array.from({ length: 28 }, (_, i) => candidate(i + 1)) })
 let state = seed(), origin = '', browser
 const pendingReads = []
 const plugin = { name: 'isolated-inline-agentic-ui', enforce: 'pre', resolveId(id) { if (id === '/.codex-agentic-fixture.tsx') return entry }, load(id) { const clean = id.split('?')[0].replaceAll('\\', '/'); if (clean === entry.replaceAll('\\', '/')) return fixtureSource; if (clean.endsWith('/src/services/apiBaseUrl.ts')) return 'export function resolveRuntimeApiBase(){return window.location.origin}'; if (clean.endsWith('/src/components/AuthGate.tsx')) return `export function useAuthSession(){return {user:{id:91001,isActive:true,roles:['Admin'],permissions:${JSON.stringify(permissions)}}}};export default function AuthGate({children}){return children}` }, configureServer(server) { server.middlewares.use(async (req, res, next) => {
@@ -30,14 +39,22 @@ const plugin = { name: 'isolated-inline-agentic-ui', enforce: 'pre', resolveId(i
     if (!route.startsWith('/api/')) return next()
     const scenario = new URL(req.headers.referer || origin).searchParams
     if (req.method === 'GET') {
+      if (scenario.has('offerData')) {
+        if (route === '/api/recruitment/offers') return reply([uatOffer(state.offerReleased ? 'Pending Candidate' : 'Draft')])
+        if (route === '/api/attachments') return reply([])
+        if (route === '/api/recruitment/applications') return reply([{ id: 801, clientId: 42, candidateId: 901, candidateName: 'Synthetic Offer Candidate', candidateCode: 'SYN-901', applicationType: 'Application', positionId: 601, positionTitle: 'Software Support Engineer', currentStage: 'Selected', currentStatus: 'Selected' }])
+        if (route === '/api/attachments/synthetic-offer-pdf/content') { res.writeHead(200, { 'content-type': 'application/pdf' }); return res.end(syntheticOfferPdf) }
+        if (route === '/api/recruitment/offers/701/release-intent') return reply({ requiresApproval: false, candidateEmail: 'synthetic@example.test', fileName: 'synthetic-offer.pdf', fileSizeBytes: syntheticOfferPdf.length })
+        if (route === '/api/recruitment/document-roster/document-request-fields') return reply({ items: [{ fieldConfigurationId: 7, label: 'Resume / CV', isRequired: true }] })
+      }
       if (route === '/api/recruitment-orchestration/pipelines') { const clientId = Number(url.searchParams.get('clientId')) || 42; if (scenario.has('delay') && clientId === 42) await new Promise(resolve => pendingReads.push(resolve)); if (scenario.has('retry') && !state.failed) { state.failed = true; return reply({ error: 'Synthetic read unavailable' }, 503) }; return reply(scenario.has('missing') && clientId === 42 && !state.pipelineCreated ? [] : [definition(clientId)]) }
       if (/\/pipelines\/(100|900)\/versions$/.test(route)) return reply([version(Number(route.split('/').at(-2)))])
       if (/\/pipeline-versions\/(1001|9001)$/.test(route)) return reply(version(route.endsWith('9001') ? 900 : 100))
       if (route === '/api/recruitment-orchestration/lookups') return reply({ forms: [], workflows: [], templates: [], attachmentConfigurations: [], processDocuments: [], slaRules: [], skills: [], scoringProfiles: [], offerConfigurations: [] })
       if (route === '/api/recruitment/work-orders') return reply(state.orders)
       if (/\/work-orders\/\d+$/.test(route)) return reply(state.orders.find(row => row.id === Number(route.split('/').at(-1))) || null)
-      if (route === '/api/recruitment/joining-candidates') return reply(state.candidates)
-      if (route === '/api/workflows/tasks/pending') return reply(tasks)
+      if (route === '/api/recruitment/joining-candidates') return reply(state.showJoining ? state.candidates : [])
+      if (route === '/api/workflows/tasks/pending') return reply(state.showTasks ? tasks : [])
       if (route === '/api/workflows/tasks/401/recruitment-job-description') return reply({ clientId: 42, title: 'Synthetic JD evidence', responsibilities: ['Review saved snapshot'] })
       if (route === '/api/clients') return reply([{ id: 42, name: 'Synthetic client' }, { id: 99, name: 'Other synthetic client' }])
       if (['/api/recruitment/requisitions', '/api/recruitment/open-positions', '/api/recruitment/applications', '/api/recruitment/interviews', '/api/recruitment/offers', '/api/recruitment-orchestration/job-postings', '/api/recruitment/hiring-cases', '/api/work-locations'].includes(route)) return reply([])
@@ -46,6 +63,7 @@ const plugin = { name: 'isolated-inline-agentic-ui', enforce: 'pre', resolveId(i
     let raw = ''; for await (const chunk of req) raw += chunk; const body = JSON.parse(raw || '{}')
     if (route === '/api/recruitment/document-roster/setup/options') return reply({ clientName: 'Synthetic client', pipelines: [{ id: 900, clientId: 99, versionId: 9001, name: 'Other client saved hiring process', clientName: 'Other synthetic client' }], workOrders: [], groups: [], canCreateHiring: true, canConfigurePipelines: true, warnings: [] })
     state.writes.push({ route, body })
+    if (route === '/api/recruitment/offers/701/status') { state.offerReleased = true; return reply(uatOffer('Pending Candidate')) }
     if (route === '/api/recruitment/document-roster/setup/pipeline') { state.pipelineCreated = true; return reply({ pipelineId: 100, versionId: 1001, name: body.name, warnings: [] }) }
     if (route === '/api/recruitment/work-orders') { const saved = { ...body, id: 501, clientName: 'Synthetic client', lineCount: body.lines.length, openCaseCount: 0 }; state.orders = [saved]; return reply(saved) }
     if (route === '/api/recruitment/offers/accept-selected') return reply({ accepted: body.offerIds.length, alreadyAccepted: 0, review: 0, items: state.candidates.filter(row => body.offerIds.includes(row.offerId)).map(row => ({ ...row, status: 'Accepted', message: 'Saved acceptance' })) })
@@ -85,16 +103,55 @@ const fresh = async (page, url) => {
     await page.reload(); await ready.waitFor({ state: 'visible' })
   }
 }
+const offerCheck = async page => {
+  state = seed(); await fresh(page, `${origin}/?offerData=1`); await open(page)
+  await waitQuestion(page, /review the offer letter/); await answer(page, 'Continue · Release offer')
+  await answer(page, 'Synthetic Offer Candidate · OFF-SYN-000701 · Software Support Engineer · Draft')
+  await waitQuestion(page, /Review the actual offer PDF/)
+  const preview = page.getByRole('button', { name: 'Download PDF', exact: true }); await preview.waitFor(); await preview.waitFor({ state: 'visible' })
+  await page.waitForFunction(() => !document.querySelector('.agentic-pdf-preview button')?.disabled)
+  await page.locator('.agentic-pdf-preview canvas:not([hidden])').waitFor({ state: 'visible' })
+  const downloaded = page.waitForEvent('download'); await preview.click(); const file = await downloaded; await file.saveAs(path.join(output, 'synthetic-reviewed-offer.pdf')); assert.equal((await fs.readFile(await file.path())).subarray(0, 5).toString(), '%PDF-')
+  await page.screenshot({ path: path.join(output, '1366-inline-offer-pdf.png') })
+  await answer(page, 'PDF reviewed · check approval and delivery'); await waitQuestion(page, /Which documents/); await submit(page)
+  await answer(page, 'Release without email · manual delivery'); await waitQuestion(page, /Release this offer for manual delivery/); await answer(page, 'Release without email')
+  await page.getByText(/Manual delivery selected; no email was requested/).first().waitFor()
+  assert.deepEqual(state.writes.map(row => row.route), ['/api/recruitment/offers/701/status']); assert.equal(state.writes[0].body.deliveryMode, 'Manual'); assert.equal(state.writes[0].body.compose, null)
+  await unchanged(page, `${origin}/?offerData=1`)
+  checks.push('draft offer wins over publication; real secured PDF opens/downloads in chat and manual release sends no email request')
+
+  state = seed(); await fresh(page, `${origin}/?offerData=1`); await open(page); await answer(page, 'Find candidate / offer / request'); await type(page, 'OFF-SYN-000701 edit करो')
+  await answer(page, 'Synthetic Offer Candidate · OFF-SYN-000701 · Draft'); await answer(page, 'Synthetic Offer Candidate · OFF-SYN-000701 · Software Support Engineer · Draft')
+  await waitQuestion(page, /Enter CTC, joining and expiry together/); await type(page, 'CTC 4.2 lakh, joining 15 Dec 2026, expiry 10 Dec 2026, INR'); await waitQuestion(page, /Any offer remarks/); await skip(page); await answer(page, 'Generate after saving')
+  await waitQuestion(page, /Review the offer draft/); await current(page).getByText('420000', { exact: true }).waitFor(); await current(page).getByText('2026-12-10', { exact: true }).waitFor()
+  await page.locator('[aria-label="Current hiring context"]').getByText(/Synthetic Offer Candidate/).waitFor(); assert.equal(state.writes.length, 0)
+  await page.setViewportSize({ width: 390, height: 844 }); await settle(page); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await page.screenshot({ path: path.join(output, '390-inline-offer-combined-review.png') })
+  checks.push('direct offer-reference command keeps the same record/context; combined CTC/date input reviews 420000 and 10 Dec without saving')
+  const pause = page.getByRole('button', { name: 'Pause', exact: true }); await (await pause.count() ? pause : page.locator('.agentic-chat-cancel')).click()
+  await page.getByRole('button', { name: 'Resume draft', exact: true }).waitFor(); await page.getByRole('button', { name: 'Change task', exact: true }).click()
+  await page.locator('.agentic-paused-tasks summary').click(); await page.locator('.agentic-paused-tasks').getByRole('button', { name: /^Resume · Prepare offer/ }).click()
+  await waitQuestion(page, /Review the offer draft/); await current(page).getByText('420000', { exact: true }).waitFor(); await current(page).getByText('2026-12-10', { exact: true }).waitFor()
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Change candidate')?.disabled === true)
+  assert.equal(state.writes.length, 0); await page.screenshot({ path: path.join(output, '390-resumed-offer-review.png') })
+  checks.push('Pause then Change task preserves the original offer draft; resuming restores 420000 and 10 Dec in the same chat without mutation')
+}
+
 const approvalCheck = async page => {
-  state = seed(); await fresh(page, origin); await open(page); await answer(page, 'I already have hiring data'); await answer(page, 'Work order, hiring request or JD'); await answer(page, 'Workflow approvals · My Tasks'); await answer(page, 'Keep selected-client approvals only'); await waitQuestion(page, /Which assigned approval/)
+  state = seed(); state.showTasks = true; await fresh(page, origin); await open(page); await answer(page, 'I already have hiring data'); await answer(page, 'Work order, hiring request or JD'); await answer(page, 'Workflow approvals · My Tasks'); await answer(page, 'Keep selected-client approvals only'); await waitQuestion(page, /Which assigned approval/)
   assert.equal(await current(page).getByRole('button', { name: /Synthetic assigned stage/ }).count(), 1)
   await answer(page, 'Synthetic assigned stage 401 · RecruitmentJobDescription #501 · Client 42'); await answer(page, 'I reviewed this approval evidence'); await answer(page, 'Approve'); await skip(page); await waitQuestion(page, /Confirm the assigned workflow/); assert.equal(state.writes.length, 0)
-  await answer(page, 'Approve this task'); await page.getByText('Assigned task 401 approved. Other workflow stages may still be pending.', { exact: true }).waitFor(); await waitQuestion(page)
+  await answer(page, 'Approve this task'); await page.getByText('Assigned task 401 approved. Other workflow stages may still be pending.', { exact: true }).waitFor(); await waitQuestion(page, /Which existing part of the hiring should we review/)
   assert.equal(state.writes.length, 1); await unchanged(page, origin + '/')
-  assert.equal(await current(page).getByRole('button', { name: /^Continue ·/ }).count(), 0, 'pending assigned approval offers no next-stage shortcut')
-  assert.equal(await current(page).getByRole('button', { name: /^Review pending · Workflow approvals/ }).count(), 1, 'pending receipt resumes its actual task')
-  assert.equal(await current(page).getByRole('button', { name: 'I already have hiring data', exact: true }).count(), 1)
-  assert.equal(await current(page).getByRole('button', { name: 'I need a bulk operation', exact: true }).count(), 1)
+  // More than four current actions use the same searchable dropdown as the
+  // normal question renderer. Assert the real options in either presentation.
+  const dropdown = page.getByRole('combobox', { name: await current(page).getByRole('heading').innerText(), exact: true })
+  let options = current(page)
+  if (await dropdown.count()) { await page.locator('.ant-select').filter({ has: dropdown }).locator('.ant-select-selector').click(); options = page.locator('.ant-select-dropdown').filter({ visible: true }); await options.getByText('Review pending · Workflow approvals · My Tasks', { exact: true }).waitFor() }
+  assert.equal(await options.getByText(/^Continue ·/).count(), 0, 'pending assigned approval offers no next-stage shortcut')
+  assert.equal(await options.getByText('Review pending · Workflow approvals · My Tasks', { exact: true }).count(), 1, 'pending receipt resumes its actual task')
+  assert.equal(await options.getByText('I already have hiring data', { exact: true }).count(), 1)
+  assert.equal(await options.getByText('I need a bulk operation', { exact: true }).count(), 1)
+  if (await dropdown.count()) await dropdown.press('Escape')
   checks.push('assigned approval client scope, JD snapshot, explicit204decision all inline; pending receipt has no Continue-next while existing and bulk choices remain')
 }
 const beginCustom = async (page, width) => {
@@ -173,7 +230,9 @@ const resumeCheck = async page => {
 }
 try {
   browser = await chromium.launch({ headless: true })
-  if (process.env.HRMS_AGENTIC_SCENARIO === 'resume') {
+  if (process.env.HRMS_AGENTIC_SCENARIO === 'offers') {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce' }); page.on('pageerror', error => errors.push(error.message)); await offerCheck(page); assert.deepEqual(errors, []); await fs.writeFile(path.join(output, 'offer-results.json'), JSON.stringify({ syntheticOnly: true, allInline: true, checks, errors }, null, 2)); process.stdout.write(JSON.stringify({ checks, errors }, null, 2)); await page.close()
+  } else if (process.env.HRMS_AGENTIC_SCENARIO === 'resume') {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' }); page.on('pageerror', error => errors.push(error.message)); await resumeCheck(page); assert.deepEqual(errors, []); await fs.writeFile(path.join(output, 'resume-results.json'), JSON.stringify({ syntheticOnly: true, allInline: true, checks, errors }, null, 2)); process.stdout.write(JSON.stringify({ checks, errors }, null, 2)); await page.close()
   } else if (process.env.HRMS_AGENTIC_SCENARIO === 'guidance') {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' }); page.on('pageerror', error => errors.push(error.message)); await guidanceCheck(page); assert.deepEqual(errors, []); await fs.writeFile(path.join(output, 'guidance-results.json'), JSON.stringify({ syntheticOnly: true, allInline: true, sharedRendererProbe: true, checks, errors }, null, 2)); process.stdout.write(JSON.stringify({ checks, errors }, null, 2)); await page.close()
@@ -202,7 +261,7 @@ try {
     await unchanged(page, `${origin}/?missing=1`); assert.equal(state.writes.length, 0); await settle(page); await page.screenshot({ path: path.join(output, `${viewport.width}-custom-pipeline-inline-stage.png`) }); const pause = page.getByRole('button', { name: 'Pause', exact: true }); await (await pause.count() ? pause : page.locator('.agentic-chat-cancel')).click(); await page.getByRole('button', { name: 'Resume draft', exact: true }).waitFor(); assert.equal(state.writes.length, 0); checks.push(`${viewport.width}: custom pipeline questions remain in the same chat; pause retains resumable draft without writes`)
   }
   await page.setViewportSize({ width: 1366, height: 768 }); await numericCheck(page); await guidanceCheck(page)
-  state = seed(); await fresh(page, origin); await open(page); await answer(page, 'I already have hiring data'); await answer(page, 'Documents and onboarding'); await answer(page, 'Confirm joining'); await answer(page, 'One person'); await answer(page, 'Synthetic candidate 28 with a deliberately long name · SYN-28 · Offer · Technical Assistant'); await waitQuestion(page, /Confirm that these people/); await unchanged(page, origin + '/'); assert.equal(state.writes.length, 0); await answer(page, 'Record selected acceptances'); await waitQuestion(page); assert.deepEqual(state.writes[0].body.offerIds, [28]); await unchanged(page, origin + '/'); checks.push('search actual record, explicit single acceptance and receipt all inside chat without person drawer')
+  state = seed(); state.showJoining = true; await fresh(page, origin); await open(page); await answer(page, 'I already have hiring data'); await answer(page, 'Documents and onboarding'); await answer(page, 'Confirm joining'); await answer(page, 'One person'); await answer(page, 'Synthetic candidate 28 with a deliberately long name · SYN-28 · Offer · Technical Assistant'); await waitQuestion(page, /Confirm that these people/); await unchanged(page, origin + '/'); assert.equal(state.writes.length, 0); await answer(page, 'Record selected acceptances'); await waitQuestion(page); assert.deepEqual(state.writes[0].body.offerIds, [28]); await unchanged(page, origin + '/'); checks.push('search actual record, explicit single acceptance and receipt all inside chat without person drawer')
   await approvalCheck(page)
   state = seed(); await fresh(page, `${origin}/?retry=1`); await open(page); await waitQuestion(page, /could not verify/); await answer(page, 'Retry the setup check'); await waitQuestion(page, /work order or hiring instruction/); assert.equal(state.writes.length, 0); checks.push('failed read retry retains answers and never invents empty configuration or duplicate writes')
   state = seed(); await fresh(page, `${origin}/?delay=1`); await page.getByRole('button', { name: 'Agentic mode', exact: true }).click(); const deadline = Date.now() + 10000; while (!pendingReads.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25)); assert.ok(pendingReads.length); await page.evaluate(() => window.__fixtureSwitchClient()); await waitQuestion(page, /work order or hiring instruction/); await current(page).locator('.agentic-chat-description').filter({ hasText: /Other client saved hiring process/ }).waitFor(); pendingReads.splice(0).forEach(resolve => resolve()); assert.equal(state.writes.length, 0); checks.push('client switch invalidates old pending setup read')

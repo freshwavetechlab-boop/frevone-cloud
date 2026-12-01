@@ -125,9 +125,45 @@ public static class InternalInterviewEndpoints
         { await repository.RetryAiAsync(id, User(context)); return Results.Ok(new { message = "AI retry requested. Saved evidence and hiring result are unchanged." }); });
         admin.MapGet("/{id:long}/recordings", async (long id, InternalInterviewRepository repository, HttpContext context) =>
             Results.Ok((await repository.RecordingsAsync(await repository.AccessAsync(id, User(context)))).Select(r => new { r.Id, r.InterviewId, r.Status, r.ContentType, r.SizeBytes, r.StartedAtUtc, r.EndedAtUtc })));
+        admin.MapPost("/{id:long}/recordings/{recordingId}/playback-ticket", async (long id, string recordingId,
+            InternalInterviewRepository repository, InternalInterviewLinks links, HttpContext context) =>
+        {
+            var user = User(context);
+            InternalInterviewPolicy.Require(!user.MustChangePassword, "Change your password before replaying recordings.", 403);
+            var access = await repository.AccessAsync(id, user);
+            var record = (await repository.RecordingsAsync(access)).SingleOrDefault(record => record.Id == recordingId);
+            InternalInterviewPolicy.Require(record is not null && record.Status == "Ready", "The recording is not ready or is unavailable in your permitted scope.", 404);
+            var authorization = context.Request.Headers.Authorization.ToString();
+            InternalInterviewPolicy.Require(context.Request.Headers.Authorization.Count == 1
+                && authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase), "Sign in to access the recording.", 401);
+            var ticket = links.CreateRecordingPlaybackTicket(id, recordingId, access.Context.ClientId,
+                authorization["Bearer ".Length..].Trim(), context.Request.Headers["X-Session-Owner"].ToString());
+            return Results.Ok(new { url = $"/api/public/internal-interviews/{id}/recordings/{Uri.EscapeDataString(recordingId)}/playback?ticket={Uri.EscapeDataString(ticket)}" });
+        });
         admin.MapGet("/{id:long}/recordings/{recordingId}", async (long id, string recordingId, InternalInterviewRepository repository, InternalInterviewMediaStore media, HttpContext context, CancellationToken ct) =>
         {
             var record = (await repository.RecordingsAsync(await repository.AccessAsync(id, User(context)))).SingleOrDefault(r => r.Id == recordingId);
+            InternalInterviewPolicy.Require(record is not null && record.Status == "Ready", "The recording is not ready or is unavailable in your permitted scope.", 404);
+            var handle = await media.OpenAsync(record!.StorageKey, ct);
+            context.Response.RegisterForDisposeAsync(handle);
+            return Results.Stream(handle.Stream, record.ContentType, enableRangeProcessing: true);
+        });
+
+        // This route intentionally does not use CandidateAccess or candidate-link credentials.
+        // Re-check both the originating login session and its current client/location/panel scope on every range request.
+        candidate.MapGet("/{id:long}/recordings/{recordingId}/playback", async (long id, string recordingId, string? ticket,
+            InternalInterviewRepository repository, InternalInterviewLinks links, InternalInterviewMediaStore media,
+            AuthRepository authentication, HttpContext context, CancellationToken ct) =>
+        {
+            var grant = links.ReadRecordingPlaybackTicket(ticket, id, recordingId);
+            var user = await authentication.GetUserByTokenAsync(grant.SessionToken, grant.SessionOwnerId);
+            InternalInterviewPolicy.Require(user is not null && !user.MustChangePassword, "The signed-in session has ended. Sign in again to replay the recording.", 401);
+            InternalInterviewPolicy.Require((user!.ClientAccessMode.Equals("Legacy", StringComparison.OrdinalIgnoreCase)
+                || SelectedClientAccess.IsSelected(user)) && SelectedClientAccess.Allows(user, grant.ClientId),
+                "Recording was not found in your permitted scope.", 404);
+            var access = await repository.AccessAsync(id, SelectedClientAccess.ForRequest(user, grant.ClientId));
+            InternalInterviewPolicy.Require(access.Context.ClientId == grant.ClientId, "Recording was not found in your permitted scope.", 404);
+            var record = (await repository.RecordingsAsync(access)).SingleOrDefault(record => record.Id == recordingId);
             InternalInterviewPolicy.Require(record is not null && record.Status == "Ready", "The recording is not ready or is unavailable in your permitted scope.", 404);
             var handle = await media.OpenAsync(record!.StorageKey, ct);
             context.Response.RegisterForDisposeAsync(handle);

@@ -2,9 +2,10 @@ import { clientChoice, clientSelectProps, ClientOptionLabel } from './components
 import ClientMetadataProvider from './components/ClientMetadataProvider'
 import { Fragment, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { AppstoreOutlined, BankOutlined, BellOutlined, DownOutlined, LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, SearchOutlined, UserOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, BankOutlined, BellOutlined, DownOutlined, LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, UserOutlined } from '@ant-design/icons'
 import { AgenticModeButton, AgenticModeProvider } from './components/agentic/AgenticModeProvider'
-import { Avatar, Badge, Button, Dropdown, Input, Menu, Select, Space, Tooltip, message } from 'antd'
+import { PayrollAgenticProvider } from './components/agentic/PayrollAgenticProvider'
+import { Avatar, Badge, Button, Dropdown, Menu, Select, Tooltip, message } from 'antd'
 import type { MenuProps } from 'antd'
 import AppIcon from './components/AppIcon'
 import type { IconName } from './components/AppIcon'
@@ -44,6 +45,7 @@ import type { WorkflowMenu } from './pages/WorkflowPage'
 import EmployeeTaxProfileManager from './components/EmployeeTaxProfileManager'
 import WorkflowTasks from './components/WorkflowTasks'
 import ActionNotifications from './components/ActionNotifications'
+import PayrollInactivityNotifications from './components/PayrollInactivityNotifications'
 import MailAutomationProvider from './components/MailAutomationProvider'
 import { useAuthSession } from './components/AuthGate'
 import SettingsPage from './pages/SettingsPage'
@@ -55,6 +57,7 @@ import './ModuleDrawer.css'
 import './SecurityDrawerCompact.css'
 import './RecruitmentExperience.css'
 import './AppShell.css'
+import './PageContentScroll.css'
 
 type ModuleCode = 'Dashboard' | 'Settings' | 'Employees' | 'Payroll' | 'LeaveAttendance' | 'TalentAcquisition' | 'Security' | 'Reports' | 'Workflows'
 type SettingsTab = (typeof settingsMenus)[number]
@@ -963,7 +966,7 @@ export default function SettingsApp() {
     : clientScopedAdmin && scopedClient ? <span className="scoped-client-chip" data-testid="scoped-client-chip"><ClientOptionLabel choice={clientChoice(scopedClient)} selected /></span> : undefined
   const shellClassName = ['hrms-shell', navOpen ? '' : 'rail-collapsed', appDrawerOpen ? 'drawer-open' : '', mobileShell && navOpen ? 'mobile-nav-open' : ''].filter(Boolean).join(' ')
 
-  return <AgenticModeProvider><ClientMetadataProvider><div className={shellClassName}>
+  return <AgenticModeProvider><PayrollAgenticProvider enabled={!showMyTasks && !isProfile && ['Settings', 'Employees', 'LeaveAttendance', 'Payroll'].includes(mainModule)}><ClientMetadataProvider><div className={shellClassName}>
     <MailAutomationProvider enabled={!selectedClientAccess && Boolean(currentUser?.permissions.includes('settings.manage'))} />
     {mobileShell && navOpen && <button className="hrms-sidebar-scrim" type="button" aria-label="Close sidebar" onClick={() => setNavOpen(false)} />}
     <aside className="hrms-sidebar" ref={sidebarRef}>
@@ -979,31 +982,36 @@ export default function SettingsApp() {
         <div className="hrms-topbar-left">
           <Button className="hrms-mobile-nav-trigger" type="text" aria-label="Open navigation" icon={<MenuUnfoldOutlined />} onClick={() => setNavOpen(true)} />
           {shellOrg.logoDataUrl && <img className="topbar-org-logo" src={shellOrg.logoDataUrl} alt={`${shellOrg.name || 'Organization'} logo`} title={shellOrg.name || 'Organization'} />}
-          <Input className="global-search-antd" prefix={<SearchOutlined />} placeholder="Search modules, employees and actions" allowClear suffix={<span className="search-shortcut">Ctrl K</span>} />
         </div>
-        <Space className="hrms-topbar-tools" size={8}>
+        <div className="hrms-topbar-tools">
+          <div className="hrms-topbar-primary-actions" role="group" aria-label="Workspace controls">
           <AgenticModeButton />
           {dashboardAccess.length > 1 && <Dropdown menu={dashboardMenu} trigger={['click']} placement="bottomRight">
-            <button className="dashboard-switcher" type="button" aria-label="Switch dashboard">
+            <button className="dashboard-switcher" type="button" aria-label="Switch dashboard" title={activeDashboard.name}>
               <AppIcon name="dashboard" />
               <span>{activeDashboard.name}</span>
               <DownOutlined />
             </button>
           </Dropdown>}
+          </div>
+          <div className="hrms-topbar-utilities" role="group" aria-label="Notifications and account">
           {isSuperAdmin && <FrevoPilot />}
           <ActionNotifications />
+          <PayrollInactivityNotifications />
           <Tooltip title="Open app modules"><Button className="topbar-icon-btn" type="default" icon={<AppstoreOutlined />} aria-label="Open app modules" onClick={() => setAppDrawerOpen(true)} /></Tooltip>
           <Dropdown menu={accountMenu} trigger={['click']} placement="bottomRight">
             <button className="account-trigger" type="button" aria-label="Open account menu">
               <Avatar size={36} icon={!userInitials ? <UserOutlined /> : undefined}>{userInitials}</Avatar>
             </button>
           </Dropdown>
-        </Space>
+          </div>
+        </div>
         <AppPageHeader workspace={!showMyTasks && !isProfile ? mainModule === 'Security' && securityAppsTab === 'Attendance API Integrator' ? 'attendance-adapters' : mainModule === 'Security' && !securityAppsTab && !securityAppSettingsTab ? 'security' : mainModule === 'Workflows' && workflowTab === 'API Catalog' ? 'workflows' : mainModule === 'Settings' && settingsSection === 'LeaveAttendance' ? 'attendance-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Statutory Setup' ? 'statutory-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Salary Templates' ? 'salary-templates' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Payslip Templates' ? 'payslip-settings' : mainModule === 'Dashboard' ? 'dashboard' : mainModule === 'LeaveAttendance' ? 'attendance-review' : mainModule === 'Payroll' && isPayHistory ? 'pay-history' : mainModule === 'Payroll' && !isPayHistory && payrollTab === 'Regular Run' ? 'regular-payroll' : mainModule === 'Employees' && employeeTab === 'Employee Master' ? 'employees' : mainModule === 'Reports' && reportingReport.code === 'payslip-register' ? 'payslips' : mainModule === 'Reports' && reportingReport.code === 'excel-payslips' ? 'excel-payslips' : undefined : undefined} recruitment={mainModule === 'TalentAcquisition' && !showMyTasks && !isProfile} title={pageTitle} description={pageDescription} icon={<AppIcon name={pageIconName} />} breadcrumbs={breadcrumbItems} actions={clientScopeControl} externalClientScope={selectedClientAccess} />
       </div>
       <div className="hrms-content">
         <div className="hrms-page-body">{renderPage()}</div>
       </div>
+      <div id="workspace-page-footer" className="hrms-page-footer" />
     </main>
     {appDrawerOpen && <div className="drawer-scrim" onClick={() => setAppDrawerOpen(false)} />}
     <aside className="module-drawer" aria-hidden={!appDrawerOpen}>
@@ -1014,5 +1022,5 @@ export default function SettingsApp() {
         setAppDrawerOpen(false)
       }} key={module.code}><AppIcon name={module.icon} /><strong>{module.label}</strong><small>{module.description}</small></Link>)}
     </aside>
-  </div></ClientMetadataProvider></AgenticModeProvider>
+  </div></ClientMetadataProvider></PayrollAgenticProvider></AgenticModeProvider>
 }

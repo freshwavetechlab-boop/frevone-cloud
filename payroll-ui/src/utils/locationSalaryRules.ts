@@ -21,8 +21,8 @@ export function locationRuleKnownTokens(tokens: Iterable<string>, component?: Pi
   return new Set([...tokens].map(token => token.toUpperCase()).filter(token => !/^LOCATION_[A-Z0-9_]+_(RATE|VALUE)$/.test(token) && (!own || ![own, `${own}_MONTHLY`, `${own}_EARNED`].includes(token))))
 }
 
-export function validateLocationRuleFormula(formula: string, knownTokens?: Set<string>) {
-  return formula.trim() ? validateSalaryTemplateFormula(formula, knownTokens) : []
+export function validateLocationRuleFormula(formula: string, knownTokens?: Set<string>, nonNegative = false) {
+  return formula.trim() ? validateSalaryTemplateFormula(formula, knownTokens, { nonNegative }) : []
 }
 
 export function replaceLocationFormula(document: LocationSalaryRulesDocument, selector: { workLocationId?: number; cityCategory?: string }, componentId: string, formula: string, id: string) {

@@ -369,7 +369,7 @@ app.Use(async (context, next) =>
     }
     var authRepository = context.RequestServices.GetRequiredService<AuthRepository>();
     var token = ReadAuthToken(context, AuthCookieName);
-    var user = string.IsNullOrWhiteSpace(token) ? null : await authRepository.GetUserByTokenAsync(token);
+    var user = string.IsNullOrWhiteSpace(token) ? null : await authRepository.GetUserByTokenAsync(token, context.Request.Headers["X-Session-Owner"].ToString());
     if (user is null)
     {
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -465,8 +465,14 @@ app.MapPost("/api/auth/login", async (AuthRepository repository, LoginRequest re
 {
     if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
         return Results.BadRequest(new { error = "Email and password are required." });
-    var result = await repository.LoginAsync(request, context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
-    if (result is not null)
+    if (!AuthRepository.IsValidClientSessionId(request.ClientSessionId))
+        return Results.BadRequest(new { error = "The browser session identifier is invalid. Refresh and try again." });
+    context.Response.Headers.CacheControl = "no-store";
+    var attempt = await repository.LoginWithSessionPolicyAsync(request, context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
+    if (attempt.Conflict is not null) return Results.Conflict(attempt.Conflict);
+    var result = attempt.Response;
+    // Browser sessions use a tab-owned bearer token; a shared cookie would sign another tab in automatically.
+    if (result is not null && string.IsNullOrEmpty(request.ClientSessionId))
         WriteAuthCookie(context, AuthCookieName, result.Token, result.ExpiresAt);
     return result is null ? Results.Unauthorized() : Results.Ok(result);
 })
@@ -2420,6 +2426,15 @@ app.MapPost("/api/recruitment/offers/{id:long}/status", async (RecruitmentTalent
     IReadOnlyList<RecruitmentRequestedDocument>? documentRequests = null;
     RecruitmentOfferMailCompose? offerCompose = null;
     bool? expectedApprovalRequired = null;
+    var manualOfferDelivery = false;
+    if (request.TryGetProperty("deliveryMode", out var deliveryMode) && deliveryMode.ValueKind != JsonValueKind.Null)
+    {
+        if (deliveryMode.ValueKind != JsonValueKind.String || deliveryMode.GetString() is not ("Email" or "Manual"))
+            return Results.BadRequest(new { error = "Choose Email or Manual offer delivery." });
+        manualOfferDelivery = deliveryMode.GetString() == "Manual";
+        if (manualOfferDelivery && status != "Pending Candidate") return Results.BadRequest(new { error = "Manual delivery applies only to offer release." });
+    }
+    var manualDocumentLinkReady = true;
     if (status == "Pending Candidate")
     {
         var currentOffer = (await repository.GetOffersAsync(user)).FirstOrDefault(offer => offer.Id == id);
@@ -2450,7 +2465,12 @@ app.MapPost("/api/recruitment/offers/{id:long}/status", async (RecruitmentTalent
             if (documentRequests is null || documentRequests.Any(item => item is null))
                 return Results.BadRequest(new { error = "The requested document list is invalid." });
             await documentCollections.ValidateSelectionsAsync(currentOffer.ClientId, documentRequests, user);
-            _ = RecruitmentDocumentCollectionMail.BuildUploadUrl(app.Configuration, "configuration-check");
+            if (manualOfferDelivery)
+            {
+                if (offerCompose is not null) return Results.BadRequest(new { error = "Manual delivery must not include an email send request." });
+                remarks = $"{remarks}\nManual offer delivery selected; no email requested.".Trim();
+            }
+            else _ = RecruitmentDocumentCollectionMail.BuildUploadUrl(app.Configuration, "configuration-check");
         }
         catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
         catch (JsonException) { return Results.BadRequest(new { error = "The requested document list is invalid." }); }
@@ -2463,13 +2483,24 @@ app.MapPost("/api/recruitment/offers/{id:long}/status", async (RecruitmentTalent
     RecruitmentCandidateActionSession? candidateAction = null;
     if (row?.Status == "Pending Candidate")
     {
-        await pipelineActions.ExecuteAsync(row.ApplicationId, "OnEntry", user, row.PipelineStageInstanceId);
+        if (manualOfferDelivery)
+        {
+            try { manualDocumentLinkReady = await lifecycleNotifications.PrepareManualOfferDocumentsAsync(id, user, documentRequests!); }
+            catch (Exception exception) when (exception is InvalidOperationException or UnauthorizedAccessException or MySqlConnector.MySqlException)
+            {
+                manualDocumentLinkReady = false;
+                app.Logger.LogWarning("Manual offer {OfferId} released, but its document request needs review ({ErrorType}).", id, exception.GetType().Name);
+            }
+        }
+        await pipelineActions.ExecuteAsync(row.ApplicationId, "OnEntry", user, row.PipelineStageInstanceId, suppressNotifications: manualOfferDelivery);
         (candidateAction, _) = await candidateActions.EnsureForCurrentStageAsync(row.ApplicationId, user);
     }
     if (row?.Status is "Accepted" or "Rejected" or "Withdrawn")
         row.PipelineTransitionMessage = await ApplyRecruitmentDecisionAsync(row.ApplicationId, row.Status, user, pipelines, pipelineActions, candidateActions, hiringCases);
     if (row?.Status is "Pending Candidate" or "Negotiation" or "Accepted" or "Rejected")
-        await lifecycleNotifications.QueueOfferMilestoneAsync(row.Id, row.Status, user, candidateAction?.ActionToken ?? "", documentRequests, offerCompose);
+        await lifecycleNotifications.QueueOfferMilestoneAsync(row.Id, row.Status, user, candidateAction?.ActionToken ?? "", documentRequests, offerCompose, manualOfferDelivery);
+    if (row?.Status == "Pending Candidate" && manualOfferDelivery && !manualDocumentLinkReady)
+        row.PipelineTransitionMessage = "Manual release recorded without email. The external document-upload link is pending; review the candidate email and document configuration.";
     if (row?.Status == "Accepted") await repository.TryRequestAcceptedFinalOfferAsync(row.Id,user);
     return row is null ? Results.BadRequest(new { error }) : Results.Ok(row);
 });
@@ -3125,7 +3156,8 @@ app.MapPost("/api/auth/logout", async (AuthRepository repository, HttpContext co
 {
     var token = ReadAuthToken(context, AuthCookieName);
     await repository.LogoutAsync(token, CurrentUser(context), context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
-    ClearAuthCookie(context, AuthCookieName);
+    if (!context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        ClearAuthCookie(context, AuthCookieName);
     return Results.NoContent();
 })
 .WithName("Logout")
@@ -4966,6 +4998,20 @@ app.MapPost("/api/employees/import-jobs", async (EmployeeRepository repository, 
 .WithName("StartEmployeeImportJob")
 .WithOpenApi();
 
+app.MapGet("/api/employees/payroll-inactivity", async (EmployeeRepository repository, HttpContext context,
+    int? offset, int? limit, int? clientId, string? kind) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var user = CurrentUser(context);
+    if (!EmployeeRepository.CanSeeEmployeePayrollInactivity(user)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (EmployeeRepository.EmployeePayrollInactivityRequestError(offset ?? 0, limit ?? 50, kind) is { } error)
+        return Results.BadRequest(new { error });
+    if (clientId is <= 0) return Results.BadRequest(new { error = "Select a valid client." });
+    if (clientId.HasValue && (!SelectedClientAccess.Allows(user, clientId.Value)
+        || !SelectedClientAccess.IsSelected(user) && user.ClientId.HasValue && user.ClientId != clientId)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return Results.Ok(await repository.EmployeePayrollInactivityAsync(user, offset ?? 0, limit ?? 50, clientId, kind, context.RequestAborted));
+}).WithName("GetEmployeePayrollInactivity").WithOpenApi();
+
 app.MapGet("/api/employees/email-reminders", async (EmployeeRepository repository, HttpContext context, int? offset, int? limit, int? clientId) =>
 {
     var user = CurrentUser(context);
@@ -5633,8 +5679,10 @@ static bool IsEssAllowedApi(PathString path)
 static string ReadAuthToken(HttpContext context, string cookieName)
 {
     var authorization = context.Request.Headers.Authorization.ToString();
-    if (authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-        return authorization["Bearer ".Length..].Trim();
+    // An explicit, invalid bearer must never silently resume another tab's cookie session.
+    if (context.Request.Headers.ContainsKey("Authorization"))
+        return authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? authorization["Bearer ".Length..].Trim() : string.Empty;
     return context.Request.Cookies.TryGetValue(cookieName, out var token) ? token : string.Empty;
 }
 

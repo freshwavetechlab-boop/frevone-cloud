@@ -34,6 +34,7 @@ function mount(source, initialProps, dependencies) {
     if (path === 'react') return react
     if (path === 'react/jsx-runtime') return jsx
     if (path === 'antd' || path === '@ant-design/icons') return new Proxy({}, { get: (_, name) => String(name) })
+    if (path.endsWith('/agentic/PayrollAgenticBridge')) return { usePayrollNativeTool: () => null, usePayrollNativeState() {}, usePayrollAgenticPage() {} }
     if (path in dependencies) return dependencies[path](react)
     return { default: path, PageHeaderPortal: 'PageHeaderPortal' }
   })
@@ -155,7 +156,7 @@ function page(search) {
     '../components/AuthGate': () => ({ useAuthSession: () => auth }),
     '../components/ClientOption': () => ({ clientChoice: c => ({ value: c.id, label: c.name, code: c.code }) }),
     '../components/ToastProvider': () => ({ useToast: () => () => {} }),
-    '../services/payrollService': () => ({ getClients: () => clients.promise }),
+    '../services/payrollService': () => ({ getClientsResult: () => clients.promise.then(data => Array.isArray(data) ? { ok: true, data } : data) }),
     '../services/leaveAttendanceService': () => ({ getAttendanceGroupsResult: id => { const pending = deferred(); policies.push({ id, ...pending }); return pending.promise } }),
     '../utils/payrollAttendanceNavigation': () => navigationUtilities,
   })

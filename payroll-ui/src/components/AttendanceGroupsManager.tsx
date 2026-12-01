@@ -1,6 +1,6 @@
 import { clientChoice } from './ClientOption'
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Card as AntCard, Checkbox as AntCheckbox, Col, Divider, Drawer, Form, Input, Row, Select, Space } from 'antd'
+import { Alert, Button, Card as AntCard, Checkbox as AntCheckbox, Col, Divider, Drawer, Form, Input, Row, Select, Space } from 'antd'
 import { getClients, getEmployees } from '../services/payrollService'
 import { workWeekOptionsFromDrops } from '../data/payrollDefaults'
 import { getDropdowns, getWorkLocations } from '../services/settingsService'
@@ -10,6 +10,7 @@ import RecruitmentRecordList from './RecruitmentRecordList'
 import { PageHeaderPortal } from './layout/AppPageHeader'
 import SearchSelect, { selectOptions } from './SearchSelect'
 import AttendancePolicyShiftFields from './AttendancePolicyShiftFields'
+import { matchesAttendancePolicyValue } from '../utils/attendancePolicyScope'
 
 type AttendancePolicyForm = AttendanceGroup & { workLocationIds: number[]; departments: string[]; designations: string[] }
 type AttendancePolicyRow = AttendanceGroup & { rows: AttendanceGroup[]; locationCount: number; departmentCount: number; designationCount: number }
@@ -18,7 +19,7 @@ const emptyGroup: AttendanceGroup = { id: 0, clientId: 0, clientName: '', policy
 const emptyForm: AttendancePolicyForm = { ...emptyGroup, attendanceMode: 'Punch', allowedShiftIds: [], workLocationIds: [], departments: [], designations: [] }
 const unique = (items: string[]) => Array.from(new Set(items.map(item => item.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b))
 const scopeOptions = (items: string[]) => unique(items).filter(item => item.toLowerCase() !== 'all')
-const matchesScope = (values: string[], value: string) => !values.length || values.some(item => item.trim().toLowerCase() === (value || '').trim().toLowerCase())
+const matchesScope = matchesAttendancePolicyValue
 const fullName = (employee: Employee) => `${employee.firstName} ${employee.lastName}`.trim() || employee.employeeCode
 const bufferDays = (endDay: number, reportDay: number, monthDays: number) => reportDay >= endDay ? reportDay - endDay : reportDay + monthDays - endDay
 const currentMonth = () => {
@@ -73,6 +74,8 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
   const [saving, setSaving] = useState(false)
   const [previewMonth, setPreviewMonth] = useState(currentMonth())
   const [employeeQuery, setEmployeeQuery] = useState('')
+  const [editingGroupIds, setEditingGroupIds] = useState<number[]>([])
+  const savedEmployeeIds = useMemo(() => new Set(groups.filter(group => editingGroupIds.includes(group.id) && group.clientId === form.clientId).flatMap(group => group.employeeIds)), [groups, editingGroupIds, form.clientId])
 
   const activeEmployees = useMemo(() => employees.filter(employee => employee.isActive), [employees])
   const clientLocations = useMemo(() => locations.filter(location => location.isActive && (!form.clientId || location.clientId === form.clientId)), [locations, form.clientId])
@@ -84,10 +87,10 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
   const mappedEmployeePolicyById = useMemo(() => {
     const currentBatch = form.policyBatchId || ''
     const mapped = new Map<number, string>()
-    groups.filter(group => group.isActive && group.id !== form.id && (!currentBatch || (group.policyBatchId || '') !== currentBatch)).forEach(group => group.employeeIds.forEach(employeeId => mapped.set(employeeId, group.name)))
+    groups.filter(group => group.isActive && !editingGroupIds.includes(group.id) && group.id !== form.id && (!currentBatch || (group.policyBatchId || '') !== currentBatch)).forEach(group => group.employeeIds.forEach(employeeId => mapped.set(employeeId, group.name)))
     return mapped
-  }, [groups, form.policyBatchId, form.id])
-  const matchingEmployees = useMemo(() => locationEmployees.filter(employee => matchesScope(form.departments, employee.department) && matchesScope(form.designations, employee.designation) && !mappedEmployeePolicyById.has(employee.id)), [locationEmployees, form.departments, form.designations, mappedEmployeePolicyById])
+  }, [groups, form.policyBatchId, form.id, editingGroupIds])
+  const matchingEmployees = useMemo(() => locationEmployees.filter(employee => matchesScope(form.departments, employee.department) && matchesScope(form.designations, employee.designation) && (!mappedEmployeePolicyById.has(employee.id) || savedEmployeeIds.has(employee.id))), [locationEmployees, form.departments, form.designations, mappedEmployeePolicyById, savedEmployeeIds])
   const visibleMatchingEmployees = useMemo(() => {
     const query = employeeQuery.trim().toLowerCase()
     if (!query) return matchingEmployees
@@ -95,7 +98,10 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
   }, [employeeQuery, matchingEmployees])
   const matchingIds = useMemo(() => matchingEmployees.map(employee => employee.id), [matchingEmployees])
   const matchingIdSet = useMemo(() => new Set(matchingIds), [matchingIds])
-  const scopedEmployeeIds = useMemo(() => form.employeeIds.filter(id => matchingIdSet.has(id)), [form.employeeIds, matchingIdSet])
+  // A missing reference or changed filter must never silently remove saved members.
+  const scopedEmployeeIds = useMemo(() => [...new Set(form.employeeIds)], [form.employeeIds])
+  const unavailableEmployeeIds = useMemo(() => scopedEmployeeIds.filter(id => !matchingIdSet.has(id)), [scopedEmployeeIds, matchingIdSet])
+  const employeeLabel = (id: number) => { const employee = employees.find(row => row.id === id && row.clientId === form.clientId); return employee ? `${fullName(employee)} (${employee.employeeCode})` : `Employee ID ${id}` }
   const selectedMatchingCount = scopedEmployeeIds.length
   const monthDays = daysInPreviewMonth(previewMonth)
   const dayOptions = useMemo(() => Array.from({ length: monthDays }, (_, index) => index + 1), [monthDays])
@@ -103,10 +109,11 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
   const cyclePreview = useMemo(() => cyclePreviewFor(previewMonth, form.attendanceCycleStartDay, form.attendanceCycleEndDay), [previewMonth, form.attendanceCycleStartDay, form.attendanceCycleEndDay])
 
   const employeeIdsFor = (group: AttendancePolicyForm, sourceEmployees = activeEmployees) => sourceEmployees.filter(employee => employee.clientId === group.clientId && (!group.workLocationIds.length || group.workLocationIds.includes(employee.workLocationId)) && matchesScope(group.departments, employee.department) && matchesScope(group.designations, employee.designation) && !mappedEmployeePolicyById.has(employee.id)).map(employee => employee.id)
-  const defaultFor = (clientRows = clients, locationRows = locations, employeeRows = activeEmployees) => {
+  const defaultFor = (clientRows = clients, locationRows = locations, employeeRows = activeEmployees, sourceGroups = groups) => {
     const clientId = fixedClientId || clientRows.find(client => client.isActive)?.id || 0
     const next = { ...emptyForm, clientId, workLocationId: 0, workLocationIds: [] }
-    return { ...next, employeeIds: employeeIdsFor(next, employeeRows.filter(employee => employee.isActive)) }
+    const assigned = new Set(sourceGroups.filter(group => group.isActive).flatMap(group => group.employeeIds))
+    return { ...next, employeeIds: employeeRows.filter(employee => employee.isActive && employee.clientId === clientId && !assigned.has(employee.id)).map(employee => employee.id) }
   }
 
   useEffect(() => {
@@ -123,12 +130,12 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
       setEmployees(employeeRows)
       setDropdowns(dropdownRows)
       setGroups(groupRows)
-      setForm(current => current.clientId ? current : defaultFor(clientRows, activeLocations, employeeRows))
+      setForm(current => current.clientId ? current : defaultFor(clientRows, activeLocations, employeeRows, groupRows))
       setReady(true)
     })
     return () => { active = false }
   }, [])
-  useEffect(() => { setDrawerOpen(false) }, [fixedClientId])
+  useEffect(() => { setDrawerOpen(false); setEditingGroupIds([]) }, [fixedClientId])
 
   const policyRows = useMemo<AttendancePolicyRow[]>(() => {
     const grouped = new Map<string, AttendancePolicyRow & { locationSet: Set<string>; departmentSet: Set<string>; designationSet: Set<string>; employeeSet: Set<number> }>()
@@ -158,10 +165,11 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
     })).filter(row => !linkedEmployeeId || row.employeeIds.some(id => Number(id) === linkedEmployeeId))
   }, [groups, fixedClientId, linkedEmployeeId])
 
-  const reset = () => { setErrors([]); setEmployeeQuery(''); setForm(defaultFor()) }
+  const reset = () => { setErrors([]); setEmployeeQuery(''); setEditingGroupIds([]); setForm(defaultFor()) }
   const openNew = () => { reset(); setDrawerOpen(true) }
   const applyScope = (patch: Partial<AttendancePolicyForm>) => {
     setErrors([])
+    if (patch.clientId !== undefined && patch.clientId !== form.clientId) setEditingGroupIds([])
     setForm(current => {
       const next = { ...current, ...patch, ...(patch.clientId !== undefined && patch.clientId !== current.clientId ? { shiftId: null, allowedShiftIds: [] } : {}) }
       const scopedEmployees = activeEmployees.filter(employee => employee.clientId === next.clientId && (!next.workLocationIds.length || next.workLocationIds.includes(employee.workLocationId)))
@@ -185,7 +193,8 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
         const designations = keepDesignations(next.designations, patch.departments)
         return { ...next, department: patch.departments[0] || '', designation: designations[0] || '', designations }
       })() : patch.designations !== undefined ? { ...next, designation: patch.designations[0] || '' } : next
-      return { ...normalized, employeeIds: employeeIdsFor(normalized) }
+      const retained = normalized.clientId === current.clientId ? current.employeeIds.filter(id => savedEmployeeIds.has(id)) : []
+      return { ...normalized, employeeIds: [...new Set([...employeeIdsFor(normalized), ...retained])] }
     })
   }
   const set = <K extends keyof AttendancePolicyForm>(key: K, value: AttendancePolicyForm[K]) => { setErrors([]); setForm(current => ({ ...current, [key]: value })) }
@@ -213,6 +222,7 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
     if (cyclePreview.days > monthDays) next.push(`Attendance cycle cannot exceed ${monthDays} days for ${previewMonth}.`)
     if (buffer < 3 || buffer > 7) next.push('Payroll report generation day must be 3 to 7 days after attendance cycle end day.')
     if (!scopedEmployeeIds.length) next.push('Select at least one employee for the selected client and filters.')
+    if (unavailableEmployeeIds.length) next.push(`Review ${unavailableEmployeeIds.length} selected employee(s) unavailable in the current scope: ${unavailableEmployeeIds.map(employeeLabel).join(', ')}. Restore the scope or explicitly remove these assignments; none have been removed automatically.`)
     if (form.attendanceMode === 'Punch' && !form.allowedShiftIds?.length) next.push('Select at least one allowed shift for punch-based attendance.')
     if (form.attendanceMode === 'Punch' && form.shiftId && !form.allowedShiftIds?.includes(form.shiftId)) next.push('Default shift must belong to the allowed list.')
     setErrors(next)
@@ -255,6 +265,7 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
   const edit = (group: AttendancePolicyRow) => {
     const rows = group.rows.length ? group.rows : [group]
     setErrors([])
+    setEditingGroupIds(rows.map(row => row.id))
     setForm({
       ...emptyForm,
       ...group,
@@ -318,7 +329,8 @@ export default function AttendanceGroupsManager({ onMessage, fixedClientId, link
         </Row>
         <Form.Item><AntCheckbox checked={form.isActive} onChange={event => set('isActive', event.target.checked)}>Active</AntCheckbox></Form.Item>
         <AntCard className="attendance-group-panel attendance-group-members" title={`Employees (${selectedMatchingCount}/${matchingEmployees.length})`} size="small" extra={<Space className="attendance-employee-tools" wrap><Input allowClear placeholder="Search employee..." value={employeeQuery} onChange={event => setEmployeeQuery(event.target.value)} /><Button size="small" onClick={() => set('employeeIds', matchingIds)}>Select all</Button><Button size="small" onClick={() => set('employeeIds', [])}>Clear</Button></Space>}>
-          <div className="attendance-employee-picker">{visibleMatchingEmployees.length ? visibleMatchingEmployees.map(employee => <label className={form.employeeIds.includes(employee.id) ? 'selected' : ''} key={employee.id}><input type="checkbox" checked={form.employeeIds.includes(employee.id)} onChange={() => toggleEmployee(employee.id)} /><span>{fullName(employee)}</span><small>{employee.employeeCode} / {employee.department || 'No department'} / {employee.designation || 'No designation'}</small></label>) : <p>No employees match this scope.</p>}</div>
+          {!!unavailableEmployeeIds.length && <Alert type="warning" showIcon message="Saved assignments need review" description={<span>These selected employees are unavailable in the current scope and will not be removed automatically: {unavailableEmployeeIds.map(id => <label key={id} style={{ display: 'block' }}><input type="checkbox" checked onChange={() => toggleEmployee(id)} /> {employeeLabel(id)}</label>)}</span>} />}
+          <div className="attendance-employee-picker">{visibleMatchingEmployees.length ? visibleMatchingEmployees.map(employee => <label className={form.employeeIds.includes(employee.id) ? 'selected' : ''} key={employee.id}><input type="checkbox" checked={form.employeeIds.includes(employee.id)} onChange={() => toggleEmployee(employee.id)} /><span>{fullName(employee)}</span><small>{employee.employeeCode} / {employee.department || 'No department'} / {employee.designation || 'No designation'}{mappedEmployeePolicyById.has(employee.id) && savedEmployeeIds.has(employee.id) ? ` / Also assigned to ${mappedEmployeePolicyById.get(employee.id)} — review the assignment` : ''}</small></label>) : <p>No employees match this scope.</p>}</div>
         </AntCard>
         <Divider />
         <div className="attendance-group-actions"><Button htmlType="button" onClick={reset}>Reset</Button><Button htmlType="button" type="primary" loading={saving} onClick={() => void save()}>{form.id ? 'Update policy' : 'Save policy'}</Button></div>

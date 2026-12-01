@@ -602,7 +602,7 @@ ORDER BY c.Name, w.Name, g.name;", new { ClientId = clientId, ReportingManagerUs
 
     public async Task<(AttendanceGroup? Group, string? Error)> SaveAttendanceGroupAsync(SaveAttendanceGroupRequest request)
     {
-        if (request.WorkLocationId <= 0 || string.IsNullOrWhiteSpace(request.Department) || string.IsNullOrWhiteSpace(request.Designation))
+        if (request.Id <= 0 && (request.WorkLocationId <= 0 || string.IsNullOrWhiteSpace(request.Department) || string.IsNullOrWhiteSpace(request.Designation)))
         {
             var (groups, batchError) = await SaveAttendanceGroupBatchAsync(new SaveAttendanceGroupBatchRequest
             {
@@ -620,24 +620,39 @@ ORDER BY c.Name, w.Name, g.name;", new { ClientId = clientId, ReportingManagerUs
                 AttendanceCycleEndDay = request.AttendanceCycleEndDay,
                 PayrollReportGenerationDay = request.PayrollReportGenerationDay,
                 IsActive = request.IsActive,
-                EmployeeIds = request.EmployeeIds ?? []
+                EmployeeIds = request.EmployeeIds ?? [],
+                Reassignments = request.Reassignments
             });
             return (groups.FirstOrDefault(), batchError);
         }
-
-        var validationError = await ValidateAttendanceGroupAsync(request);
-        if (validationError is not null) return (null, validationError);
 
         await using var connection = CreateConnection();
         await connection.OpenAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         var id = request.Id;
-        var payload = CleanAttendanceGroupRequest(request);
         await connection.ExecuteScalarAsync<int>("SELECT Id FROM clients WHERE Id=@ClientId FOR UPDATE", request, transaction);
+        var employeeIds = (request.EmployeeIds ?? []).Distinct().ToArray();
+        await LockPolicyEmployeesAsync(connection, transaction, request.ClientId, employeeIds);
+        if (id > 0)
+        {
+            var savedBatch = await connection.QueryFirstOrDefaultAsync<string>("SELECT COALESCE(policy_batch_id,'') FROM attendance_groups WHERE id=@Id AND client_id=@ClientId FOR UPDATE", request, transaction);
+            if (savedBatch is null) return (null, "Attendance group was not found for the selected client.");
+            if (!string.IsNullOrWhiteSpace(request.PolicyBatchId) && request.PolicyBatchId.Trim() != savedBatch)
+                return (null, "The destination attendance policy changed. Refresh it before saving.");
+            request.PolicyBatchId = savedBatch;
+        }
+        var validationError = await ValidateAttendanceGroupAsync(request, connection, transaction);
+        if (validationError is not null) return (null, validationError);
+        var payload = CleanAttendanceGroupRequest(request);
         var shiftError = await ValidateShiftReferenceAsync(connection, transaction, request.ClientId, request.ShiftId);
         if (shiftError is not null) return (null, shiftError);
         var policyShiftError = await ValidatePolicyShiftsAsync(connection, transaction, request.ClientId, request, request.ShiftId);
         if (policyShiftError is not null) return (null, policyShiftError);
+        var moveError = await ApplyReviewedPolicyReassignmentsAsync(connection, transaction, request.ClientId, request.PolicyBatchId?.Trim() ?? "", id, employeeIds, request.IsActive, request.Reassignments);
+        if (moveError is not null) return (null, moveError);
+        var duplicateError = request.IsActive ? await FindAttendanceGroupDuplicateAsync(connection, request.ClientId, request.PolicyBatchId?.Trim() ?? "", id,
+            [request.WorkLocationId], [string.IsNullOrWhiteSpace(request.Department) ? "All" : request.Department.Trim()], [string.IsNullOrWhiteSpace(request.Designation) ? "All" : request.Designation.Trim()], employeeIds, transaction) : null;
+        if (duplicateError is not null) return (null, duplicateError);
         if (id == 0)
         {
             id = (int)await connection.ExecuteScalarAsync<long>(@"INSERT INTO attendance_groups (client_id, policy_batch_id, name, work_location_id, department, designation, work_week, attendance_cycle_start_day, attendance_cycle_end_day, payroll_report_generation_day, is_active)
@@ -648,7 +663,6 @@ VALUES (@ClientId, @PolicyBatchId, @Name, @WorkLocationId, @Department, @Designa
             var updated = await connection.ExecuteAsync(@"UPDATE attendance_groups SET policy_batch_id=@PolicyBatchId, name=@Name, work_location_id=@WorkLocationId, department=@Department, designation=@Designation, work_week=@WorkWeek, attendance_cycle_start_day=@AttendanceCycleStartDay, attendance_cycle_end_day=@AttendanceCycleEndDay, payroll_report_generation_day=@PayrollReportGenerationDay, is_active=@IsActive WHERE id=@Id AND client_id=@ClientId", payload, transaction);
             if (updated == 0) return (null, "Attendance group was not found for the selected client.");
         }
-        var employeeIds = (request.EmployeeIds ?? new List<int>()).Distinct().ToArray();
         await connection.ExecuteAsync("UPDATE attendance_groups SET shift_id=@ShiftId WHERE id=@Id AND client_id=@ClientId", new { request.ShiftId, Id = id, request.ClientId }, transaction);
         await SavePolicyShiftsAsync(connection, transaction, request.ClientId, id, request);
         await connection.ExecuteAsync("DELETE FROM attendance_group_employees WHERE attendance_group_id=@Id", new { Id = id }, transaction);
@@ -667,8 +681,10 @@ VALUES (@ClientId, @PolicyBatchId, @Name, @WorkLocationId, @Department, @Designa
         var batchId = string.IsNullOrWhiteSpace(request.PolicyBatchId) ? Guid.NewGuid().ToString() : request.PolicyBatchId.Trim();
         await using var connection = CreateConnection();
         await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await connection.ExecuteScalarAsync<int>("SELECT Id FROM clients WHERE Id=@ClientId FOR UPDATE", request, transaction);
         var allLocations = (await connection.QueryAsync<(int Id, string Name)>(@"SELECT Id, Name FROM worklocations
-WHERE ClientId=@ClientId AND IsActive=TRUE", new { request.ClientId })).ToDictionary(item => item.Id, item => item.Name);
+WHERE ClientId=@ClientId AND IsActive=TRUE", new { request.ClientId }, transaction)).ToDictionary(item => item.Id, item => item.Name);
         var requestedLocationIds = request.WorkLocationIds.Where(id => id > 0).Distinct().ToArray();
         if (requestedLocationIds.Any(id => !allLocations.ContainsKey(id)))
             return ([], "One or more selected work locations do not belong to this client.");
@@ -679,7 +695,7 @@ WHERE ClientId=@ClientId AND IsActive=TRUE", new { request.ClientId })).ToDictio
 
         // Empty filters mean all active employees in this client, including unassigned locations.
         var scopedEmployees = (await connection.QueryAsync<(int Id, int WorkLocationId, string Department, string Designation)>(@"SELECT Id, COALESCE(WorkLocationId,0), COALESCE(Department,''), COALESCE(Designation,'') FROM employees
-WHERE IsActive=TRUE AND ClientId=@ClientId", new { request.ClientId })).ToList();
+WHERE IsActive=TRUE AND ClientId=@ClientId ORDER BY Id FOR UPDATE", new { request.ClientId }, transaction)).ToList();
         var matchingEmployees = scopedEmployees.Where(employee => MatchesAttendancePolicyScope(
             employee.WorkLocationId, employee.Department, employee.Designation,
             requestedLocationIds, requestedDepartments, requestedDesignations)).ToList();
@@ -701,15 +717,14 @@ WHERE IsActive=TRUE AND ClientId=@ClientId", new { request.ClientId })).ToList()
         var groupDepartment = requestedDepartments.Length == 1 ? requestedDepartments[0] : "All";
         var groupDesignation = requestedDesignations.Length == 1 ? requestedDesignations[0] : "All";
 
-        var duplicateError = request.IsActive ? await FindAttendanceGroupDuplicateAsync(connection, request.ClientId, batchId, 0, selectedLocationIds.Length == 0 ? [0] : selectedLocationIds, selectedDepartments.Length == 0 ? ["All"] : selectedDepartments, selectedDesignations.Length == 0 ? ["All"] : selectedDesignations, employeeIds) : null;
-        if (duplicateError is not null) return ([], duplicateError);
-
-        await using var transaction = await connection.BeginTransactionAsync();
-        await connection.ExecuteScalarAsync<int>("SELECT Id FROM clients WHERE Id=@ClientId FOR UPDATE", request, transaction);
         var shiftError = await ValidateShiftReferenceAsync(connection, transaction, request.ClientId, request.ShiftId);
         if (shiftError is not null) return ([], shiftError);
         var policyShiftError = await ValidatePolicyShiftsAsync(connection, transaction, request.ClientId, request, request.ShiftId);
         if (policyShiftError is not null) return ([], policyShiftError);
+        var moveError = await ApplyReviewedPolicyReassignmentsAsync(connection, transaction, request.ClientId, batchId, 0, employeeIds, request.IsActive, request.Reassignments);
+        if (moveError is not null) return ([], moveError);
+        var duplicateError = request.IsActive ? await FindAttendanceGroupDuplicateAsync(connection, request.ClientId, batchId, 0, selectedLocationIds.Length == 0 ? [0] : selectedLocationIds, selectedDepartments.Length == 0 ? ["All"] : selectedDepartments, selectedDesignations.Length == 0 ? ["All"] : selectedDesignations, employeeIds, transaction) : null;
+        if (duplicateError is not null) return ([], duplicateError);
         await connection.ExecuteAsync("DELETE FROM attendance_groups WHERE client_id=@ClientId AND policy_batch_id=@PolicyBatchId", new { request.ClientId, PolicyBatchId = batchId }, transaction);
         var existingNames = await connection.QueryAsync<string>(@"SELECT name FROM attendance_groups
 WHERE client_id=@ClientId AND (@PolicyBatchId='' OR COALESCE(policy_batch_id, '')<>@PolicyBatchId)", new { request.ClientId, PolicyBatchId = batchId }, transaction);
@@ -1862,11 +1877,11 @@ WHERE age.attendance_group_id IN @Ids
     {
         request.Id,
         request.ClientId,
-        PolicyBatchId = string.IsNullOrWhiteSpace(request.PolicyBatchId) ? Guid.NewGuid().ToString() : request.PolicyBatchId.Trim(),
+        PolicyBatchId = request.Id > 0 ? request.PolicyBatchId?.Trim() ?? "" : string.IsNullOrWhiteSpace(request.PolicyBatchId) ? Guid.NewGuid().ToString() : request.PolicyBatchId.Trim(),
         Name = request.Name.Trim(),
         request.WorkLocationId,
-        Department = (request.Department ?? string.Empty).Trim(),
-        Designation = (request.Designation ?? string.Empty).Trim(),
+        Department = string.IsNullOrWhiteSpace(request.Department) ? "All" : request.Department.Trim(),
+        Designation = string.IsNullOrWhiteSpace(request.Designation) ? "All" : request.Designation.Trim(),
         WorkWeek = (request.WorkWeek ?? string.Empty).Trim(),
         request.AttendanceCycleStartDay,
         request.AttendanceCycleEndDay,
@@ -1966,13 +1981,11 @@ WHERE ClientId=@ClientId AND IsActive=TRUE AND Id IN @EmployeeIds;", new { reque
         return null;
     }
 
-    private async Task<string?> ValidateAttendanceGroupAsync(SaveAttendanceGroupRequest request)
+    private async Task<string?> ValidateAttendanceGroupAsync(SaveAttendanceGroupRequest request, MySqlConnection connection, System.Data.IDbTransaction transaction)
     {
         if (request.ClientId <= 0) return "Select a client.";
         if (string.IsNullOrWhiteSpace(request.Name)) return "Group name is required.";
-        if (request.WorkLocationId <= 0) return "Select a work location.";
-        if (string.IsNullOrWhiteSpace(request.Department)) return "Select a department.";
-        if (string.IsNullOrWhiteSpace(request.Designation)) return "Select a designation.";
+        if (request.WorkLocationId < 0) return "Select a valid work location or all locations.";
         if (!await IsValidWorkWeekAsync((request.WorkWeek ?? string.Empty).Trim())) return "Select a valid work week.";
         if (!IsValidDay(request.AttendanceCycleStartDay) || !IsValidDay(request.AttendanceCycleEndDay) || !IsValidDay(request.PayrollReportGenerationDay))
             return "Attendance cycle and report generation days must be between 1 and 31.";
@@ -1986,23 +1999,16 @@ WHERE ClientId=@ClientId AND IsActive=TRUE AND Id IN @EmployeeIds;", new { reque
         var employeeIds = (request.EmployeeIds ?? new List<int>()).Distinct().ToArray();
         if (employeeIds.Length == 0) return "Select at least one employee.";
 
-        await using var connection = CreateConnection();
-        await connection.OpenAsync();
         var duplicateName = await connection.ExecuteScalarAsync<int>(@"SELECT COUNT(*) FROM attendance_groups
-WHERE client_id=@ClientId AND name=@Name AND id<>@Id", new { request.ClientId, Name = request.Name.Trim(), request.Id });
+WHERE client_id=@ClientId AND name=@Name AND id<>@Id", new { request.ClientId, Name = request.Name.Trim(), request.Id }, transaction);
         if (duplicateName > 0) return "A group with this name already exists for this client.";
-        var locationOk = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM worklocations WHERE Id=@WorkLocationId AND ClientId=@ClientId AND IsActive=TRUE", new { request.ClientId, request.WorkLocationId });
+        var locationOk = request.WorkLocationId == 0 ? 1 : await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM worklocations WHERE Id=@WorkLocationId AND ClientId=@ClientId AND IsActive=TRUE", new { request.ClientId, request.WorkLocationId }, transaction);
         if (locationOk == 0) return "Selected work location does not belong to this client.";
-        if (request.IsActive)
-        {
-            var duplicateError = await FindAttendanceGroupDuplicateAsync(connection, request.ClientId, (request.PolicyBatchId ?? string.Empty).Trim(), request.Id, [request.WorkLocationId], [(request.Department ?? string.Empty).Trim()], [(request.Designation ?? string.Empty).Trim()], employeeIds);
-            if (duplicateError is not null) return duplicateError;
-        }
         var matchingEmployeeIds = (await connection.QueryAsync<int>(@"SELECT Id FROM employees
-WHERE IsActive=TRUE AND ClientId=@ClientId AND WorkLocationId=@WorkLocationId
-AND (@Department='All' OR Department=@Department)
-AND (@Designation='All' OR Designation=@Designation)
-AND Id IN @EmployeeIds", new { request.ClientId, request.WorkLocationId, Department = (request.Department ?? string.Empty).Trim(), Designation = (request.Designation ?? string.Empty).Trim(), EmployeeIds = employeeIds })).Distinct().ToHashSet();
+WHERE IsActive=TRUE AND ClientId=@ClientId AND (@WorkLocationId=0 OR WorkLocationId=@WorkLocationId)
+AND (@Department='' OR @Department='All' OR Department=@Department)
+AND (@Designation='' OR @Designation='All' OR Designation=@Designation)
+AND Id IN @EmployeeIds", new { request.ClientId, request.WorkLocationId, Department = (request.Department ?? string.Empty).Trim(), Designation = (request.Designation ?? string.Empty).Trim(), EmployeeIds = employeeIds }, transaction)).Distinct().ToHashSet();
         return matchingEmployeeIds.Count == employeeIds.Length
             ? null
             : "Selected employees must belong to the selected client, work location, department and designation.";
@@ -2031,18 +2037,26 @@ AND Id IN @EmployeeIds", new { request.ClientId, request.WorkLocationId, Departm
         return null;
     }
 
-    private static async Task<string?> FindAttendanceGroupDuplicateAsync(MySqlConnection connection, int clientId, string policyBatchId, int excludeGroupId, int[] locationIds, string[] departments, string[] designations, int[] employeeIds)
+    private static async Task<string?> FindAttendanceGroupDuplicateAsync(MySqlConnection connection, int clientId, string policyBatchId, int excludeGroupId, int[] locationIds, string[] departments, string[] designations, int[] employeeIds, System.Data.IDbTransaction? transaction = null)
     {
-        var duplicateEmployee = await connection.QueryFirstOrDefaultAsync<(string EmployeeName, string PolicyName)>(@"SELECT CONCAT(e.FirstName, ' ', e.LastName) AS EmployeeName, g.name AS PolicyName
+        var duplicateEmployee = await connection.QueryFirstOrDefaultAsync<(int EmployeeId, string EmployeeName, string EmployeeCode, string PolicyName)>(@"SELECT e.Id AS EmployeeId, CONCAT(COALESCE(e.FirstName,''), ' ', COALESCE(e.LastName,'')) AS EmployeeName, e.EmployeeCode, g.name AS PolicyName
 FROM attendance_group_employees age
 JOIN attendance_groups g ON g.id=age.attendance_group_id
 JOIN employees e ON e.Id=age.employee_id
 WHERE g.client_id=@ClientId AND g.is_active=TRUE AND age.employee_id IN @EmployeeIds
 AND g.id<>@ExcludeGroupId
 AND (@PolicyBatchId='' OR COALESCE(g.policy_batch_id, '')<>@PolicyBatchId)
-LIMIT 1;", new { ClientId = clientId, PolicyBatchId = policyBatchId, ExcludeGroupId = excludeGroupId, EmployeeIds = employeeIds });
-        if (!string.IsNullOrWhiteSpace(duplicateEmployee.EmployeeName))
-            return $"{duplicateEmployee.EmployeeName.Trim()} is already mapped in policy {duplicateEmployee.PolicyName}.";
+LIMIT 1;", new { ClientId = clientId, PolicyBatchId = policyBatchId, ExcludeGroupId = excludeGroupId, EmployeeIds = employeeIds }, transaction);
+        if (duplicateEmployee.EmployeeId > 0)
+        {
+            var employeeLabel = !string.IsNullOrWhiteSpace(duplicateEmployee.EmployeeName) ? duplicateEmployee.EmployeeName.Trim()
+                : !string.IsNullOrWhiteSpace(duplicateEmployee.EmployeeCode) ? duplicateEmployee.EmployeeCode : $"Employee {duplicateEmployee.EmployeeId}";
+            return $"{employeeLabel} is already mapped in policy {duplicateEmployee.PolicyName}.";
+        }
+
+        // Explicit employee rosters may share filters after a reviewed move.
+        // Their memberships, rather than those filter labels, define overlap.
+        if (employeeIds.Length > 0) return null;
 
         var duplicateScope = await connection.QueryFirstOrDefaultAsync<(string LocationName, string Department, string Designation, string PolicyName)>(@"SELECT COALESCE(w.Name, '') AS LocationName, g.department AS Department, g.designation AS Designation, g.name AS PolicyName
 FROM attendance_groups g
@@ -2053,7 +2067,7 @@ AND g.work_location_id IN @LocationIds
 AND g.department IN @Departments
 AND g.designation IN @Designations
 AND (@PolicyBatchId='' OR COALESCE(g.policy_batch_id, '')<>@PolicyBatchId)
-LIMIT 1;", new { ClientId = clientId, PolicyBatchId = policyBatchId, ExcludeGroupId = excludeGroupId, LocationIds = locationIds, Departments = departments, Designations = designations });
+LIMIT 1;", new { ClientId = clientId, PolicyBatchId = policyBatchId, ExcludeGroupId = excludeGroupId, LocationIds = locationIds, Departments = departments, Designations = designations }, transaction);
         return !string.IsNullOrWhiteSpace(duplicateScope.PolicyName)
             ? $"Policy already exists for {duplicateScope.LocationName} / {duplicateScope.Department} / {duplicateScope.Designation}."
             : null;

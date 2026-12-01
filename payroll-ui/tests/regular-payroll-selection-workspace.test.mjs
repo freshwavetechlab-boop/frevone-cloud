@@ -19,7 +19,7 @@ const text = node => Array.isArray(node) ? node.map(text).join(' ') : typeof nod
 
 // Actual PayRunsPanel hooks and command construction; API services are synthetic
 // transports and no application, payroll worker or database is started.
-function mount({ runs = [], adjustments = [], auth = { user: { id: 9, clientId: null, isActive: true, roles: ['super_admin'], permissions: ['payroll.run', 'security.manage'] } }, extraPolicy = false, missingAttendance = [] } = {}) {
+function mount({ runs = [], adjustments = [], auth = { user: { id: 9, clientId: null, isActive: true, roles: ['super_admin'], permissions: ['payroll.run', 'security.manage'] } }, extraPolicy = false, missingAttendance = [], workspaceResult } = {}) {
   const slots = [], effects = [], detailRequests = [], creates = [], retries = [], forbiddenWrites = [], locationReads = []
   const employees = [employee(1), employee(2), employee(3, 8, 30), ...(extraPolicy ? [employee(4, 7, 20)] : [])]
   const groups = [group(11, 7, 'P1', [1, 2]), group(21, 8, 'P3', [3]), ...(extraPolicy ? [group(12, 7, 'P2', [4])] : [])]
@@ -58,6 +58,7 @@ function mount({ runs = [], adjustments = [], auth = { user: { id: 9, clientId: 
     if (request === 'react-router-dom') return { Link: 'Link', useSearchParams: () => [search, () => { throw Error('Unexpected route write') }] }
     if (request.endsWith('.css')) return {}
     if (request === '../services/payrollService') return services
+    if (request === '../services/payrollWorkspaceService') return { getPayrollWorkspaceResult: async (_locations, forceRefresh) => workspaceResult ? workspaceResult(forceRefresh, { clients, employees, runs, setup: defaults, adjustments, groups, locations }) : ({ ok: true, data: { clients, employees, runs, setup: defaults, adjustments, groups, locations } }) }
     if (request === '../services/settingsService') return { getSetup: async () => defaults, getWorkLocations: async () => locations }
     if (request === '../services/leaveAttendanceService') return {
       getAttendanceGroups: async () => groups,
@@ -69,6 +70,7 @@ function mount({ runs = [], adjustments = [], auth = { user: { id: 9, clientId: 
       return { ok: true, data: { clientId, month, policyBatchId, groupIds, storageAvailable: false, version: `scope-${clientId}-${policyBatchId}`, rows: employees.filter(row => ids.has(row.id) && row.clientId === clientId).map(row => ({ key: `employee:${row.id}`, employeeId: row.id, workLocationId: row.workLocationId, workLocationName: locations.find(location => location.id === row.workLocationId)?.name, nativePart: false, recorded: true, issue: '' })) } }
     } }
     if (request === './AuthGate') return { useAuthSession: () => auth }
+    if (request === './agentic/PayrollAgenticBridge') return { usePayrollNativeTool: () => null, usePayrollNativeState() {}, usePayrollAgenticPage() {} }
     if (request === '../hooks/useRecruitmentPreferences') return { useSessionPreference: (key, initial) => react.useState(key.startsWith('payroll.context.client:') ? 7 : key.startsWith('payroll.context.period:') ? '2026-10' : initial) }
     if (request === '../data/payrollDefaults') return { setup0: defaults }
     if (request === './ClientOption') return { clientChoice: row => ({ value: row.id, label: row.name, code: row.code }) }
@@ -94,7 +96,7 @@ function mount({ runs = [], adjustments = [], auth = { user: { id: 9, clientId: 
   const all = (predicate, node) => {
     if (Array.isArray(node)) return node.flatMap(child => all(predicate, child))
     if (!node?.props) return []
-    return [...(predicate(node.props, node) ? [node.props] : []), ...['children', 'action', 'notice', 'footer'].flatMap(key => all(predicate, node.props[key]))]
+    return [...(predicate(node.props, node) ? [node.props] : []), ...['children', 'action', 'notice', 'footer', 'message', 'description'].flatMap(key => all(predicate, node.props[key]))]
   }
   const render = () => {
     let iterations = 0
@@ -126,6 +128,19 @@ test('first-screen single employee choice queues only that employee and explicit
   assert.equal(h.creates[0].body.clientId, 7)
   assert.equal(h.creates[0].body.payPeriod, '2026-10')
   assert.deepEqual(h.forbiddenWrites, [])
+})
+
+test('a payroll data failure cannot display false empty roster/policy facts and Retry restores the existing employee picker', async () => {
+  const h = mount({ workspaceResult: (forceRefresh, data) => forceRefresh ? { ok: true, data } : { ok: false, data: null, error: 'Attendance policies could not be loaded. Synthetic timeout.' } })
+  await flush(h)
+  assert.match(h.text(), /Payroll data unavailable.*Synthetic timeout/)
+  assert.doesNotMatch(h.text(), /No policy configured|0 employees/)
+  assert.equal(h.picker(), undefined); assert.equal(h.action(), undefined)
+  const retry = h.one(props => typeof props.onClick === 'function' && text(props.children) === 'Retry payroll data')
+  assert.ok(retry); retry.onClick(); await flush(h)
+  assert.deepEqual(h.picker().employees.map(row => row.id), [1, 2])
+  assert.doesNotMatch(h.text(), /Payroll data unavailable/)
+  assert.equal(h.creates.length, 0); assert.deepEqual(h.forbiddenWrites, [])
 })
 
 test('clearing the first-screen selection never queues the whole roster', async () => {

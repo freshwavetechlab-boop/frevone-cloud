@@ -1,0 +1,9 @@
+.session-conflict-modal .ant-modal-content { border-radius: 16px; }
+.session-conflict-modal .ant-modal-title { color: #24304b; font-size: 18px; }
+.session-conflict-modal .ant-modal-body { padding-block: 14px 4px; }
+.session-conflict-facts { display: grid; gap: 12px; padding: 16px; margin: 16px 0 4px; border: 1px solid #e6e2f2; border-radius: 12px; background: #faf9ff; }
+.session-conflict-facts > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; }
+.session-conflict-facts dt { color: #798199; font-size: 12px; }
+.session-conflict-facts dd { margin: 0; color: #24304b; font-size: 13px; overflow-wrap: anywhere; }
+.session-conflict-modal .ant-modal-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.session-conflict-modal .ant-modal-footer .ant-btn { margin: 0 !important; height: auto; min-height: 34px; white-space: normal; }

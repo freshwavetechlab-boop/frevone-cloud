@@ -4,6 +4,7 @@ import { recruitmentDeleteActions } from './recruitmentDeleteFeedback'
 import { activeClientHeader, beginClientScopedWrite, configureClientRequestScope } from './clientRequestScope'
 import { readHttpErrorText } from '../utils/httpErrorMessage'
 import { apiTransportError, isApiWrite, isFetchNetworkFailure, noReadableApiResponse, serverRequestId, unreadableApiResponse } from '../utils/apiTransportFeedback'
+import { ensureBrowserSession } from './browserSession'
 
 export const api = resolveRuntimeApiBase(
   import.meta.env.VITE_API_URL,
@@ -46,24 +47,27 @@ function notifyLoading() {
 }
 
 export async function apiRequest(path: string, options: ApiOptions = {}) {
+  const sessionOwner = await ensureBrowserSession()
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 30000)
   const stopLoading = startLoading(options)
   const stopScopedWrite = beginClientScopedWrite(path, options.method)
   const headers = new Headers(options.headers)
   const isFormData = options.body instanceof FormData
-  const legacyToken = sessionStorage.getItem(legacyTokenKey) || localStorage.getItem(legacyTokenKey)
+  const legacyToken = sessionStorage.getItem(legacyTokenKey)
 
   if (options.body && !isFormData && !headers.has('Content-Type')) headers.set('Content-Type', jsonContent)
   if (legacyToken && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${legacyToken}`)
-  const activeClient = activeClientHeader(path, options.method)
+  headers.set('X-Session-Owner', sessionOwner)
+  const requestToken = headers.get('Authorization')?.replace(/^Bearer\s+/i, '')
+  const activeClient = headers.get('X-Client-Id') || activeClientHeader(path, options.method)
   if (activeClient) headers.set('X-Client-Id', activeClient)
 
   try {
     const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
-    const response = await fetch(apiUrl(path), { ...options, headers, credentials: 'include', signal })
+    const response = await fetch(apiUrl(path), { ...options, headers, credentials: 'omit', signal })
     if (response.status === 403 && activeClient) window.dispatchEvent(new Event('payroll:client-access-refresh'))
-    if (response.status === 401) {
+    if (response.status === 401 && requestToken && sessionStorage.getItem(legacyTokenKey) === requestToken) {
       configureClientRequestScope(null)
       sessionStorage.removeItem(legacyTokenKey)
       localStorage.removeItem(legacyTokenKey)
@@ -125,16 +129,18 @@ export async function postForm<TResult>(path: string, body: FormData, fallback: 
   return mutateJson(path, { ...options, method: 'POST', body }, fallback)
 }
 
-export function postFormWithProgress<TResult>(path: string, body: FormData, fallback: TResult, onProgress: (percent: number) => void, timeoutMs = 120000, timeoutMessage = 'Upload timed out.'): Promise<ApiResult<TResult>> {
+export async function postFormWithProgress<TResult>(path: string, body: FormData, fallback: TResult, onProgress: (percent: number) => void, timeoutMs = 120000, timeoutMessage = 'Upload timed out.'): Promise<ApiResult<TResult>> {
+  const sessionOwner = await ensureBrowserSession()
   return new Promise(resolve => {
     const request = new XMLHttpRequest()
     const stopScopedWrite = beginClientScopedWrite(path, 'POST')
     let scopedWriteFinished = false
     const finishScopedWrite = () => { if (!scopedWriteFinished) { scopedWriteFinished = true; stopScopedWrite() } }
-    const legacyToken = sessionStorage.getItem(legacyTokenKey) || localStorage.getItem(legacyTokenKey)
+    const legacyToken = sessionStorage.getItem(legacyTokenKey)
     request.open('POST', apiUrl(path))
-    request.withCredentials = true
+    request.withCredentials = false
     if (legacyToken) request.setRequestHeader('Authorization', `Bearer ${legacyToken}`)
+    request.setRequestHeader('X-Session-Owner', sessionOwner)
     const activeClient = activeClientHeader(path, 'POST')
     if (activeClient) request.setRequestHeader('X-Client-Id', activeClient)
     request.onloadend = finishScopedWrite
@@ -145,7 +151,7 @@ export function postFormWithProgress<TResult>(path: string, body: FormData, fall
       const requestId = serverRequestId(name => request.getResponseHeader?.(name))
       const diagnostic = requestId ? { requestId } : {}
       if (request.status === 403 && activeClient) window.dispatchEvent(new Event('payroll:client-access-refresh'))
-      if (request.status === 401) {
+      if (request.status === 401 && legacyToken && sessionStorage.getItem(legacyTokenKey) === legacyToken) {
         configureClientRequestScope(null)
         sessionStorage.removeItem(legacyTokenKey)
         localStorage.removeItem(legacyTokenKey)

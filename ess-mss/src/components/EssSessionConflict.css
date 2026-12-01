@@ -1,0 +1,22 @@
+.ess-session-conflict-modal .ant-modal-content { border-radius: 16px; padding: 24px; }
+.ess-session-conflict-modal .ant-modal-title { padding-right: 24px; font-size: 1rem; color: #172136; }
+.ess-session-conflict-copy { display: grid; gap: 14px; padding-top: 10px; color: #526078; font-size: .82rem; line-height: 1.55; }
+.ess-session-conflict-copy p { margin: 0; }
+.ess-session-conflict-copy dl { display: grid; gap: 10px; margin: 0; padding: 14px; border: 1px solid #e4e9f0; border-radius: 10px; background: #f8fafc; }
+.ess-session-conflict-copy dl > div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 10px; }
+.ess-session-conflict-copy dt { color: #7b8496; font-size: .74rem; }
+.ess-session-conflict-copy dd { margin: 0; color: #28364e; overflow-wrap: anywhere; }
+.ess-session-conflict-copy .ess-session-conflict-note { padding: 11px 12px; border: 1px solid #f5dfb0; border-radius: 9px; color: #805b1c; background: #fffaf0; font-size: .76rem; }
+.ess-session-conflict-copy .ess-session-conflict-error { padding: 10px 12px; border-radius: 9px; color: #b42318; background: #fff1f2; font-size: .77rem; }
+.ess-session-conflict-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
+.ess-session-conflict-actions button { min-height: 40px; padding: 9px 12px; border: 1px solid #d9e0ea; border-radius: 9px; background: #fff; color: #475569; font: inherit; font-size: .77rem; font-weight: 650; cursor: pointer; }
+.ess-session-conflict-actions button.is-primary { border-color: #146ab6; color: #fff; background: #146ab6; }
+.ess-session-conflict-actions button:disabled { opacity: .65; cursor: not-allowed; }
+.ess-session-conflict-actions button:focus-visible { outline: 2px solid #146ab6; outline-offset: 3px; }
+.ess-login .ess-session-ended-notice { padding: 10px 12px; border: 1px solid #f5dfb0; border-radius: 9px; background: #fffaf0; color: #805b1c !important; font-size: .75rem !important; }
+@media(max-width: 480px) {
+  .ess-session-conflict-modal .ant-modal-content { padding: 20px; }
+  .ess-session-conflict-actions { flex-direction: column-reverse; }
+  .ess-session-conflict-actions button { width: 100%; }
+  .ess-session-conflict-copy dl > div { grid-template-columns: 1fr; gap: 2px; }
+}

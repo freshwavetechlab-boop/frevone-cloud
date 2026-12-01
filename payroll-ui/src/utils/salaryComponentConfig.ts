@@ -26,6 +26,8 @@ export function validateSalaryComponent(row: Component, components: Component[],
   const unchanged = (keys: (keyof Component)[]) => !!original && keys.every(key => row[key] === original[key])
   if (original && (original.calculationType === 'Daily Rate') !== (row.calculationType === 'Daily Rate')) errors.push('Create a separate component to change between monthly and daily rates. Existing employee amounts must not be reinterpreted.')
   if (!row.name.trim()) errors.push('Enter a component name.')
+  if (row.name.length > 160) errors.push('Use up to 160 characters for the component name.')
+  if (row.code.length > 80) errors.push('Use up to 80 characters for the component code.')
   if (!unchanged(['code'])) {
     if (!/^[A-Z][A-Z0-9_]*$/i.test(row.code)) errors.push('Code must start with a letter and contain only letters, numbers or underscores.')
     if (formulaValues.includes(row.code.toUpperCase()) || ['MIN', 'MAX', 'ROUND', 'ROUNDUP', 'ROUNDDOWN', 'SUM'].includes(row.code.toUpperCase()) || /_(MONTHLY|EARNED)$/i.test(row.code)) errors.push('This code is reserved for calculation values. Choose another code.')

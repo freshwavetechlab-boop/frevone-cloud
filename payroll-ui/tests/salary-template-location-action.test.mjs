@@ -34,6 +34,7 @@ function mount(name, buildProps, overrides = {}) {
       if (dependency === 'react/jsx-runtime') return jsx
       if (dependency === 'antd') return antd
       if (dependency === '@ant-design/icons') return new Proxy({}, { get: (_, key) => symbol(String(key)) })
+      if (dependency === './agentic/PayrollAgenticBridge') return { usePayrollAgenticPage() {} }
       if (dependency === '../hooks/useRecruitmentPreferences' && dependency in overrides) return { ...overrides[dependency], useSessionPreference: (_key, initial) => hooks.useState(initial) }
       if (dependency in overrides) return Object.hasOwn(overrides[dependency], 'default') ? { __esModule: true, ...overrides[dependency] } : overrides[dependency]
       if (!dependency.startsWith('.')) return require(dependency)
@@ -146,5 +147,20 @@ test('a rejected template Save keeps the editor and never persists location bind
     fixture.host.button('Save template').props.onClick(); await fixture.host.settle()
     assert.equal(fixture.saves.length, 1); assert.deepEqual(fixture.writes, [])
     assert.equal(fixture.host.all(node => node.type === ComponentsPanel).length, 1)
+  } finally { fixture.close() }
+})
+
+test('native Main template editor blocks negative BASIC before saving but keeps zero and variable subtraction configurable', async () => {
+  const fixture = await designer()
+  try {
+    const { host } = fixture
+    const change = formula => { host.one(node => node.type === ComponentsPanel).props.onUpdate('1', { formula, value: '', calculationType: 'Formula' }); host.render() }
+    change('-1')
+    assert.equal(host.button('Save template').props.disabled, true)
+    host.button('Save template').props.onClick(); await host.settle()
+    assert.ok(host.all(node => node.type === antd.Alert && String(node.props.description).includes('salary amount cannot be negative')).length || host.all(node => /cannot be negative/.test(JSON.stringify(node.props.children))).length)
+    assert.equal(fixture.saves.length, 0)
+    change('0'); assert.equal(host.button('Save template').props.disabled, false)
+    change('CTC - HRA'); assert.equal(host.button('Save template').props.disabled, false, 'employee-dependent formulas are checked during simulation')
   } finally { fixture.close() }
 })
