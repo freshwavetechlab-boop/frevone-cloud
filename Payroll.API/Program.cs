@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.DataProtection;
 using System.Text.Json;
 using Dapper;
+using MySqlConnector;
 using SmartComponents.LocalEmbeddings;
 
 // Friendly local aliases:
@@ -116,6 +117,7 @@ builder.Services.AddCors(options =>
             .AllowCredentials();
     });
 });
+builder.Services.AddMemoryCache();
 
 builder.Services.AddSingleton<OrganizationRepository>();
 builder.Services.AddSingleton<SettingsRepository>();
@@ -442,6 +444,7 @@ app.Use(async (context, next) =>
     }
 });
 
+app.UseMiddleware<TenantSubdomainScopeMiddleware>();
 app.UseMiddleware<SelectedClientScopeMiddleware>();
 app.UseMiddleware<WorkflowActionMiddleware>();
 
@@ -471,6 +474,15 @@ app.MapPost("/api/auth/login", async (AuthRepository repository, LoginRequest re
     var attempt = await repository.LoginWithSessionPolicyAsync(request, context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
     if (attempt.Conflict is not null) return Results.Conflict(attempt.Conflict);
     var result = attempt.Response;
+    if (result is not null && TenantSubdomain.TryGetFromRequest(context, app.Configuration["TenantDomains:RootDomain"], out var tenantSubdomain))
+    {
+        var client = await context.RequestServices.GetRequiredService<OrganizationRepository>().GetClientBrandBySubdomainAsync(tenantSubdomain);
+        if (client is null || !TenantSubdomain.CanAccessClient(result.User, client.Id))
+        {
+            await repository.LogoutAsync(result.Token, result.User, context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
+            return Results.StatusCode(client is null ? StatusCodes.Status404NotFound : StatusCodes.Status403Forbidden);
+        }
+    }
     // Browser sessions use a tab-owned bearer token; a shared cookie would sign another tab in automatically.
     if (result is not null && string.IsNullOrEmpty(request.ClientSessionId))
         WriteAuthCookie(context, AuthCookieName, result.Token, result.ExpiresAt);
@@ -3682,6 +3694,16 @@ app.MapGet("/api/organization", async (OrganizationRepository repository) =>
 .WithName("GetOrganization")
 .WithOpenApi();
 
+app.MapGet("/api/public/client-brand", async (OrganizationRepository repository, HttpContext context) =>
+{
+    if (!TenantSubdomain.TryGetFromRequest(context, app.Configuration["TenantDomains:RootDomain"], out var subdomain))
+        return Results.NotFound();
+    var client = await repository.GetClientBrandBySubdomainAsync(subdomain);
+    return client is null ? Results.NotFound() : Results.Ok(new { client.Name, client.LogoDataUrl });
+})
+.WithName("GetPublicClientBrand")
+.WithOpenApi();
+
 app.MapGet("/api/public/organization-brand", async (OrganizationRepository repository) =>
 {
     var organization = await repository.GetAsync();
@@ -4585,6 +4607,8 @@ app.MapPost("/api/clients", async (OrganizationRepository repository, Client cli
     if (!HasPermission(context, "settings.manage")) return Results.StatusCode(StatusCodes.Status403Forbidden);
     if (string.IsNullOrWhiteSpace(client.Name))
         return Results.BadRequest(new { error = "Client name is required." });
+    try { client.Subdomain = TenantSubdomain.Normalize(client.Subdomain); }
+    catch (ArgumentException exception) { return Results.BadRequest(new { error = exception.Message }); }
     if (!string.IsNullOrWhiteSpace(client.LogoDataUrl))
     {
         if (client.LogoDataUrl.Length > 1_500_000)
@@ -4604,8 +4628,15 @@ app.MapPost("/api/clients", async (OrganizationRepository repository, Client cli
         }
     }
     client.Name = client.Name.Trim();
-    var id = await repository.SaveClientAsync(client);
-    return Results.Ok(new { id });
+    try
+    {
+        var id = await repository.SaveClientAsync(client);
+        return Results.Ok(new { id });
+    }
+    catch (MySqlException exception) when (exception.Number == 1062)
+    {
+        return Results.Conflict(new { error = "That portal subdomain is already assigned to another client." });
+    }
 })
 .WithName("SaveClient")
 .WithOpenApi();

@@ -144,7 +144,9 @@ export async function changePassword(currentPassword: string, newPassword: strin
 }
 
 export async function organizationBrand() {
-  const response = await fetch(`${apiBase}/api/public/organization-brand`)
+  const clientResponse = await fetch(`${apiBase}/api/public/client-brand`, { credentials: 'omit' }).catch(() => null)
+  if (clientResponse?.ok) return clientResponse.json() as Promise<OrganizationBrand>
+  const response = await fetch(`${apiBase}/api/public/organization-brand`, { credentials: 'omit' })
   return response.ok ? (response.json() as Promise<OrganizationBrand>) : null
 }
 

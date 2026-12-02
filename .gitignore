@@ -23,6 +23,11 @@ playwright-e2e/
 .env
 .env.*
 !.env.example
+
+# Local agent tooling and generated workspaces
+.agents/
+.gravitas/
+gravitas/
 .bootstrap/
 .build/
 .codex-build/

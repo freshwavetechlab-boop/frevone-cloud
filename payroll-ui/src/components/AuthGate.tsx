@@ -9,6 +9,7 @@ import type { AuthUser } from '../types/payroll'
 import { recruitmentLoginPath } from '../utils/recruitmentDashboardAccess'
 import { navigationIsVisible } from '../utils/navigationVisibility'
 import { useToast } from './ToastProvider'
+import { useTenantBrand } from './TenantBrandProvider'
 import { assignedClients, isSelectedClientUser, projectClientAccess } from '../utils/clientAccess'
 import { configureClientRequestScope, setActiveClientRequestScope } from '../services/clientRequestScope'
 import './SessionConflict.css'
@@ -21,6 +22,7 @@ const AuthSessionContext = createContext<AuthSession | null>(null)
 export const useAuthSession = () => useContext(AuthSessionContext)
 
 export default function AuthGate({ children }: { children: ReactNode }) {
+  const tenantBrand = useTenantBrand()
   const navigate = useNavigate()
   const location = useLocation()
   const toast = useToast()
@@ -124,7 +126,30 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   const useProductLogo = (event: SyntheticEvent<HTMLImageElement>) => { event.currentTarget.onerror = null; event.currentTarget.src = productLogo }
   if (loading) return <main className="auth-shell"><section className="auth-card"><img className="auth-product-logo" src={loginLogo} onError={useProductLogo} alt="Frevo One HR" /></section></main>
-  if (!user) return <><main className="auth-shell"><section className="auth-card auth-login-card"><div className="auth-brand-panel"><img className="auth-product-logo" src={loginLogo} onError={useProductLogo} alt="Frevo One HR" /></div><form onSubmit={login}><label><span>Email</span><input value={email} onChange={event => setEmail(event.target.value)} autoComplete="username" placeholder="Enter email or login ID" disabled={signingIn} /></label><label><span>Password</span><div className="auth-password-field"><input type={showPassword ? 'text' : 'password'} value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" placeholder="Enter password" disabled={signingIn} /><button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} title={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(current => !current)} disabled={signingIn}>{showPassword ? <EyeInvisibleOutlined /> : <EyeOutlined />}</button></div></label>{error && <strong className="auth-error">{error}</strong>}<button className="auth-submit" type="submit" disabled={signingIn}>{signingIn ? 'Signing in...' : 'Sign in'}</button></form></section></main><Modal open={Boolean(sessionConflict)} title="You are already signed in" className="session-conflict-modal" okText="Terminate older session & sign in" cancelText="Cancel" confirmLoading={signingIn} closable={!signingIn} maskClosable={false} cancelButtonProps={{ disabled: signingIn }} onCancel={() => { if (!signingIn) { setSessionConflict(null); setPassword('') } }} onOk={() => { if (sessionConflict) void signIn(sessionConflict.email, sessionConflict.password, sessionConflict.detail.sessionConflictToken) }}>
+  if (!user) return <><main className={tenantBrand ? 'tenant-auth-shell' : 'auth-shell'}>
+    {tenantBrand ? <section className="tenant-auth-card">
+      <div className="tenant-auth-brand-side">
+        <div className="tenant-auth-badge"><span aria-hidden="true" />Authorized Workspace</div>
+        <div className="tenant-auth-signing">Signing in to</div>
+        <div className="tenant-auth-client">
+          <img src={tenantBrand.logoDataUrl} alt={tenantBrand.name} />
+          <strong>{tenantBrand.name}</strong>
+          <span>Client Workspace</span>
+        </div>
+        <h1>One Platform. Every Employee.<br />Endless Possibilities.</h1>
+        <p className="tenant-auth-description">Unified HR, payroll, statutory compliance, and attendance.</p>
+        <div className="tenant-auth-powered"><span>Powered by</span><img src={productLogo} onError={useProductLogo} alt="Frevo One" /></div>
+      </div>
+      <form className="tenant-auth-form" onSubmit={login}>
+        <header><h2>Sign in to your account</h2><p>Use your organization credentials to continue.</p></header>
+        <label><span>Email or Login ID</span><input value={email} onChange={event => setEmail(event.target.value)} autoComplete="username" placeholder="Enter email or login ID" disabled={signingIn} /></label>
+        <label><span>Password</span><div className="auth-password-field"><input type={showPassword ? 'text' : 'password'} value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" placeholder="Enter password" disabled={signingIn} /><button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} title={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(current => !current)} disabled={signingIn}>{showPassword ? <EyeInvisibleOutlined /> : <EyeOutlined />}</button></div></label>
+        {error && <strong className="auth-error" role="alert">{error}</strong>}
+        <button className="auth-submit" type="submit" disabled={signingIn}>{signingIn ? 'Signing in...' : 'Sign in'}</button>
+        <div className="tenant-auth-secure"><span><i aria-hidden="true" />Secure tenant session</span></div>
+      </form>
+    </section> : <section className="auth-card auth-login-card"><div className="auth-brand-panel"><img className="auth-product-logo" src={loginLogo} onError={useProductLogo} alt="Frevo One HR" /></div><form onSubmit={login}><label><span>Email</span><input value={email} onChange={event => setEmail(event.target.value)} autoComplete="username" placeholder="Enter email or login ID" disabled={signingIn} /></label><label><span>Password</span><div className="auth-password-field"><input type={showPassword ? 'text' : 'password'} value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" placeholder="Enter password" disabled={signingIn} /><button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} title={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(current => !current)} disabled={signingIn}>{showPassword ? <EyeInvisibleOutlined /> : <EyeOutlined />}</button></div></label>{error && <strong className="auth-error">{error}</strong>}<button className="auth-submit" type="submit" disabled={signingIn}>{signingIn ? 'Signing in...' : 'Sign in'}</button></form></section>}
+  </main><Modal open={Boolean(sessionConflict)} title="You are already signed in" className="session-conflict-modal" okText="Terminate older session & sign in" cancelText="Cancel" confirmLoading={signingIn} closable={!signingIn} maskClosable={false} cancelButtonProps={{ disabled: signingIn }} onCancel={() => { if (!signingIn) { setSessionConflict(null); setPassword('') } }} onOk={() => { if (sessionConflict) void signIn(sessionConflict.email, sessionConflict.password, sessionConflict.detail.sessionConflictToken) }}>
     <Alert type="warning" showIcon message="Another login session is active" description="Continue here only after ending your older session. Unsaved work in the older tab or device may be lost." />
     {sessionConflict && <dl className="session-conflict-facts"><div><dt>Device</dt><dd>{sessionConflict.detail.activeSession.device || 'Another browser or device'}</dd></div><div><dt>Signed in</dt><dd>{sessionDate(sessionConflict.detail.activeSession.startedAtUtc)}</dd></div></dl>}
   </Modal></>
@@ -151,6 +176,7 @@ function sessionDate(value: string) {
 }
 
 function RequiredPasswordChange({ user, onChanged, onLogout }: { user: AuthUser; onChanged: (user: AuthUser) => void; onLogout: () => Promise<void> }) {
+  const tenantBrand = useTenantBrand()
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -170,7 +196,7 @@ function RequiredPasswordChange({ user, onChanged, onLogout }: { user: AuthUser;
     } finally { setSaving(false) }
   }
   return <main className="auth-shell"><section className="auth-card auth-login-card">
-    <div className="auth-brand-panel"><img className="auth-product-logo" src={productLogo} alt="Frevo One HR" /></div>
+    <div className="auth-brand-panel"><img className="auth-product-logo" src={tenantBrand?.logoDataUrl || productLogo} alt={tenantBrand?.name || 'Frevo One HR'} /></div>
     <form onSubmit={event => void submit(event)}>
       <h2>Change temporary password</h2><p>{user.displayName}, choose your own password to continue.</p>
       <label><span>Temporary password</span><input type="password" autoComplete="current-password" required value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} disabled={saving} /></label>

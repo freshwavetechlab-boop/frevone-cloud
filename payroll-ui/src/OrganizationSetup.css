@@ -1460,6 +1460,36 @@ body.portal-shell-mounted #root .module-shell .module-content{flex:1 0 auto!impo
 .payslip-preview header b.payslip-logo-mark img{width:100%!important;height:100%!important;object-fit:contain!important;padding:4px!important}
 @media(max-width:640px){.auth-card.auth-login-card,.auth-card{padding:22px!important;border-radius:15px!important}.auth-product-logo{width:100%!important;height:110px!important}.shell-bottom-brand{margin-left:-12px!important;margin-right:-10px!important;padding-inline:14px!important}}
 
+/* Client-subdomain sign-in. The central/root login keeps its existing auth-shell. */
+.tenant-auth-shell{min-height:100vh;display:grid;place-items:center;padding:32px;background:radial-gradient(ellipse at 18% 18%,#e5f1ff 0,transparent 48%),linear-gradient(135deg,#f3f8fc,#edf5fc 55%,#f7fafc)}
+.tenant-auth-card{width:min(1100px,100%);min-height:610px;display:grid;grid-template-columns:1fr 1fr;overflow:hidden;border:1px solid #d3e0ea;border-radius:20px;background:#fff;box-shadow:0 28px 80px #102b451c}
+.tenant-auth-brand-side{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:42px 50px;text-align:center;background:linear-gradient(145deg,#e9f3ff 0%,#dff7f4 100%)}
+.tenant-auth-badge{display:flex;align-items:center;gap:10px;padding:9px 16px;border:1px solid #cfe0e6;border-radius:999px;background:#ffffffb8;color:#18243b;font-size:14px;font-weight:600;box-shadow:0 5px 14px #173e5010}
+.tenant-auth-badge span,.tenant-auth-secure i{width:10px;height:10px;display:inline-block;border-radius:50%;background:#55b9b3}
+.tenant-auth-signing{margin:38px 0 12px;color:#627386;font-size:13px;font-weight:800;letter-spacing:1px;text-transform:uppercase}
+.tenant-auth-client{width:min(100%,360px);min-height:112px;display:grid;grid-template-columns:82px minmax(0,1fr);grid-template-rows:1fr 1fr;align-items:end;column-gap:16px;padding:20px 24px;border:1px solid #d6e0e7;border-radius:14px;background:#fff;box-shadow:0 12px 28px #183c5014;text-align:left}
+.tenant-auth-client img{grid-column:1;grid-row:1/3;width:82px;height:68px;align-self:center;object-fit:contain}
+.tenant-auth-client strong{grid-column:2;grid-row:1;align-self:end;color:#0b1933;font-size:22px;line-height:1.2;overflow-wrap:anywhere}
+.tenant-auth-client span{grid-column:2;grid-row:2;align-self:start;margin-top:4px;color:#526172;font-size:14px}
+.tenant-auth-brand-side h1{margin:34px 0 10px;color:#0c1a32;font-size:28px;font-weight:800;line-height:1.25}
+.tenant-auth-description{max-width:390px;margin:0;color:#435766;font-size:17px;line-height:1.55}
+.tenant-auth-powered{width:100%;display:flex;flex-direction:column;align-items:center;gap:7px;margin-top:30px;padding-top:20px;border-top:1px solid #bcd7dc;color:#506271;font-size:14px}
+.tenant-auth-powered img{width:190px;height:42px;object-fit:contain}
+.tenant-auth-form{display:flex;flex-direction:column;justify-content:center;gap:22px;padding:54px 58px}
+.tenant-auth-form header{margin-bottom:14px}
+.tenant-auth-form h2{margin:0 0 8px;color:#0b1730;font-size:30px;font-weight:800;line-height:1.2}
+.tenant-auth-form header p{margin:0;color:#53606c;font-size:16px;line-height:1.5}
+.tenant-auth-form label{display:grid;gap:8px;color:#111827;font-size:15px;font-weight:600}
+.tenant-auth-form input{height:52px!important;border-radius:11px!important;font-size:16px!important}
+.tenant-auth-form .auth-password-field{grid-template-columns:minmax(0,1fr) 52px!important;border-radius:11px!important}
+.tenant-auth-form .auth-password-field button{width:52px!important;height:50px!important}
+.tenant-auth-form .auth-submit{height:54px!important;margin-top:0;font-size:17px}
+.tenant-auth-secure{display:flex;justify-content:center;margin-top:26px;color:#4b5563;font-size:14px}
+.tenant-auth-secure span{display:flex;align-items:center;gap:9px}
+.tenant-auth-secure i{width:9px;height:9px;background:#4bb78d}
+@media(max-width:800px){.tenant-auth-shell{padding:20px}.tenant-auth-card{grid-template-columns:1fr;max-width:560px}.tenant-auth-brand-side{padding:30px 28px}.tenant-auth-signing{margin-top:24px}.tenant-auth-brand-side h1{margin-top:24px;font-size:24px}.tenant-auth-powered{margin-top:22px}.tenant-auth-form{gap:18px;padding:38px 34px}.tenant-auth-form header{margin-bottom:4px}.tenant-auth-form h2{font-size:26px}}
+@media(max-width:460px){.tenant-auth-shell{padding:12px}.tenant-auth-card{min-height:0;border-radius:14px}.tenant-auth-brand-side{padding:24px 18px}.tenant-auth-client{min-height:94px;padding:14px 16px;grid-template-columns:64px minmax(0,1fr);column-gap:12px}.tenant-auth-client img{width:64px;height:58px}.tenant-auth-client strong{font-size:18px}.tenant-auth-form{padding:30px 22px}.tenant-auth-form h2{font-size:23px}.tenant-auth-description{font-size:15px}}
+
 /* Edited product logo has no extra canvas padding; keep sidebar branding clean and unclipped. */
 body.portal-shell-mounted #root .module-shell .side-head .brand.product-brand .product-brand-logo{
   width:calc(100% - 16px)!important;

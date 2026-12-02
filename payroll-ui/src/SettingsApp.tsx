@@ -48,6 +48,7 @@ import ActionNotifications from './components/ActionNotifications'
 import PayrollInactivityNotifications from './components/PayrollInactivityNotifications'
 import MailAutomationProvider from './components/MailAutomationProvider'
 import { useAuthSession } from './components/AuthGate'
+import { useTenantBrand } from './components/TenantBrandProvider'
 import SettingsPage from './pages/SettingsPage'
 import { getOrganization } from './services/settingsService'
 import { getClients } from './services/payrollService'
@@ -314,6 +315,7 @@ const modulePaths: Record<ModuleCode, string> = {
 
 export default function SettingsApp() {
   const session = useAuthSession()
+  const tenantBrand = useTenantBrand()
   const currentUser = session?.user
   const grantedPermissions = new Set(currentUser?.permissions ?? [])
   const permissions = currentUser?.permissions ?? []
@@ -576,7 +578,7 @@ export default function SettingsApp() {
     let active = true
     void getClients().then(rows => {
       if (!active) return
-      setScopedClient(rows.find(row => row.id === clientId) ?? { id: clientId, name: `Client #${clientId}`, code: '', contactPerson: '', email: '', phone: '', address: '', logoDataUrl: '', payScheduleJson: '{}', isActive: true })
+      setScopedClient(rows.find(row => row.id === clientId) ?? { id: clientId, name: `Client #${clientId}`, code: '', subdomain: '', contactPerson: '', email: '', phone: '', address: '', logoDataUrl: '', payScheduleJson: '{}', isActive: true })
     })
     return () => { active = false }
   }, [clientScopedAdmin, currentUser?.clientId])
@@ -981,7 +983,7 @@ export default function SettingsApp() {
       <div className="hrms-topbar">
         <div className="hrms-topbar-left">
           <Button className="hrms-mobile-nav-trigger" type="text" aria-label="Open navigation" icon={<MenuUnfoldOutlined />} onClick={() => setNavOpen(true)} />
-          {shellOrg.logoDataUrl && <img className="topbar-org-logo" src={shellOrg.logoDataUrl} alt={`${shellOrg.name || 'Organization'} logo`} title={shellOrg.name || 'Organization'} />}
+          {(tenantBrand?.logoDataUrl || shellOrg.logoDataUrl) && <img className="topbar-org-logo" src={tenantBrand?.logoDataUrl || shellOrg.logoDataUrl} alt={`${tenantBrand?.name || shellOrg.name || 'Organization'} logo`} title={tenantBrand?.name || shellOrg.name || 'Organization'} />}
         </div>
         <div className="hrms-topbar-tools">
           <div className="hrms-topbar-primary-actions" role="group" aria-label="Workspace controls">

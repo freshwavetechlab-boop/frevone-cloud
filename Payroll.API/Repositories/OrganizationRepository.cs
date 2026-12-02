@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS clients (
     Email VARCHAR(150),
     Phone VARCHAR(50),
     Address VARCHAR(500),
+    Subdomain VARCHAR(63) NULL,
     LogoDataUrl LONGTEXT NULL,
     PayScheduleJson JSON NULL,
     IsActive BOOLEAN NOT NULL DEFAULT TRUE,
@@ -168,7 +169,9 @@ CREATE TABLE IF NOT EXISTS employees (
         await EnsureColumnAsync(connection, "RegisteredOfficeAddress", "TEXT NULL AFTER AddressLine2");
         await EnsureColumnAsync(connection, "CorporateOfficeAddress", "TEXT NULL AFTER RegisteredOfficeAddress");
         await EnsureTableColumnAsync(connection, "clients", "PayScheduleJson", "JSON NULL");
+        await EnsureTableColumnAsync(connection, "clients", "Subdomain", "VARCHAR(63) NULL AFTER Address");
         await EnsureTableColumnAsync(connection, "clients", "LogoDataUrl", "LONGTEXT NULL AFTER Address");
+        await EnsureIndexAsync(connection, "clients", "UX_Clients_Subdomain", "CREATE UNIQUE INDEX UX_Clients_Subdomain ON clients (Subdomain)");
         await EnsureTableColumnAsync(connection, "worklocations", "ClientId", "INT NOT NULL DEFAULT 0 AFTER Id");
         await EnsureTableColumnAsync(connection, "employees", "ReportingManagerUserId", "INT NULL AFTER ReportingManagerId");
         await EnsureTableColumnAsync(connection, "worklocations", "ClientName", "VARCHAR(250) NULL AFTER ClientId");
@@ -405,21 +408,31 @@ WHERE Id = @Id;";
         return clients;
     }
 
+    public async Task<Client?> GetClientBrandBySubdomainAsync(string subdomain)
+    {
+        await using var connection = CreateConnection();
+        await connection.OpenAsync();
+        await PrepareDatabaseAsync(connection);
+        return await connection.QueryFirstOrDefaultAsync<Client>(@"SELECT Id,Name,Subdomain,LogoDataUrl,IsActive
+FROM clients WHERE Subdomain=@Subdomain AND IsActive=TRUE LIMIT 1", new { Subdomain = subdomain });
+    }
+
     public async Task<int> SaveClientAsync(Client client)
     {
         await using var connection = CreateConnection();
         await connection.OpenAsync();
         await PrepareDatabaseAsync(connection);
         client.PayScheduleJson = NormalizeJsonObject(client.PayScheduleJson);
+        client.Subdomain = TenantSubdomain.Normalize(client.Subdomain);
         if (client.Id == 0)
         {
-            const string sql = "INSERT INTO clients (Name, Code, ContactPerson, Email, Phone, Address, LogoDataUrl, PayScheduleJson, IsActive) VALUES (@Name, @Code, @ContactPerson, @Email, @Phone, @Address, @LogoDataUrl, @PayScheduleJson, @IsActive); SELECT LAST_INSERT_ID();";
+            const string sql = "INSERT INTO clients (Name, Code, ContactPerson, Email, Phone, Address, Subdomain, LogoDataUrl, PayScheduleJson, IsActive) VALUES (@Name, @Code, @ContactPerson, @Email, @Phone, @Address, NULLIF(@Subdomain,''), @LogoDataUrl, @PayScheduleJson, @IsActive); SELECT LAST_INSERT_ID();";
             client.Id = (int)await connection.ExecuteScalarAsync<long>(sql, client);
             await PayrollDataTableStore.SyncClientPayScheduleAsync(connection, client.Id, client.PayScheduleJson);
             return client.Id;
         }
 
-        await connection.ExecuteAsync("UPDATE clients SET Name=@Name, Code=@Code, ContactPerson=@ContactPerson, Email=@Email, Phone=@Phone, Address=@Address, LogoDataUrl=@LogoDataUrl, PayScheduleJson=@PayScheduleJson, IsActive=@IsActive WHERE Id=@Id", client);
+        await connection.ExecuteAsync("UPDATE clients SET Name=@Name, Code=@Code, ContactPerson=@ContactPerson, Email=@Email, Phone=@Phone, Address=@Address, Subdomain=NULLIF(@Subdomain,''), LogoDataUrl=@LogoDataUrl, PayScheduleJson=@PayScheduleJson, IsActive=@IsActive WHERE Id=@Id", client);
         await connection.ExecuteAsync("UPDATE worklocations SET ClientName=@Name WHERE ClientId=@Id", client);
         await PayrollDataTableStore.SyncClientPayScheduleAsync(connection, client.Id, client.PayScheduleJson);
         return client.Id;
