@@ -87,7 +87,7 @@ export default function RecruitmentOfferMail({ clientId, ids, retryFailed, sendU
       if (!alive.current) return
       if (!result.ok || !result.data) { setError(result.error || 'Unable to queue offer emails. Retry this same action to check its result.'); return }
       onQueued(result.data)
-      if (result.data.totalEmails > 0) window.dispatchEvent(new Event('recruitment:roster-changed'))
+      if ((result.data.totalEmails ?? 0) > 0) window.dispatchEvent(new Event('recruitment:roster-changed'))
       window.dispatchEvent(new Event('hrms:actions-changed'))
     } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Unable to queue offer emails. Retry this same action to check its result.') }
     finally { sending.current = false; if (alive.current) setBusy(false) }
