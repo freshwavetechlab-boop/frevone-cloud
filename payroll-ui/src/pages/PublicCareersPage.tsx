@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowRightOutlined, BankOutlined, CheckCircleOutlined, CheckOutlined, ClearOutlined, ClockCircleOutlined, EnvironmentOutlined, FileTextOutlined, LaptopOutlined, LockOutlined, MailOutlined, PhoneOutlined, SafetyCertificateOutlined, TeamOutlined } from '@ant-design/icons'
 import { Alert, Button, Card, Checkbox, Form, Input, Modal, Popconfirm, Result, Skeleton, Space, Tag } from 'antd'
 import RecruitmentDynamicForm, { validateDynamicForm } from '../components/RecruitmentDynamicForm'
@@ -13,7 +13,7 @@ import type {
   DynamicFormField, PublicApplicationProcessingStatus, PublicApplicationSession, PublicApplicationVerification, PublicCandidateApplicationTracker, PublicFormValue, PublicRecruitmentJob, PublicUploadedFile, PublicUploadMetadata,
 } from '../types/recruitmentOrchestration'
 import { formatApiDateTime } from '../utils/apiDateTime'
-import { publicRecruitmentEmployer, publicRecruitmentJobView } from '../utils/publicRecruitmentPresentation'
+import { organizationInitials, publicCareersEmployerFallback, publicRecruitmentJobView } from '../utils/publicRecruitmentPresentation'
 import '../components/RecruitmentOrchestration.css'
 import './PublicCareersPage.css'
 
@@ -22,8 +22,11 @@ type Props = { slug?: string }
 export default function PublicCareersPage({ slug: suppliedSlug }: Props) {
   const notify = useToast()
   const slug = suppliedSlug || decodeURIComponent(window.location.pathname.split('/').filter(Boolean).at(-1) || '')
-  const [job, setJob] = useState<PublicRecruitmentJob | null>(null)
+  const [sourceJob, setSourceJob] = useState<PublicRecruitmentJob | null>(null)
   const [brand, setBrand] = useState<{ name: string; logoDataUrl: string } | null>(null)
+  const organizationName = brand?.name.trim()
+  const organization = organizationName || publicCareersEmployerFallback
+  const job = useMemo(() => sourceJob && publicRecruitmentJobView(sourceJob, organization), [sourceJob, organization])
   const [loading, setLoading] = useState(true)
   const [loadFailure, setLoadFailure] = useState<'not-found' | 'unavailable' | ''>('')
   const [session, setSession] = useState<PublicApplicationSession | null>(null)
@@ -53,7 +56,7 @@ export default function PublicCareersPage({ slug: suppliedSlug }: Props) {
 
   useEffect(() => {
     let active = true; setLoading(true)
-    void getPublicCareerJobResult(slug).then(response => { if (active) { setJob(response.data ? publicRecruitmentJobView(response.data) : null); setLoadFailure(response.ok ? '' : response.status === 404 ? 'not-found' : 'unavailable'); setLoading(false) } })
+    void getPublicCareerJobResult(slug).then(response => { if (active) { setSourceJob(response.data); setLoadFailure(response.ok ? '' : response.status === 404 ? 'not-found' : 'unavailable'); setLoading(false) } })
     return () => { active = false }
   }, [slug])
 
@@ -192,8 +195,7 @@ export default function PublicCareersPage({ slug: suppliedSlug }: Props) {
     setResumePrefill(null)
   }
 
-  const organization = brand?.name || publicRecruitmentEmployer
-  const branding = <CareersBrand name={organization} logo={brand?.logoDataUrl} />
+  const branding = <CareersBrand name={organizationName} logo={brand?.logoDataUrl} />
   if (loading) return <main className="public-career-page careers-page"><div className="public-career-shell">{branding}<Card><Skeleton active paragraph={{ rows: 12 }} /></Card></div></main>
   if (!job) return <main className="public-career-page careers-page"><div className="public-career-shell">{branding}<div className="public-success"><Result status={loadFailure === 'unavailable' ? 'error' : '404'} title={loadFailure === 'unavailable' ? 'Unable to load this job' : 'Job posting not found'} subTitle={loadFailure === 'unavailable' ? 'The recruitment service is temporarily unavailable. Please try again shortly.' : 'This link may be incorrect, closed or no longer public.'} /></div></div></main>
   if (result) return <main className="public-career-page careers-page"><div className="public-career-shell">{branding}<div className="public-success"><Result status="success" title={result.status === 'ResumeUpdated' ? 'Resume updated' : 'Application submitted'} subTitle={result.message || `Your application reference is ${result.applicationCode}.`} extra={<Space direction="vertical" size={12}><Tag color="green" icon={<CheckCircleOutlined />}>{result.applicationCode}</Tag><Alert showIcon type={processingStatus?.status === 'NeedsReview' ? 'warning' : processingStatus?.status === 'Completed' ? 'success' : 'info'} message={processingStatus?.status === 'NeedsReview' ? 'Processing issue detected' : processingStatus?.status === 'Completed' ? 'Processing complete' : 'Processing resume'} description={processingStatus?.message || 'Your application is saved. Resume processing is continuing.'} /><Button onClick={() => setTrackingOpen(true)}>View complete application status</Button><p>Keep this APP reference and your 6-digit tracking PIN to check this application later.</p></Space>} /></div></div><PublicApplicationTrackerModal open={trackingOpen} slug={slug} initialApplicationCode={result.applicationCode} initialPin={verificationCode} onClose={() => setTrackingOpen(false)} /></main>
@@ -347,10 +349,11 @@ function PublicApplicationTrackerModal({ open, slug, initialApplicationCode, ini
   </Modal>
 }
 
-function CareersBrand({ name, logo }: { name: string; logo?: string }) {
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase()
+function CareersBrand({ name, logo }: { name?: string; logo?: string }) {
+  const initials = organizationInitials(name)
+  const organization = name || publicCareersEmployerFallback
   return <header className="public-career-brand">
-    <div className="careers-company">{logo ? <img className="careers-organization-logo" src={logo} alt={`${name} logo`} /> : <span className="careers-company-mark" aria-hidden="true">{initials || <BankOutlined />}</span>}<div><b>{name}</b><span>Careers & opportunities</span></div></div>
+    <div className="careers-company">{logo ? <img className="careers-organization-logo" src={logo} alt={`${organization} logo`} /> : <span className="careers-company-mark" aria-hidden="true">{initials || <BankOutlined />}</span>}<div><b>{organization}</b><span>Careers & opportunities</span></div></div>
     <span className="careers-header-note"><LockOutlined /> Candidate application</span>
   </header>
 }

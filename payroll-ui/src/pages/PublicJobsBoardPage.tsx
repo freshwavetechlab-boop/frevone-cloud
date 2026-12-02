@@ -5,7 +5,7 @@ import { Alert, Button, Checkbox, Drawer, Empty, Input, Pagination, Select, Skel
 import { apiUrl } from '../services/apiClient'
 import { apiUtcDate } from '../utils/apiDateTime'
 import { emptyPublicJobFilters, filterPublicJobs, formatPublicJobSalary, formatRecruitmentExperience, publicJobApplyUrl, publicJobFiltersFromSearch, publicJobTitle, sortPublicJobs, type PublicCareerJob, type PublicJobFilters } from '../utils/publicJobsBoard'
-import { publicRecruitmentEmployer, publicRecruitmentJobView } from '../utils/publicRecruitmentPresentation'
+import { organizationInitials, publicCareersEmployerFallback, publicRecruitmentJobView } from '../utils/publicRecruitmentPresentation'
 import './PublicJobsBoardPage.css'
 
 const pageSize = 10
@@ -18,8 +18,12 @@ const date = (value?: string | null) => {
 export default function PublicJobsBoardPage() {
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => publicJobFiltersFromSearch(params), [params])
-  const [jobs, setJobs] = useState<PublicCareerJob[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState('')
+  const [openJobs, setOpenJobs] = useState<PublicCareerJob[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState('')
   const [brand, setBrand] = useState<{ name: string; logoDataUrl: string } | null>(null)
+  const organizationName = brand?.name.trim()
+  const organization = organizationName || publicCareersEmployerFallback
+  const initials = organizationInitials(organizationName)
+  const jobs = useMemo(() => openJobs.map(job => publicRecruitmentJobView(job, organization)), [openJobs, organization])
   const [refresh, setRefresh] = useState(0), [mobileFilters, setMobileFilters] = useState(false)
   const [search, setSearch] = useState(filters.q), [location, setLocation] = useState(filters.location)
   const sort = params.get('sort') === 'title' ? 'title' : 'recent'
@@ -31,9 +35,9 @@ export default function PublicJobsBoardPage() {
   }, [params, setParams])
   useEffect(() => {
     const previousTitle = document.title
-    document.title = `Careers | ${brand?.name || 'GA Digital'}`
+    document.title = organizationName ? `Careers | ${organizationName}` : 'Careers'
     return () => { document.title = previousTitle }
-  }, [brand?.name])
+  }, [organizationName])
   useEffect(() => { setSearch(filters.q); setLocation(filters.location) }, [filters.q, filters.location])
   useEffect(() => {
     const controller = new AbortController()
@@ -51,10 +55,10 @@ export default function PublicJobsBoardPage() {
       return response.json() as Promise<PublicCareerJob[]>
     }).then(result => {
       if (!active) return
-      if (Array.isArray(result)) setJobs(result.filter(job => !!publicJobApplyUrl(job)).map(job => publicRecruitmentJobView({ ...job, experienceRange: formatRecruitmentExperience(job) })))
-      else { setJobs([]); setError('We could not load the open jobs. Please try again.') }
+      if (Array.isArray(result)) setOpenJobs(result.filter(job => !!publicJobApplyUrl(job)).map(job => ({ ...job, experienceRange: formatRecruitmentExperience(job) })))
+      else { setOpenJobs([]); setError('We could not load the open jobs. Please try again.') }
       setLoading(false)
-    }).catch(() => { if (active) { setJobs([]); setError('We could not load the open jobs. Please try again.'); setLoading(false) } })
+    }).catch(() => { if (active) { setOpenJobs([]); setError('We could not load the open jobs. Please try again.'); setLoading(false) } })
     return () => { active = false; controller.abort() }
   }, [refresh])
   useEffect(() => {
@@ -82,7 +86,6 @@ export default function PublicJobsBoardPage() {
   const chooseJob = (slug?: string) => { const next = new URLSearchParams(params); if (slug) next.set('job', slug); else next.delete('job'); setParams(next) }
   const options = (key: 'jobLocation' | 'employmentType' | 'workMode' | 'experienceRange') => [...new Set(jobs.map(job => job[key]).filter(Boolean))].sort().map(value => ({ value, label: value }))
   const activeCount = [filters.type, filters.mode, filters.experience, filters.salary].filter(Boolean).length
-  const organization = brand?.name || publicRecruitmentEmployer
   const filterControls = <div className="public-jobs-filter-fields">
     <FilterSelect label="Experience" value={filters.experience} options={options('experienceRange')} onChange={value => update({ experience: value })} />
     <FilterSelect label="Employment type" value={filters.type} options={options('employmentType')} onChange={value => update({ type: value })} />
@@ -93,13 +96,13 @@ export default function PublicJobsBoardPage() {
   return <main className="public-jobs-board">
     <header className="public-jobs-header"><div className="public-jobs-header-inner">
       <a className="public-jobs-brand" href="/careers" aria-label={`${organization} careers home`}>
-        {brand?.logoDataUrl ? <img src={brand.logoDataUrl} alt="" /> : <span className="public-jobs-brand-mark" aria-hidden="true">GA</span>}
+        {brand?.logoDataUrl ? <img src={brand.logoDataUrl} alt="" /> : <span className="public-jobs-brand-mark" aria-hidden="true">{initials || <BankOutlined />}</span>}
         <span><strong>{organization}</strong><small>Careers & opportunities</small></span>
       </a><a className="public-jobs-nav" href="#open-jobs">Explore jobs <ArrowRightOutlined /></a>
     </div></header>
     <section className="public-jobs-hero"><div className="public-jobs-hero-inner">
-      <div className="public-jobs-hero-copy"><span className="public-jobs-eyebrow">YOUR NEXT CHAPTER STARTS HERE</span><h1>Good work. <span>Great possibilities.</span></h1><p>Explore opportunities with GA Digital. Find a role that fits your skills and take your next step with us.</p></div>
-      <div className="public-jobs-hero-note"><span className="public-jobs-live-dot" /> Open opportunities<span>Your next role with GA Digital.</span></div>
+      <div className="public-jobs-hero-copy"><span className="public-jobs-eyebrow">YOUR NEXT CHAPTER STARTS HERE</span><h1>Good work. <span>Great possibilities.</span></h1><p>Explore opportunities{organizationName && ` with ${organizationName}`}. Find a role that fits your skills and take your next step with us.</p></div>
+      <div className="public-jobs-hero-note"><span className="public-jobs-live-dot" /> Open opportunities<span>Find your next role{organizationName && ` with ${organizationName}`}.</span></div>
       <form className="public-jobs-search" onSubmit={event => { event.preventDefault(); update({ q: search.trim(), location }) }}>
         <label className="public-jobs-keywords"><span className="public-jobs-visually-hidden">Job title or skills</span><SearchOutlined /><Input aria-label="Job title or skills" value={search} onChange={event => setSearch(event.target.value)} placeholder="Job title or skills" bordered={false} allowClear /></label>
         <label className="public-jobs-location"><EnvironmentOutlined /><Select aria-label="Job location" showSearch allowClear placeholder="All locations" value={location || undefined} options={options('jobLocation')} onChange={value => setLocation(value || '')} bordered={false} optionFilterProp="label" /></label>
@@ -107,17 +110,17 @@ export default function PublicJobsBoardPage() {
       </form>
     </div></section>
     <div className="public-jobs-content" id="open-jobs">
-      <aside className="public-jobs-filter-sidebar" aria-label="Filter jobs"><div className="public-jobs-filter-title"><h2><FilterOutlined /> Filters</h2><button type="button" onClick={() => update({}, true)}>Reset all</button></div>{filterControls}<div className="public-jobs-filter-note"><BankOutlined /><p>Find your next opportunity with GA Digital.</p></div></aside>
+      <aside className="public-jobs-filter-sidebar" aria-label="Filter jobs"><div className="public-jobs-filter-title"><h2><FilterOutlined /> Filters</h2><button type="button" onClick={() => update({}, true)}>Reset all</button></div>{filterControls}<div className="public-jobs-filter-note"><BankOutlined /><p>Find your next opportunity{organizationName && ` with ${organizationName}`}.</p></div></aside>
       <section className="public-jobs-results" aria-labelledby="public-jobs-results-title">
-        <div className="public-jobs-results-heading"><div><span className="public-jobs-section-label">FIND YOUR FIT</span><h2 id="public-jobs-results-title">{loading && !jobs.length ? 'Open opportunities' : `${filtered.length} open ${filtered.length === 1 ? 'opportunity' : 'opportunities'}`}</h2><p>{filters.q ? `Results for “${filters.q}”` : 'Explore roles with GA Digital'}{filters.location ? ` · ${filters.location}` : ''}</p></div>
+        <div className="public-jobs-results-heading"><div><span className="public-jobs-section-label">FIND YOUR FIT</span><h2 id="public-jobs-results-title">{loading && !jobs.length ? 'Open opportunities' : `${filtered.length} open ${filtered.length === 1 ? 'opportunity' : 'opportunities'}`}</h2><p>{filters.q ? `Results for “${filters.q}”` : organizationName ? `Explore roles with ${organizationName}` : 'Explore open roles'}{filters.location ? ` · ${filters.location}` : ''}</p></div>
           <div className="public-jobs-result-controls"><Button className="public-jobs-mobile-filter" icon={<FilterOutlined />} onClick={() => setMobileFilters(true)}>Filters{activeCount ? ` (${activeCount})` : ''}</Button><Select aria-label="Sort jobs" value={sort} options={[{ value: 'recent', label: 'Newest first' }, { value: 'title', label: 'Job title A–Z' }]} onChange={value => { const next = new URLSearchParams(params); next.set('sort', value); next.delete('page'); setParams(next) }} /></div>
         </div>
         {(Object.values(filters).some(Boolean)) && <div className="public-jobs-active-filters"><span>Filtered results</span><button type="button" onClick={() => update({}, true)}>Clear all filters <CloseOutlined /></button></div>}
         {selectedMissing && <Alert type="info" showIcon message="This role is no longer listed. Explore the current opportunities below." closable onClose={() => chooseJob()} />}
         {error ? <div className="public-jobs-empty"><Empty description={error} /><Button type="primary" onClick={() => setRefresh(value => value + 1)}>Try again</Button></div>
           : loading && !jobs.length ? <div className="public-jobs-card-list" aria-label="Loading jobs">{[1, 2, 3].map(key => <div className="public-jobs-card" key={key}><Skeleton active paragraph={{ rows: 4 }} /></div>)}</div>
-          : !filtered.length ? <div className="public-jobs-empty"><SearchOutlined /><h3>{jobs.length ? 'No roles match your search' : 'No open roles right now'}</h3><p>{jobs.length ? 'Try another keyword, location or filter to discover more opportunities.' : 'Please check back soon for new opportunities with GA Digital.'}</p>{jobs.length > 0 && <Button onClick={() => update({}, true)}>Clear filters</Button>}</div>
-          : <div className="public-jobs-card-list" aria-label="Open jobs">{visible.map(job => <JobCard key={job.publicSlug} job={job} onView={() => chooseJob(job.publicSlug)} />)}</div>}
+          : !filtered.length ? <div className="public-jobs-empty"><SearchOutlined /><h3>{jobs.length ? 'No roles match your search' : 'No open roles right now'}</h3><p>{jobs.length ? 'Try another keyword, location or filter to discover more opportunities.' : 'Please check back soon for new opportunities.'}</p>{jobs.length > 0 && <Button onClick={() => update({}, true)}>Clear filters</Button>}</div>
+          : <div className="public-jobs-card-list" aria-label="Open jobs">{visible.map(job => <JobCard key={job.publicSlug} job={job} organization={organization} initials={initials} onView={() => chooseJob(job.publicSlug)} />)}</div>}
         {!error && filtered.length > pageSize && <Pagination className="public-jobs-pagination" current={page} pageSize={pageSize} total={filtered.length} showSizeChanger={false} onChange={value => { const next = new URLSearchParams(params); next.set('page', String(value)); setParams(next) }} />}
       </section>
     </div>
@@ -137,9 +140,9 @@ export default function PublicJobsBoardPage() {
 function FilterSelect({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) {
   return <label className="public-jobs-filter-label"><span>{label}</span><Select aria-label={`Filter ${label}`} showSearch allowClear value={value || undefined} placeholder="Any" options={options} optionFilterProp="label" onChange={value => onChange(value || '')} /></label>
 }
-function JobCard({ job, onView }: { job: PublicCareerJob; onView: () => void }) {
+function JobCard({ job, organization, initials, onView }: { job: PublicCareerJob; organization: string; initials: string; onView: () => void }) {
   return <article className="public-jobs-card">
-    <div className="public-jobs-card-heading"><div><span className="public-jobs-employer">{publicRecruitmentEmployer}</span><h3><button onClick={onView}>{publicJobTitle(job)}</button></h3><span className="public-jobs-reference">Job ID: {job.positionCode}</span></div><span className="public-jobs-employer-mark" aria-hidden="true">GA</span></div>
+    <div className="public-jobs-card-heading"><div><span className="public-jobs-employer">{organization}</span><h3><button onClick={onView}>{publicJobTitle(job)}</button></h3><span className="public-jobs-reference">Job ID: {job.positionCode}</span></div><span className="public-jobs-employer-mark" aria-hidden="true">{initials || <BankOutlined />}</span></div>
     <JobFacts job={job} />
     {(job.summary || job.rolePurpose) && <p className="public-jobs-summary">{job.summary || job.rolePurpose}</p>}
     <div className="public-jobs-tags">{[job.employmentType, job.workMode, ...(job.skills || []).slice(0, 4)].filter((value, index, all) => value && all.indexOf(value) === index).map(value => <span key={value}>{value}</span>)}</div>

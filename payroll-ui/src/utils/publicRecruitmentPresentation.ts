@@ -1,4 +1,9 @@
 export const publicRecruitmentEmployer = 'GA Digital Web Word Pvt. Ltd.'
+export const publicCareersEmployerFallback = 'Hiring organization'
+
+export function organizationInitials(name = '') {
+  return name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase()
+}
 
 type ClientIdentity = { clientName: string; positionCode: string; publicSlug: string }
 const displayFields = new Set([
@@ -24,10 +29,11 @@ function clientPattern(job: ClientIdentity) {
 
 // Presentation only: source JDs, internal references, form/option IDs, routes,
 // submitted values and public application URLs must remain unchanged.
-export function publicRecruitmentJobView<T extends ClientIdentity>(job: T): T {
+export function publicRecruitmentJobView<T extends ClientIdentity>(job: T, organizationName = publicCareersEmployerFallback): T {
+  const employer = organizationName.trim() || publicCareersEmployerFallback
   const pattern = clientPattern(job)
   const client = pattern ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?:[-_][\\p{L}][\\p{L}\\p{N}]*)?(?![\\p{L}\\p{N}])`, 'giu') : null
-  const copy = (value: string) => client ? value.replace(client, 'GA Digital') : value
+  const copy = (value: string) => client ? value.replace(client, () => employer) : value
   const location = (value: string) => {
     if (!pattern) return value
     // Site masters often contain "CLIENT-INSTITUTE - City". Keep the posting
@@ -39,7 +45,7 @@ export function publicRecruitmentJobView<T extends ClientIdentity>(job: T): T {
   }
   const project = (value: unknown, key = ''): unknown => {
     if (typeof value === 'string') {
-      if (key === 'clientName') return publicRecruitmentEmployer
+      if (key === 'clientName') return employer
       if (key === 'positionCode') return `JOB-${job.publicSlug.toUpperCase()}`
       if (key === 'jobLocation') return location(value)
       return displayFields.has(key) || displayLists.has(key) ? copy(value) : value
