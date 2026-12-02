@@ -1495,7 +1495,7 @@ app.MapPost("/api/ess/recruitment/requisitions", async (RecruitmentRepository re
     var (row, error) = await repository.SaveDraftAsync(request, user);
     if (row is null) return Results.BadRequest(new { error });
     await hiringCases.EnsureHiringCaseForRequisitionAsync(row.Id, user);
-    return Results.Ok(row);
+    return Results.Ok(await repository.GetAsync(row.Id, user) ?? row);
 });
 app.MapDelete("/api/ess/recruitment/requisitions/{id:long}", async (RecruitmentRepository repository, long id, HttpContext context) =>
 {
@@ -1607,7 +1607,7 @@ app.MapPost("/api/recruitment/requisitions", async (RecruitmentRepository reposi
     var (row, error) = await repository.SaveDraftAsync(request, user);
     if (row is null) return Results.BadRequest(new { error });
     await hiringCases.EnsureHiringCaseForRequisitionAsync(row.Id, user);
-    return Results.Ok(row);
+    return Results.Ok(await repository.GetAsync(row.Id, user) ?? row);
 });
 app.MapDelete("/api/recruitment/requisitions/{id:long}", async (RecruitmentRepository repository, long id, HttpContext context) =>
 {
@@ -2534,6 +2534,15 @@ app.MapGet("/api/employees/{employeeId:int}/activity-360", async (RecruitmentTal
     var user = CurrentUser(context);
     if (user.EmployeeId != employeeId && !HasPermission(context, "employees.view") && !HasPermission(context, "employees.manage") && !HasPermission(context, "settings.manage")) return Results.StatusCode(403);
     return Results.Ok(await repository.GetEmployee360Async(employeeId, user));
+});
+app.MapGet("/api/employees/{employeeId:int}/hiring-details", async (EmployeeRepository employees, RecruitmentTalentRepository recruitment,
+    AttachmentRepository attachments, int employeeId, int clientId, HttpContext context) =>
+{
+    if (!HasPermission(context, "employees.view") && !HasPermission(context, "employees.manage") && !HasPermission(context, "settings.manage"))
+        return Results.StatusCode(403);
+    if (!CanAccessClient(context, clientId) || await employees.GetClientIdAsync(employeeId) != clientId)
+        return Results.StatusCode(403);
+    return Results.Ok(await recruitment.GetEmployeeHiringDetailsAsync(employeeId, clientId, CurrentUser(context), attachments));
 });
 
 var recruitmentOrchestration = app.MapGroup("/api/recruitment-orchestration");

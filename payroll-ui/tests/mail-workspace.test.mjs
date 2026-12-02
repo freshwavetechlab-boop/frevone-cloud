@@ -316,6 +316,7 @@ test('the reusable draft UI renders the real shared composer and keeps fixed To,
   const recipientProps = [], RecipientInput = load('../src/components/MailRecipientInput.tsx', { '../utils/mailWorkspace': utility }).default
   let locked = false
   const { default: Composer } = load('../src/components/MailDraftComposer.tsx', { antd: { ...antd, Drawer }, '../utils/mailWorkspace': utility, './CommunicationComposeSurface': { __esModule: true, ...shared },
+    './CommunicationEmailConversation': { __esModule: true, default: () => null },
     './MailRecipientInput': { __esModule: true, default: props => { recipientProps.push(props); return React.createElement(RecipientInput, props) } },
     '../hooks/useMailDraft': { useMailDraft: () => ({ draft: draft({ cc: ['manager@example.invalid'], bcc: ['hr@example.invalid'], body: '<p>Complete quoted body with final paragraph.</p>' }), loading: false, saving: false, uploading: false, sending: false, locked, error: '', canRetry: locked, validationError: '', update() {}, save() {}, send() {}, upload() {}, remove() {}, discard() {}, preview() {} }) },
   })

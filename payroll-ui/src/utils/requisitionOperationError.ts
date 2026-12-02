@@ -28,7 +28,7 @@ export function requisitionOperationError(stage: RequisitionOperationStage, fail
   let title: string, message: string
   if (stage === 'linked-jd') {
     title = failure.requestSent === false ? 'Linked JD needs correction' : uncertainWrite ? 'Linked JD save was not confirmed' : 'Linked JD could not be saved'
-    message = `${detail} The hiring-request save has not started. Your field values remain in this editor. ${uncertainWrite ? 'Check the linked JD status before retrying.' : 'Review the JD fields or the error below before retrying.'}`
+    message = `${detail} ${reference ? savedPrefix : 'The hiring-request save has not started.'} Your field values remain in this editor. ${uncertainWrite ? 'Check the linked JD status before retrying.' : 'Review the JD fields or the error below before retrying.'}`
   } else if (stage === 'save') {
     title = uncertainWrite ? 'Hiring-request save was not confirmed' : 'Hiring request could not be saved'
     message = `${detail} Your field values remain in this editor. ${uncertainWrite ? 'Check the request list before retrying because the server may have saved the request. Do not create another request.' : 'Correct the reported issue, then save this same request again.'}`

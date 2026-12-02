@@ -12,6 +12,7 @@ public static class CommunicationMailboxEndpoints
         MapWorkspace(app.MapGroup("/api/communication/mailbox"),null,currentUser);
         MapWorkspace(app.MapGroup("/api/recruitment/document-roster/rows/{recordId:long}/mailbox"),"Roster",currentUser);
         MapWorkspace(app.MapGroup("/api/recruitment/offers/{recordId:long}/mailbox"),"Offer",currentUser);
+        MapWorkspace(app.MapGroup("/api/employees/{recordId:long}/mailbox"),"Employee",currentUser);
         CommunicationMailboxNotificationEndpoints.Map(app,currentUser);
     }
 
@@ -36,17 +37,22 @@ public static class CommunicationMailboxEndpoints
         }
         routes.MapGet("/setup",async(CommunicationRepository repository,HttpContext context)=>Results.Ok(await repository.MailboxSetupAsync(currentUser(context),await Scope(repository,context),context.RequestAborted)));
         routes.MapGet("/messages",async(CommunicationRepository repository,HttpContext context)=>Results.Ok(await repository.ListMailboxAsync(currentUser(context),ReadQuery(context.Request.Query),await Scope(repository,context),context.RequestAborted)));
-        routes.MapGet("/recipients",async(CommunicationRepository repository,HttpContext context)=>Results.Ok(new{items=await repository.MailboxRecipientsAsync(currentUser(context),context.Request.Query["search"],ReadRecipientLimit(context),await Scope(repository,context),context.RequestAborted)}));
+        if (type == "Employee") routes.MapGet("/ess-link", async (CommunicationRepository repository, HttpContext context) =>
+            Results.Ok(await repository.EmployeeEssLinkDeliveryAsync(currentUser(context), (await Scope(repository, context))!, context.RequestAborted)));
         routes.MapGet("/messages/{source}/{id:long}",async(CommunicationRepository repository,string source,long id,HttpContext context)=>Results.Ok(await repository.MailboxMessageAsync(currentUser(context),source,id,await Scope(repository,context))));
         routes.MapGet("/threads/{threadKey}",async(CommunicationRepository repository,string threadKey,HttpContext context)=>Results.Ok(await repository.MailboxThreadAsync(currentUser(context),threadKey,await Scope(repository,context))));
         routes.MapPatch("/messages/{source}/{id:long}/state",async(CommunicationRepository repository,string source,long id,CommunicationMailboxStateRequest request,HttpContext context)=>
         {await repository.MailboxStateAsync(currentUser(context),source,id,request,await Scope(repository,context));return Results.Ok(new{ok=true});});
-        routes.MapPost("/drafts",async(CommunicationRepository repository,CreateCommunicationMailboxDraft request,HttpContext context)=>Results.Ok(await repository.CreateMailboxDraftAsync(currentUser(context),request,await Scope(repository,context))));
-        routes.MapGet("/drafts/{id:long}",async(CommunicationRepository repository,long id,HttpContext context)=>Results.Ok(await repository.GetMailboxDraftAsync(currentUser(context),id,await Scope(repository,context))));
-        routes.MapPut("/drafts/{id:long}",async(CommunicationRepository repository,long id,SaveCommunicationMailboxDraft request,HttpContext context)=>Results.Ok(await repository.SaveMailboxDraftAsync(currentUser(context),id,request,await Scope(repository,context))));
-        routes.MapDelete("/drafts/{id:long}",async(CommunicationRepository repository,long id,HttpContext context)=>{await repository.DiscardMailboxDraftAsync(currentUser(context),id,await Scope(repository,context));return Results.NoContent();});
-        routes.MapDelete("/drafts/{id:long}/attachments/{contentKey}",async(CommunicationRepository repository,long id,string contentKey,HttpContext context)=>{await repository.RemoveMailboxDraftAttachmentAsync(currentUser(context),id,contentKey,await Scope(repository,context));return Results.NoContent();});
-        routes.MapPost("/drafts/{id:long}/send",async(CommunicationRepository repository,long id,SendCommunicationMailboxDraft request,HttpContext context)=>Results.Ok(await repository.SendMailboxDraftAsync(currentUser(context),id,request,await Scope(repository,context))));
+        if (type != "Employee")
+        {
+            routes.MapGet("/recipients",async(CommunicationRepository repository,HttpContext context)=>Results.Ok(new{items=await repository.MailboxRecipientsAsync(currentUser(context),context.Request.Query["search"],ReadRecipientLimit(context),await Scope(repository,context),context.RequestAborted)}));
+            routes.MapPost("/drafts",async(CommunicationRepository repository,CreateCommunicationMailboxDraft request,HttpContext context)=>Results.Ok(await repository.CreateMailboxDraftAsync(currentUser(context),request,await Scope(repository,context))));
+            routes.MapGet("/drafts/{id:long}",async(CommunicationRepository repository,long id,HttpContext context)=>Results.Ok(await repository.GetMailboxDraftAsync(currentUser(context),id,await Scope(repository,context))));
+            routes.MapPut("/drafts/{id:long}",async(CommunicationRepository repository,long id,SaveCommunicationMailboxDraft request,HttpContext context)=>Results.Ok(await repository.SaveMailboxDraftAsync(currentUser(context),id,request,await Scope(repository,context))));
+            routes.MapDelete("/drafts/{id:long}",async(CommunicationRepository repository,long id,HttpContext context)=>{await repository.DiscardMailboxDraftAsync(currentUser(context),id,await Scope(repository,context));return Results.NoContent();});
+            routes.MapDelete("/drafts/{id:long}/attachments/{contentKey}",async(CommunicationRepository repository,long id,string contentKey,HttpContext context)=>{await repository.RemoveMailboxDraftAttachmentAsync(currentUser(context),id,contentKey,await Scope(repository,context));return Results.NoContent();});
+            routes.MapPost("/drafts/{id:long}/send",async(CommunicationRepository repository,long id,SendCommunicationMailboxDraft request,HttpContext context)=>Results.Ok(await repository.SendMailboxDraftAsync(currentUser(context),id,request,await Scope(repository,context))));
+        }
         routes.MapGet("/messages/{source}/{id:long}/attachments/{contentKey}/content",async(CommunicationRepository repository,AttachmentRepository attachments,string source,long id,string contentKey,HttpContext context)=>
         {
             var result=await repository.MailboxContentAsync(currentUser(context),source,id,contentKey,attachments,context.RequestAborted,await Scope(repository,context));

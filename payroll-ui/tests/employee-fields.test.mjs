@@ -109,8 +109,10 @@ test('bulk salary targets use the saved template input method and stable compone
   ] }
   const salaryFields = employeeSalaryInputFields(template, components)
   assert.deepEqual(salaryFields.map(f => f.code), ['SALARY_INPUT:1', 'SALARY_INPUT:4'])
-  assert.match(salaryFields[0].label, /Monthly amount/)
-  assert.match(salaryFields[1].label, /Daily rate/)
+  assert.equal(salaryFields[0].label, 'BASIC')
+  assert.equal(salaryFields[1].label, 'RATE')
+  assert.equal(salaryFields[0].description, 'Monthly amount')
+  assert.equal(salaryFields[1].description, 'Daily rate')
   assert.deepEqual(employeeSalaryInputFields({ ...template, active: false }, components), [])
   const definition = { ...definitions.employeeBulkImportDefinition, fields: [...definitions.employeeBulkImportDefinition.fields, ...salaryFields] }
   const sheet = { headers: ['Employee Code', 'BASIC', 'BASIC', 'Old label [SALARY_INPUT:4]'], rows: [

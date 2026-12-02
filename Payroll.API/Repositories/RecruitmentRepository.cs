@@ -244,6 +244,16 @@ WHERE ClientId=@ClientId AND Status IN ('Draft','Active') ORDER BY ReceivedAtUtc
 
         await EnsureRequisitionQualificationCapacityAsync(db);
         var newRfrNumber = existing is null ? await NextRfrNumberAsync(db, clientId) : "";
+        if (request.WorkOrderId is not > 0 && reviewedWorkOrder is null)
+        {
+            reviewedWorkOrder = new SaveRecruitmentWorkOrder
+            {
+                ClientId = clientId, WorkOrderNumber = $"AUTO-WO-{existing?.RfrNumber ?? newRfrNumber}",
+                ReceivedAtUtc = request.RequestDate?.Date ?? existing?.RequestDate.Date ?? DateTime.UtcNow.Date,
+                ReceivedFrom = await db.ExecuteScalarAsync<string>("SELECT Name FROM clients WHERE Id=@Id", new { Id = clientId }) ?? "",
+                Subject = request.PositionTitle, Remarks = "Automatically created from the hiring request.", Status = "Draft", OverallSlaMinutes = 0,
+            };
+        }
         await using var transaction = await db.BeginTransactionAsync();
         if (existing is not null)
             await db.ExecuteScalarAsync<long>("SELECT Id FROM recruitment_requisitions WHERE Id=@Id FOR UPDATE", new { existing.Id }, transaction);

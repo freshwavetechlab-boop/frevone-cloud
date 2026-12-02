@@ -1,0 +1,93 @@
+.employee-details-drawer .ant-drawer-body {
+  padding: clamp(12px, 2.4vw, 24px);
+  background: var(--ant-color-bg-layout, #f5f7fb);
+}
+
+.employee-details-drawer .ant-drawer-footer {
+  display: flex;
+  justify-content: flex-end;
+  background: var(--ant-color-bg-container, #fff);
+}
+
+.employee-details-summary {
+  padding: 16px;
+  margin-bottom: 14px;
+  border: 1px solid var(--ant-color-border-secondary, #e5e9f1);
+  border-radius: 12px;
+  background: var(--ant-color-bg-container, #fff);
+}
+
+.employee-details-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #e5e9f1);
+}
+
+.employee-details-identity > div { flex: 1 1 150px; min-width: 0; }
+.employee-details-identity .ant-avatar { flex-shrink: 0; background: var(--ant-color-primary-bg, #e9f4fc); color: var(--ant-color-primary, #0b6fad); font-weight: 650; }
+.employee-details-identity .ant-tag { margin-inline-end: 0; }
+.employee-details-identity h2 { margin: 0 0 2px; font-size: clamp(18px, 2.6vw, 24px); overflow-wrap: anywhere; }
+.employee-details-meta,
+.employee-details-muted,
+.employee-details-facts dt,
+.employee-details-record small,
+.employee-details-file small { color: var(--ant-color-text-secondary, #667085); }
+.employee-details-meta,
+.employee-details-muted,
+.employee-details-text { overflow-wrap: anywhere; }
+
+.employee-details-grid,
+.employee-details-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.employee-details-summary .employee-details-facts { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+.employee-details-facts { margin: 0; gap: 12px 16px; }
+.employee-details-facts dt { font-size: 12px; }
+.employee-details-facts dd { margin: 3px 0 0; font-weight: 550; white-space: pre-wrap; overflow-wrap: anywhere; }
+.employee-details-wide { grid-column: 1 / -1; }
+.employee-details-card { min-width: 0; box-shadow: 0 1px 2px rgb(18 36 62 / 4%); }
+.employee-details-card .ant-card-head-title { white-space: normal; }
+.employee-details-card h3 { display: flex; gap: 8px; align-items: center; margin: 0; font-size: 14px; }
+.employee-details-card h3 > .anticon { color: var(--ant-color-primary, #0b6fad); }
+.employee-details-card h4 { margin: 0 0 9px; font-size: 13px; }
+.employee-details-muted, .employee-details-text { margin: 0; white-space: pre-wrap; }
+.employee-details-collapse,
+.employee-details-linked { margin-top: 12px; }
+.employee-details-linked { padding-top: 12px; border-top: 1px solid var(--ant-color-border-secondary, #e5e9f1); }
+.employee-details-records { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.employee-details-record,
+.employee-details-file {
+  min-width: 0;
+  border: 1px solid var(--ant-color-border-secondary, #e5e9f1);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--ant-color-fill-quaternary, #fafbfc);
+}
+.employee-details-record > .ant-btn { margin-top: 10px; }
+.employee-details-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.employee-details-file > div { flex: 1 1 125px; min-width: 0; overflow-wrap: anywhere; }
+.employee-details-file small { display: block; }
+.employee-details-file .ant-tag { margin-inline-end: 0; }
+.employee-details-history { margin: 10px 0; }
+.employee-details-history .employee-details-record > div { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; overflow-wrap: anywhere; }
+.employee-details-history .employee-details-text { margin-top: 4px; }
+.employee-details-card .ant-segmented + .employee-details-muted,
+.employee-details-card .ant-segmented + .ant-alert,
+.employee-details-card .ant-segmented + .ant-spin { margin-top: 10px; }
+
+@media (max-width: 680px) {
+  .employee-details-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+
+@media (max-width: 420px) {
+  .employee-details-drawer .ant-drawer-header { padding-inline: 12px; }
+  .employee-details-summary { padding: 12px; }
+  .employee-details-summary .employee-details-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

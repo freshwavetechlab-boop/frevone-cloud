@@ -119,6 +119,7 @@ export function useEmployeeProfileCompletion(rows: Employee[], clients: Client[]
   }
   const rowSelection: TableRowSelection<Employee> | undefined = canSend ? { selectedRowKeys: selectedIds, onChange: keys => setSelection(keys.map(Number)), getCheckboxProps: row => ({ disabled: !eligible(row), title: eligible(row) ? 'Select employee for reminder' : disabledReason(row) }) } : undefined
   return {
+    canSend, eligible, disabledReason,
     additionalMissing: (row: Employee) => byId.get(row.id)?.additionalMissing ?? [],
     rowSelection,
     selection: canSend ? (row: Employee) => <Checkbox checked={selectedIds.includes(row.id)} disabled={!eligible(row)} onChange={event => setSelection(event.target.checked ? [...new Set([...selectedIds, row.id])] : selectedIds.filter(id => id !== row.id))}>Select</Checkbox> : undefined,

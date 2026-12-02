@@ -18,6 +18,15 @@ public sealed partial class CommunicationRepository
 
     public async Task<CommunicationMailboxScope> ResolveMailboxScopeAsync(string type,long id,int clientId,AuthUser user)
     {
+        if (type == "Employee")
+        {
+            var employeeScope = new CommunicationMailboxScope(type, id, clientId, 0, "");
+            RequireMailboxUser(user, employeeScope);
+            await using var employeeDb = Db();
+            await employeeDb.OpenAsync();
+            await RequireMailboxScopeAsync(employeeDb, user, employeeScope);
+            return employeeScope;
+        }
         if(type is not("Roster" or "Offer")||id<=0||clientId<=0||user.Id<=0||!user.IsActive||user.MustChangePassword||!RecruitmentPermissions.Has(user,"recruitment.offer.issue")||!SelectedClientAccess.Allows(user,clientId)||(user.ClientId.HasValue&&user.ClientId!=clientId))throw new UnauthorizedAccessException();
         await using var db=Db();await db.OpenAsync();
         var sql=type=="Roster"?"SELECT r.CandidateId,c.Email CandidateEmail FROM recruitment_document_roster r JOIN recruitment_candidates c ON c.Id=r.CandidateId AND c.ClientId=r.ClientId WHERE r.Id=@Id AND r.ClientId=@ClientId":"SELECT a.CandidateId,c.Email CandidateEmail FROM recruitment_offers o JOIN recruitment_candidate_applications a ON a.Id=o.ApplicationId JOIN recruitment_candidates c ON c.Id=a.CandidateId WHERE o.Id=@Id AND a.ClientId=@ClientId";
@@ -28,6 +37,15 @@ public sealed partial class CommunicationRepository
     private static void RequireMailboxUser(AuthUser user,CommunicationMailboxScope? scope)
     {
         if(scope is null){if(!CanUseCompanyMailbox(user))throw new UnauthorizedAccessException();return;}
+        if (scope.Type == "Employee")
+        {
+            if (scope.Id <= 0 || scope.ClientId <= 0 || user.Id <= 0 || !user.IsActive || user.MustChangePassword
+                || !SelectedClientAccess.Allows(user, scope.ClientId) || user.ClientId is { } client && client != scope.ClientId
+                || !user.Permissions.Contains("employee.communication.view", StringComparer.OrdinalIgnoreCase)
+                || !user.Permissions.Any(permission => permission is "employees.view" or "employees.manage"))
+                throw new UnauthorizedAccessException();
+            return;
+        }
         if(user.Id<=0||!user.IsActive||user.MustChangePassword||!RecruitmentPermissions.Has(user,"recruitment.offer.issue")
             ||!SelectedClientAccess.Allows(user,scope.ClientId)||(user.ClientId.HasValue&&user.ClientId!=scope.ClientId)
             ||scope.Type is not("Roster" or "Offer")||scope.Id<=0||scope.CandidateId<=0)throw new UnauthorizedAccessException();
@@ -36,6 +54,12 @@ public sealed partial class CommunicationRepository
     private static async Task RequireMailboxScopeAsync(MySqlConnection db,AuthUser user,CommunicationMailboxScope? scope,MySqlTransaction? tx=null)
     {
         RequireMailboxUser(user,scope);if(scope is null)return;
+        if (scope.Type == "Employee")
+        {
+            if (!await db.ExecuteScalarAsync<bool>("SELECT EXISTS(SELECT 1 FROM employees WHERE Id=@Id AND ClientId=@ClientId)", scope, tx))
+                throw new UnauthorizedAccessException();
+            return;
+        }
         if(scope.Type=="Roster")
         {
             var row=await db.QuerySingleOrDefaultAsync<MailboxScopeRow>("SELECT CandidateId,WorkLocationId FROM recruitment_document_roster WHERE Id=@Id AND ClientId=@ClientId",scope,tx);
@@ -110,6 +134,29 @@ SELECT 'Incoming',i.Id,COALESCE(l.ThreadId,t.Id) FROM notification_incoming_mail
         return await QueryMailboxSummaryPageAsync(db,user,query,scope,token);
     }
 
+    public async Task<EmployeeEssLinkDelivery> EmployeeEssLinkDeliveryAsync(AuthUser user, CommunicationMailboxScope scope, CancellationToken token)
+    {
+        if (scope.Type != "Employee") throw new UnauthorizedAccessException();
+        RequireMailboxUser(user, scope);
+        await using var db = Db();
+        await db.OpenAsync(token);
+        await RequireMailboxScopeAsync(db, user, scope);
+        var latest = await db.QuerySingleOrDefaultAsync<EmployeeEssLinkDelivery>(new CommandDefinition("""
+SELECT CASE WHEN q.Status='Sent' THEN 'Sent' WHEN q.Status IN ('Failed','Cancelled') THEN 'Failed' ELSE 'Queued' END Status,
+       q.SentAt SentAtUtc
+FROM employee_communication_recipients r
+JOIN employee_communication_campaigns c ON c.Id=r.CampaignId AND c.ClientId=@ClientId AND c.Channel='Email'
+JOIN communication_templates t ON t.Id=c.TemplateId AND t.ClientId=c.ClientId AND t.Code=@TemplateCode
+JOIN notification_queue q ON q.Id=r.EmailQueueId AND q.ClientId=c.ClientId
+WHERE r.EmployeeId=@Id
+ORDER BY q.Id DESC LIMIT 1
+""", new { scope.Id, scope.ClientId, EmployeeProfileCompletionService.TemplateCode }, cancellationToken: token));
+        return latest is null ? new("Not sent", null) : latest with
+        {
+            SentAtUtc = latest.SentAtUtc is { } sent ? DateTime.SpecifyKind(sent, DateTimeKind.Utc) : null
+        };
+    }
+
     private static void ValidateMailboxQuery(CommunicationMailboxQuery query)
     {
         if(query.Folder is not("Inbox" or "Sent" or "Outbox" or "Drafts" or "Archived"))throw new InvalidOperationException("Select a valid mail folder.");
@@ -144,8 +191,21 @@ WHERE d.ActorUserId=@Actor AND draft.Status='Draft' AND d.SentQueueId IS NULL AN
 """;
     }
 
-    private static (string Incoming,string Outgoing) MailboxScopeFilters(CommunicationMailboxScope? scope)
+    internal static (string Incoming,string Outgoing) MailboxScopeFilters(CommunicationMailboxScope? scope)
     {
+        if (scope?.Type == "Employee") return (
+            """
+AND i.ClientId=@ScopeClient AND i.Direction='Inbound' AND EXISTS(
+ SELECT 1 FROM employee_communication_messages m JOIN employee_communication_conversations cv ON cv.Id=m.ConversationId
+ WHERE cv.ClientId=@ScopeClient AND cv.EmployeeId=@ScopeId AND cv.Channel='Email'
+ AND ((m.Direction='Inbound' AND m.IncomingMailId=i.Id)
+  OR (m.Direction='Outbound' AND m.EmailQueueId=i.QueueId AND i.Status='Reply received')))
+""",
+            """
+AND q.ClientId=@ScopeClient AND EXISTS(
+ SELECT 1 FROM employee_communication_messages m JOIN employee_communication_conversations cv ON cv.Id=m.ConversationId
+ WHERE m.EmailQueueId=q.Id AND m.Direction='Outbound' AND cv.ClientId=@ScopeClient AND cv.EmployeeId=@ScopeId AND cv.Channel='Email')
+""");
         var incomingScope=scope is null?"":"AND i.ClientId=@ScopeClient AND EXISTS(SELECT 1 FROM employee_communication_messages sm JOIN employee_communication_conversations cv ON cv.Id=sm.ConversationId WHERE sm.Direction='Inbound' AND (sm.IncomingMailId=i.Id OR (i.MessageId<>'' AND sm.IncomingMailId IS NULL AND BINARY sm.ProviderMessageId=BINARY i.MessageId AND EXISTS(SELECT 1 FROM employee_communication_messages originalMessage WHERE originalMessage.EmailQueueId=i.QueueId AND originalMessage.ConversationId=cv.Id AND originalMessage.Direction='Outbound'))) AND "+MailboxContextPredicate("cv")+")";
         if(scope is not null)incomingScope="AND (("+incomingScope[4..]+") OR EXISTS(SELECT 1 FROM communication_mailbox_contexts ctx WHERE ctx.SourceKind='Incoming' AND ctx.SourceId=i.Id AND ctx.ContextType=@ScopeType AND ctx.ContextId=@ScopeId AND ctx.ClientId=@ScopeClient))";
         var outgoingScope=scope is null?"":"AND (EXISTS(SELECT 1 FROM employee_communication_messages sm JOIN employee_communication_conversations cv ON cv.Id=sm.ConversationId WHERE sm.EmailQueueId=q.Id AND "+MailboxContextPredicate("cv")+") OR EXISTS(SELECT 1 FROM communication_mailbox_contexts ctx WHERE ctx.SourceKind='Outgoing' AND ctx.SourceId=q.Id AND ctx.ContextType=@ScopeType AND ctx.ContextId=@ScopeId AND ctx.ClientId=@ScopeClient))";

@@ -3,6 +3,9 @@
 .employee-record-workspace .recruitment-record-card .recruitment-record-selection { grid-column: 3; grid-row: 1; }
 .employee-record-workspace .recruitment-record-card .recruitment-record-actions { grid-column: 2 / -1; grid-row: auto; max-width: none; }
 .employee-record-workspace .row-actions { flex-wrap: wrap; min-width: 0; }
+.employee-mail-footer { display: flex; flex-direction: column; gap: 8px; }
+.employee-mail-footer-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.employee-mail-footer-actions > .ant-btn:last-child { margin-inline-start: auto; }
 .employee-record-workspace .row-actions > span { max-width: 100%; }
 .employee-record-workspace .row-actions .ant-btn { height: auto; min-height: 26px; white-space: normal; }
 .employee-record-workspace .row-actions .employee-reminder-button { display: inline-flex !important; align-items: center; justify-content: center; gap: 6px; }

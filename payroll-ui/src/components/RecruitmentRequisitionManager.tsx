@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
 import RecruitmentWorkOrderFields from './RecruitmentWorkOrderFields'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BranchesOutlined, CheckCircleOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, EyeOutlined, FilePdfOutlined, PlusOutlined, ReloadOutlined, SaveOutlined, SearchOutlined, SendOutlined, UploadOutlined,
+  BranchesOutlined, CheckCircleOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, EyeOutlined, FilePdfOutlined, PlusOutlined, ReloadOutlined, RobotOutlined, SaveOutlined, SearchOutlined, SendOutlined, UploadOutlined,
 } from '@ant-design/icons'
 import {
   Alert, AutoComplete, Button, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Progress, Select, Space, Spin, Switch,
@@ -32,10 +32,15 @@ import type {
 import { recruitmentStageColor } from '../utils/recruitmentStage'
 import { recruitmentRequesterOptions, recruitmentRequesterSelection, type RecruitmentRequesterSnapshot } from '../utils/recruitmentRequesters'
 import { buildRecruitmentRequisitionOptions } from '../utils/recruitmentRequisitionOptions'
+import { applyRecruitmentRequestDefaults, recruitmentRequestDefaults, type RecruitmentRequestDefaults } from '../utils/recruitmentRequestDefaults'
 import RecruitmentEditorDrawer from './RecruitmentEditorDrawer'
 import RecruitmentMasterSelect from './RecruitmentMasterSelect'
 import RecruitmentSeedPackModal from './RecruitmentSeedPackModal'
-import RecruitmentJobDescriptionManager, { type RecruitmentJobDescriptionManagerHandle } from './RecruitmentJobDescriptionManager'
+import RecruitmentJobDescriptionManager, { normalizeDescription, validateDescription, type RecruitmentJobDescriptionManagerHandle } from './RecruitmentJobDescriptionManager'
+import RecruitmentJobDescriptionAgent from './RecruitmentJobDescriptionAgent'
+import type { JobDescriptionConfigurationDraft } from './agentic/workflows/recruitmentPlanningWorkflow'
+import { saveRecruitmentJobDescription } from '../services/recruitmentOrchestrationService'
+import type { RecruitmentJobDescriptionVersion } from '../types/recruitmentOrchestration'
 import EntityAttachmentPanel from './EntityAttachmentPanel'
 import { downloadHiringSeedTemplate } from '../services/recruitmentSeedPackService'
 import { PageHeaderPortal } from './layout/AppPageHeader'
@@ -75,6 +80,8 @@ type BrowserDraftSnapshot = {
   values: SaveRecruitmentRequisition
   sourceParse: RecruitmentRequestDocumentParseResult | null
   sourceFilePending: boolean
+  jdDraft?: RecruitmentJobDescriptionVersion | null
+  defaults?: { clientId: number; values: RecruitmentRequestDefaults } | null
 }
 
 type AutoSaveState = 'idle' | 'local'
@@ -115,6 +122,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   const [readOnly, setReadOnly] = useState(false)
   const [activeRequest, setActiveRequest] = useState<RecruitmentRequisition | null>(null)
   const [jdHistoryRequest, setJdHistoryRequest] = useState<RecruitmentRequisition | null>(null)
+  const [jdAgentDraft, setJdAgentDraft] = useState<JobDescriptionConfigurationDraft | null>(null)
   const [agenticApprovalRequest, setAgenticApprovalRequest] = useState<RecruitmentRequisition | null>(null)
   const [sourcePrefillLoading, setSourcePrefillLoading] = useState(initialOpen)
   const [sourcePrefillWarning, setSourcePrefillWarning] = useState('')
@@ -152,6 +160,8 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   const activeBrowserDraftKey = useRef('')
   const sourceFileRef = useRef<File | null>(null)
   const sourceParseRef = useRef<RecruitmentRequestDocumentParseResult | null>(null)
+  const pendingJdRef = useRef<RecruitmentJobDescriptionVersion | null>(null)
+  const generatedDefaults = useRef<{ clientId: number; values: RecruitmentRequestDefaults } | null>(null)
   const selectedClientId = watchedForm.clientId
   const sourceDocumentName = Form.useWatch('sourceDocumentName', form) || ''
   const canSeedHiring = canReviewWorkOrder && canCreateHiringRequests(session?.user) && (statusScope.length === 0 || statusScope.some(status => editableStatuses.has(status)))
@@ -179,6 +189,8 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
         values,
         sourceParse: sourceParseRef.current,
         sourceFilePending: Boolean(sourceFileRef.current),
+        jdDraft: pendingJdRef.current,
+        defaults: generatedDefaults.current,
       }
       window.localStorage.setItem(activeBrowserDraftKey.current, JSON.stringify(snapshot))
       setAutoSavedAt(new Date(snapshot.savedAt))
@@ -194,6 +206,8 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       if (!raw) return base
       const snapshot = JSON.parse(raw) as BrowserDraftSnapshot
       if (snapshot.version !== 1 || !snapshot.values) return base
+      pendingJdRef.current = snapshot.jdDraft || null
+      generatedDefaults.current = snapshot.defaults || null
       updateSourceParse(snapshot.sourceParse || null)
       setAutoSavedAt(snapshot.savedAt ? new Date(snapshot.savedAt) : null)
       setAutoSaveState('local')
@@ -242,7 +256,13 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     persistBrowserDraft(current)
   }
 
-  const applyDraft = (draft: SaveRecruitmentRequisition) => {
+  const applyDraft = (draft: SaveRecruitmentRequisition, selectedClient?: Client) => {
+    const client = selectedClient || clients.find(row => row.id === draft.clientId)
+    if (!draft.id && client && generatedDefaults.current?.clientId !== client.id) {
+      const values = recruitmentRequestDefaults(client)
+      draft = applyRecruitmentRequestDefaults(draft, values, generatedDefaults.current?.values)
+      generatedDefaults.current = { clientId: client.id, values }
+    }
     const normalized = {
       workOrderReview: undefined,
       ...draft,
@@ -311,7 +331,8 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
         draft.requesterUserId = recruitmentRequesterSelection(requesterSnapshot, Number(draft.clientId || 0), null, session?.user.id)
         draft = restoreBrowserDraft(draft, newBrowserDraftKey())
         targetJoiningManual.current = Boolean(draft.targetJoiningDate)
-        applyDraft(draft)
+        applyDraft(draft, clientRows.find(row => row.id === draft.clientId))
+        setEmbeddedJdRefreshKey(value => value + 1)
         void applyPipelineTarget(Number(draft.clientId || 0), draft.requestDate, true)
         setDialogOpen(true)
       }
@@ -481,7 +502,9 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
 
   async function openNew(discardDraft = false) {
     if (saving || sourceParsing || !canCreateHiringRequests(session?.user)) return
+    pendingJdRef.current = null; generatedDefaults.current = null; setJdAgentDraft(null)
     setSaveError('')
+    setSaveFailure(null)
     const key = newBrowserDraftKey()
     const keepSourceFile = !discardDraft && activeBrowserDraftKey.current === key
     if (discardDraft) {
@@ -512,13 +535,16 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     targetJoiningManual.current = Boolean(draft.targetJoiningDate)
     form.resetFields()
     applyDraft(draft)
+    setEmbeddedJdRefreshKey(value => value + 1)
     void applyPipelineTarget(Number(draft.clientId || nextClientId), draft.requestDate, true, false)
     setSourceUploadProgress(0)
     setDialogOpen(true)
   }
 
   function openRequest(row: RecruitmentRequisition, forceReadOnly = false) {
+    pendingJdRef.current = null; generatedDefaults.current = null; setJdAgentDraft(null)
     setSaveError('')
+    setSaveFailure(null)
     activeBrowserDraftKey.current = `frevo:hiring-request:request:${session?.user.id || 'anonymous'}:${row.id}`
     setAutoSaveState('idle')
     setAutoSavedAt(row.updatedAt ? new Date(row.updatedAt) : null)
@@ -537,6 +563,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       ? restoreBrowserDraft(fromRow(row), activeBrowserDraftKey.current)
       : fromRow(row)
     applyDraft({ ...draft, requesterUserId: row.requesterUserId, requestedByEmployeeId: row.requestedByEmployeeId })
+    setEmbeddedJdRefreshKey(value => value + 1)
     setSourceUploadProgress(0)
     setDialogOpen(true)
   }
@@ -767,7 +794,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       setReviewDraft({ ...values, workOrderId, workOrderReview: savedReview || {
         clientId: values.clientId!, workOrderNumber: linked?.workOrderNumber || '',
         receivedAtUtc: linked ? localDateTime(linked.receivedAtUtc) : (values.requestDate?.slice(0, 10) || today()) + 'T00:00',
-        status: linked?.status || 'Active', remarks: linked?.remarks || '',
+        status: linked?.status || 'Draft', remarks: linked?.remarks || 'Automatically created from the hiring request.',
       } })
     } catch (validationError) {
       const firstField = (validationError as { errorFields?: Array<{ name?: Array<string | number> }> }).errorFields?.[0]?.name
@@ -794,7 +821,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     await saveRequest(true, values)
   }
 
-  async function saveRequest(submitAfterSave: boolean, reviewedValues?: SaveRecruitmentRequisition) {
+  async function saveRequest(submitAfterSave: boolean, reviewedValues?: SaveRecruitmentRequisition, preparedDescription?: RecruitmentJobDescriptionVersion) {
     if (saveInFlight.current || saving || sourceParsing || sourcePrefillLoading) return
     setSaveError('')
     setSaveFailure(null)
@@ -803,7 +830,14 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       return
     }
     if (requesterUnresolved) return void message.warning('Wait for the requester list or retry loading it before saving this request.')
-    if (reviewedValues) form.setFieldsValue(reviewedValues)
+    if (reviewedValues) {
+      const current = form.getFieldsValue(true) as SaveRecruitmentRequisition
+      // A partial save already has a server identity. Resuming the same agent must update it.
+      if (!reviewedValues.id && current.id && current.clientId === reviewedValues.clientId && current.externalPositionCode === reviewedValues.externalPositionCode) {
+        reviewedValues = { ...reviewedValues, id: current.id, requesterUserId: current.requesterUserId, requestedByEmployeeId: current.requestedByEmployeeId, workOrderId: current.workOrderId, workOrderLineNumber: current.workOrderLineNumber, workOrderReview: current.workOrderReview }
+      }
+      applyDraft(reviewedValues)
+    }
     persistBrowserDraft()
     if (!checkTextLengths((reviewedValues || form.getFieldsValue(true)) as SaveRecruitmentRequisition, true)) {
       message.error('Review the field-length messages before saving. Your text has not been shortened.')
@@ -827,6 +861,15 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       if (values.workOrderId && !review.workOrderNumber.trim()) return void message.error('Work order number is required.')
       if (review.workOrderNumber.trim().length > 120) return void message.error('Work order number must be at most 120 characters.')
     }
+    let localJd = preparedDescription || (!values.id ? embeddedJdRef.current?.getDraftDescription() || pendingJdRef.current : null)
+    const currentJd = embeddedJdRef.current?.getDraftDescription()
+    if (preparedDescription && !preparedDescription.id && currentJd?.id && currentJd.requisitionId === values.id && editableStatuses.has(currentJd.status)) localJd = { ...preparedDescription, id: currentJd.id, versionNumber: currentJd.versionNumber }
+    const jdIssue = localJd ? validateDescription(localJd) : ''
+    if ((preparedDescription || submitAfterSave && embeddedJdRef.current?.hasDraftEdits()) && jdIssue) {
+      setJdOpen(['job-description']); message.warning(jdIssue); return
+    }
+    const readyJd = localJd && !jdIssue ? localJd : null
+    if (localJd) pendingJdRef.current = localJd
     // Validation can await; serialize the entire JD/save/attach/submit sequence.
     if (saveInFlight.current) return
     saveInFlight.current = true
@@ -834,11 +877,11 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     let operationStage: RequisitionOperationStage = 'linked-jd'
     let savedRequest: RecruitmentRequisition | undefined
     try {
-      if (watchedForm.id > 0 && embeddedJdRef.current && !await embeddedJdRef.current.saveDraftIfNeeded()) {
+      if (!preparedDescription && watchedForm.id > 0 && embeddedJdRef.current && !await embeddedJdRef.current.saveDraftIfNeeded()) {
         reportSaveFailure('linked-jd', embeddedJdRef.current.getLastSaveFailure?.() || { error: 'The linked job description could not be saved. Review the JD message before retrying.' })
         return
       }
-      const reviewedJd = embeddedJdRef.current?.getCurrentDescription()
+      let reviewedJd = embeddedJdRef.current?.getCurrentDescription()
       operationStage = 'save'
       const saved = await saveRecruitmentRequisition(normalize(values))
       if (!saved.ok || !saved.data) {
@@ -847,6 +890,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       }
       savedRequest = saved.data
       let completed = saved.data
+      if (pendingJdRef.current) pendingJdRef.current = { ...pendingJdRef.current, requisitionId: saved.data.id, clientId: saved.data.clientId }
       // Retain the saved identity if attachment upload or submission needs a retry.
       const savedValues = { ...values, ...fromRow(saved.data), workOrderReview: values.workOrderReview ? {
         ...values.workOrderReview, workOrderNumber: values.workOrderReview.workOrderNumber.trim() || 'AUTO-WO-' + saved.data.rfrNumber,
@@ -871,6 +915,16 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
         setEmbeddedJdRefreshKey(value => value + 1)
         return
       }
+      if (readyJd) {
+        operationStage = 'linked-jd'
+        const description = await saveRecruitmentJobDescription(normalizeDescription({ ...readyJd, requisitionId: saved.data.id, clientId: saved.data.clientId }))
+        if (!description.ok || !description.data) { reportSaveFailure('linked-jd', description, saved.data); setEmbeddedJdRefreshKey(value => value + 1); return }
+        reviewedJd = description.data
+        pendingJdRef.current = null
+        setEmbeddedJdRefreshKey(value => value + 1)
+        completed = { ...completed, hasLinkedJobDescription: true, latestJobDescriptionVersionId: reviewedJd.id, latestJobDescriptionVersionNumber: reviewedJd.versionNumber, jobDescriptionStatus: reviewedJd.status }
+        persistBrowserDraft(savedValues)
+      }
       if (submitAfterSave) {
         operationStage = 'submit'
         const submitted = await submitRecruitmentRequisition(saved.data.id)
@@ -882,7 +936,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
         savedRequest = submitted.data
         clearBrowserDraft(saved.data.id)
         message.success(submissionSuccess(completed))
-      } else message.success(activeRequest?.status === 'Approved' ? 'Approved hiring request, linked vacancy and JD updated.' : 'Hiring request and JD draft saved.')
+      } else message.success(activeRequest?.status === 'Approved' ? 'Approved hiring request, linked vacancy and JD updated.' : pendingJdRef.current ? 'Hiring request and work order saved. Complete the JD / ATS fields to save its draft.' : 'Hiring request and JD draft saved.')
       setReviewDraft(null)
       if (submitAfterSave) setDialogOpen(false)
       else {
@@ -910,6 +964,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
           ...(completed.openPositionId ? { positionId: completed.openPositionId } : {}),
         }, { suggestNext: completed.status !== 'Pending Approval' })
       }
+      return completed
     } catch (cause) {
       persistBrowserDraft()
       reportSaveFailure(savedRequest && operationStage === 'save' ? 'refresh' : operationStage, { error: cause instanceof Error ? cause.message : 'The operation could not finish.' }, savedRequest)
@@ -1018,13 +1073,13 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       onClose={() => { if (!saving && !sourceParsing) { persistBrowserDraft(); setDialogOpen(false); cancelAgenticEditor() } }} kicker="Hiring request"
       title={readOnly ? 'Request details' : approvedEdit ? 'Edit approved request' : watchedForm.id ? 'Edit draft' : 'New hiring request'}
       description={readOnly ? activeRequest?.status === 'Pending Approval' ? 'Review the submitted demand and its current approval ownership.' : 'Review the approved demand and its hiring context.' : 'Capture the essential demand first; advanced role and approval context is available below.'}
-      extra={!readOnly && watchedForm.id > 0 ? <Tooltip title="Weights are automatically redistributed so the cumulative ATS skill weight never exceeds 100%."><div className="rfr-ats-weight-indicator"><Progress type="circle" size={52} percent={Math.min(100, Math.max(0, atsSkillWeight))} status={Math.abs(atsSkillWeight - 100) < 0.01 ? 'success' : 'normal'} format={() => `${Math.round(atsSkillWeight)}%`} /><span>Cumulative<br />skill weight</span></div></Tooltip> : undefined}
+      extra={!readOnly ? <Space wrap><Button icon={<RobotOutlined />} disabled={saving || sourceParsing || sourcePrefillLoading || !watchedForm.clientId} onClick={() => setJdAgentDraft({ request: { ...blankRequest(watchedForm.clientId), ...form.getFieldsValue(true) }, description: embeddedJdRef.current?.getDraftDescription() || pendingJdRef.current })}>JD agent</Button><Tooltip title="Weights are automatically redistributed so the cumulative ATS skill weight never exceeds 100%."><div className="rfr-ats-weight-indicator"><Progress type="circle" size={52} percent={Math.min(100, Math.max(0, atsSkillWeight))} status={Math.abs(atsSkillWeight - 100) < 0.01 ? 'success' : 'normal'} format={() => `${Math.round(atsSkillWeight)}%`} /><span>Cumulative<br />skill weight</span></div></Tooltip></Space> : undefined}
       footer={<div className="rfr-dialog-actions">
         {!readOnly && !approvedEdit && <span className={`rfr-autosave-status is-${autoSaveState}`} data-testid="hiring-request-autosave-status">{autoSaveLabel(autoSaveState, autoSavedAt)}</span>}
         <div className="rfr-dialog-action-buttons">
         <Button disabled={saving || sourceParsing} onClick={() => { persistBrowserDraft(); setDialogOpen(false); cancelAgenticEditor() }}>Close</Button>
         {!readOnly && !approvedEdit && <Popconfirm title="Clear this browser draft and start a new request?" description="Browser-only changes will be removed. An existing submitted or server-saved record is not deleted." onConfirm={() => openNew(true)}><Button disabled={saving || sourceParsing} data-testid="clear-hiring-request-draft">Clear draft / New</Button></Popconfirm>}
-        {!readOnly && !approvedEdit && <Button icon={<SaveOutlined />} loading={saving} disabled={sourceParsing || sourcePrefillLoading || !textLimits.length || requesterUnresolved} onClick={() => void saveRequest(false)} data-testid="save-draft-open-jd">{watchedForm.id ? 'Save draft' : 'Save draft & open JD / ATS'}</Button>}
+        {!readOnly && !approvedEdit && <Button icon={<SaveOutlined />} loading={saving} disabled={sourceParsing || sourcePrefillLoading || !textLimits.length || requesterUnresolved} onClick={() => void saveRequest(false)} data-testid="save-draft-open-jd">Save draft</Button>}
         {!readOnly && (approvedEdit
           ? <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={() => void saveRequest(false)} data-testid="update-approved-requisition">Update approved request</Button>
           : <><Button icon={<EyeOutlined />} disabled={saving || sourceParsing || sourcePrefillLoading || !textLimits.length || !canReviewWorkOrder || requesterUnresolved} loading={reviewLoading} onClick={() => void openSubmissionReview()} data-testid="review-work-order">Review Work Order</Button><Button type="primary" icon={<SendOutlined />} loading={saving} disabled={requesterUnresolved} onClick={() => void saveRequest(true)} data-testid="save-submit-requisition" data-mail-event="RFR.SUBMIT" data-mail-resource-type="RecruitmentRequisition" data-mail-client-id={watchedForm.clientId} data-mail-action-label="Save and submit hiring request">Save & submit</Button></>)}
@@ -1065,7 +1120,10 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
           form.setFieldValue('targetJoiningDate', null)
           void applyPipelineTarget(Number(values.clientId || 0), values.requestDate, true)
         }
-        if (Object.prototype.hasOwnProperty.call(changed, 'clientId')) form.setFieldValue('workOrderReview', undefined)
+        if (Object.prototype.hasOwnProperty.call(changed, 'clientId')) {
+          if (pendingJdRef.current?.clientId && pendingJdRef.current.clientId !== values.clientId) pendingJdRef.current = null
+          applyDraft({ ...values, workOrderReview: undefined })
+        }
         scheduleAutoSave(form.getFieldsValue(true))
       }}>
         <section className="rfr-form-section">
@@ -1130,23 +1188,42 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       </Form>
       {!readOnly && <Collapse ghost className="rfr-advanced rfr-jd-workspace" activeKey={jdOpen} onChange={keys => setJdOpen(Array.isArray(keys) ? keys : [keys])}>
         <Collapse.Panel key="job-description" forceRender header="Job description & ATS screening">
-          {watchedForm.id > 0
-            ? <RecruitmentJobDescriptionManager
+          <RecruitmentJobDescriptionManager
                 ref={embeddedJdRef}
-                key={`embedded-jd-${watchedForm.id}-${embeddedJdRefreshKey}`}
+                key={`embedded-jd-${watchedForm.id}-${watchedForm.clientId}-${embeddedJdRefreshKey}`}
                 embedded
                 initialClientId={watchedForm.clientId}
                 clientScopeManaged
                 initialRequisitionId={watchedForm.id}
                 requireSourceAttachment={agenticJd.active}
                 onWeightChange={setAtsSkillWeight}
+                draftRequest={!watchedForm.id ? { ...blankRequest(watchedForm.clientId), ...form.getFieldsValue(true) } : undefined}
+                initialDescription={pendingJdRef.current}
+                suspendAutoSave={saving || Boolean(saveFailure) || Boolean(jdAgentDraft)}
+                onDraftChange={description => { pendingJdRef.current = description; persistBrowserDraft() }}
+                onSaved={() => { pendingJdRef.current = null; persistBrowserDraft() }}
               />
-            : <Alert type="info" showIcon message="Prepare JD & ATS screening" description="Review the parsed fields, then choose Save draft & open JD / ATS below. This saves a draft without submitting it for approval and opens the full JD editor with the parsed skills." />}
         </Collapse.Panel>
       </Collapse>}
       {watchedForm.id > 0 && <EntityAttachmentPanel key={`${watchedForm.id}-${attachmentRefresh}`} entityType="RECRUITMENT_REQUISITION" entityId={watchedForm.id} clientId={watchedForm.clientId} moduleCode="RECRUITMENT" formCodes={['HIRING_REQUEST']} title="Original hiring request / JD" description="Saved source document. Preview or download it here; replacement is handled from the prefill control above." readOnly />}
       </Spin>
     </RecruitmentEditorDrawer>
+
+    {jdAgentDraft && <RecruitmentJobDescriptionAgent open clientId={Number(jdAgentDraft.request.clientId)} clientName={clients.find(row => row.id === jdAgentDraft.request.clientId)?.name || 'Client'} initialDraft={jdAgentDraft}
+      onClose={() => setJdAgentDraft(null)}
+      onSave={async (request, description, source) => {
+        if (request.clientId !== form.getFieldValue('clientId')) return undefined
+        if (source) { sourceFileRef.current = source; setSourceFile(source); setSourceUploadProgress(0) }
+        return saveRequest(false, request, description)
+      }}
+      onSaved={requestId => {
+        void refreshRows(false).then(result => {
+          if (result.ok && form.getFieldValue('id') !== requestId) {
+            const row = result.data.find(item => item.id === requestId)
+            if (row) openRequest(row)
+          }
+        })
+      }} />}
 
     <Modal open={Boolean(agenticApprovalRequest)} width="min(1180px, 96vw)" destroyOnClose title="Review JD and approval route"
       onCancel={() => { setAgenticApprovalRequest(null); agenticJdApproval.cancel() }} footer={<Button onClick={() => {

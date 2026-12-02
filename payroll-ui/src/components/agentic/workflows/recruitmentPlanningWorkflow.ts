@@ -13,7 +13,9 @@ import { canEditHiringRequest } from '../../../utils/requisitionAccess'
 import { apiUtcDateTimeInput, localDateTimeToApiUtc } from '../../../utils/apiDateTime'
 import { recruitmentRequesterOptions, recruitmentRequesterSelection, type RecruitmentRequesterSnapshot } from '../../../utils/recruitmentRequesters'
 import { buildRecruitmentRequisitionOptions } from '../../../utils/recruitmentRequisitionOptions'
+import { applyRecruitmentRequestDefaults, previewRecruitmentRequisition, type RecruitmentRequestDefaults } from '../../../utils/recruitmentRequestDefaults'
 import { requisitionTextErrors, type RequisitionTextLimit } from '../../../services/requisitionTextLimits'
+import { jdTextLimits, type JdTextField } from '../../../utils/jdFieldLength'
 import type { RecruitmentAgenticTaskId } from '../../../utils/recruitmentAgentic'
 import type { RecruitmentRequisition, SaveRecruitmentRequisition } from '../../../types/payroll'
 import type { RecruitmentJobDescriptionVersion, SaveRecruitmentJobPosting } from '../../../types/recruitmentOrchestration'
@@ -132,7 +134,13 @@ async function workOrder(ctx: InlineWorkflowContext): Promise<InlineWorkflowResu
   return { message: `Work order ${saved.workOrderNumber} saved.`, patch: { workOrderId: saved.id } }
 }
 
-async function request(ctx: InlineWorkflowContext, submitOnly = false): Promise<InlineWorkflowResult> {
+export type JobDescriptionConfigurationDraft = { request: SaveRecruitmentRequisition; description: RecruitmentJobDescriptionVersion | null }
+type PlanningDraftOptions = JobDescriptionConfigurationDraft & {
+  onRequest?: (draft: SaveRecruitmentRequisition) => void
+  onDescription?: (draft: RecruitmentJobDescriptionVersion) => void
+}
+
+async function request(ctx: InlineWorkflowContext, submitOnly = false, configuration?: PlanningDraftOptions): Promise<InlineWorkflowResult> {
   if (!permitted(ctx, 'recruitment.rfr.create')) return { message: 'Hiring-request changes require an authorized recruitment user.', pending: true }
   const requests = (await getRecruitmentRequisitions({ clientId: ctx.clientId })).filter(row => row.clientId === ctx.clientId)
   if (submitOnly) {
@@ -145,11 +153,12 @@ async function request(ctx: InlineWorkflowContext, submitOnly = false): Promise<
     return saved ? { message: `Hiring request ${saved.rfrNumber}: ${saved.status}.`, patch: { requisitionId: saved.id, positionId: saved.openPositionId || undefined }, pending: saved.status !== 'Approved' } : { message: 'Submission is not confirmed. Check this saved request before retrying.', pending: true }
   }
   const editable = requests.filter(row => ctx.user ? canEditHiringRequest(ctx.user, row) : ['Draft', 'Sent Back'].includes(row.status) || ctx.permissions.includes('settings.manage'))
-  const selected = await ctx.ask<string | number>({ kind: 'choice', title: 'Create a hiring request or update an existing one?', choices: [{ value: 'new', label: 'Create a new hiring request' }, ...editable.map(row => ({ value: row.id, label: `${row.rfrNumber} · ${row.positionTitle}` }))], initialValue: editable.some(row => row.id === ctx.context.requisitionId) ? ctx.context.requisitionId : 'new' })
+  const selected = configuration ? configuration.request.id : await ctx.ask<string | number>({ kind: 'choice', title: 'Create a hiring request or update an existing one?', choices: [{ value: 'new', label: 'Create a new hiring request' }, ...editable.map(row => ({ value: row.id, label: `${row.rfrNumber} · ${row.positionTitle}` }))], initialValue: editable.some(row => row.id === ctx.context.requisitionId) ? ctx.context.requisitionId : 'new' })
   const existing = editable.find(row => row.id === Number(selected))
-  let draft: SaveRecruitmentRequisition = existing ? fromRow(existing) : blankRequest(ctx.clientId)
+  if (configuration?.request.id && !existing) return { message: 'This hiring request is no longer editable in the selected client.', pending: true }
+  let draft: SaveRecruitmentRequisition = configuration ? structuredClone(configuration.request) : existing ? fromRow(existing) : blankRequest(ctx.clientId)
   let source: File | null = null, parsedPrefill = false
-  if (!existing && await ctx.ask<string>({ kind: 'choice', title: 'Do you have a hiring request or JD document to prefill this request?', choices: yesNo, initialValue: 'yes' }) === 'yes') {
+  if (!configuration && !existing && await ctx.ask<string>({ kind: 'choice', title: 'Do you have a hiring request or JD document to prefill this request?', choices: yesNo, initialValue: 'yes' }) === 'yes') {
     source = await ctx.ask<File>({ kind: 'file', title: 'Upload the client hiring request or JD.', accept: '.pdf,.docx,.txt', maxBytes: 10 * 1024 * 1024 })
     const parsed = await inlineRequest(ctx, 'Reading the document with the existing hiring/JD parser…', () => parseRecruitmentRequestDocument(source!, ctx.clientId), true)
     if (parsed) { draft = { ...draft, ...parsed.draft, id: 0, clientId: ctx.clientId }; parsedPrefill = true; ctx.say(`${parsed.detectedFields.length} fields prefilled. ${parsed.warnings.join(' ')}`) }
@@ -230,10 +239,12 @@ async function request(ctx: InlineWorkflowContext, submitOnly = false): Promise<
       requesterSnapshot = { clientId: ctx.clientId, rows: response.ok ? response.data : [], status: response.ok ? 'ready' : 'error', error: response.error || '' }
     }
   }
-  if (!await selectRequester()) return { message: 'The parsed request is retained for review. An authorized requester is still required before saving.', pending: true }
-  if (!await selectWorkOrder()) return { message: 'The selected work-order link could not be checked. No request was saved.', pending: true }
-  if (!existing) for (const field of fields.slice(0, 5)) {
-    if (!parsedPrefill || inlineQuestionProblem({ kind: field.kind || 'text', title: field.label, required: field.required, choices: field.choices, min: field.min, max: field.max, precision: field.precision }, (draft as unknown as Record<string, unknown>)[field.key])) await askField(ctx, draft as unknown as Record<string, unknown>, field)
+  const defaultRequester = configuration && !existing && recruitmentRequesterSelection(requesterSnapshot, ctx.clientId, draft.requesterUserId, ctx.user?.id)
+  if (defaultRequester) draft.requesterUserId = defaultRequester
+  else if (!await selectRequester()) return { message: 'The parsed request is retained for review. An authorized requester is still required before saving.', pending: true }
+  if (!configuration && !await selectWorkOrder()) return { message: 'The selected work-order link could not be checked. No request was saved.', pending: true }
+  if (!existing || configuration) for (const field of fields.slice(0, 5)) {
+    if ((!parsedPrefill && !configuration) || inlineQuestionProblem({ kind: field.kind || 'text', title: field.label, required: field.required, choices: field.choices, min: field.min, max: field.max, precision: field.precision }, (draft as unknown as Record<string, unknown>)[field.key])) await askField(ctx, draft as unknown as Record<string, unknown>, field)
   }
   const slaDays = await publishedCumulativeSlaDays(ctx.clientId)
   let targetJoiningManual = Boolean(draft.targetJoiningDate)
@@ -270,10 +281,10 @@ async function request(ctx: InlineWorkflowContext, submitOnly = false): Promise<
     await selectBudgetAmount()
     return selectBudgetApprover()
   }
-  if (!await selectReplacement() || !await selectBudget()) return { message: 'The replacement or budget selection is incomplete. No request was saved.', pending: true }
+  if (((!configuration || draft.isReplacement) && !await selectReplacement()) || ((!configuration || draft.budgetAvailable) && !await selectBudget())) return { message: 'The replacement or budget selection is incomplete. No request was saved.', pending: true }
   for (;;) {
     const special = [{ value: 'requesterUserId', label: 'Requested by', detail: existing?.requestedByName || recruitmentRequesterOptions(requesterSnapshot, ctx.clientId).find(row => row.value === draft.requesterUserId)?.label || 'Not selected' }, { value: 'workOrderId', label: 'Linked work order', detail: draft.workOrderId ? activeOrders.find(row => row.id === draft.workOrderId)?.workOrderNumber : draft.workOrderReview || 'No linked work order' }, ...(draft.workOrderId ? [{ value: 'workOrderLineNumber', label: 'Work-order role line', detail: draft.workOrderLineNumber || 'Create a new role line' }] : []), { value: 'isReplacement', label: 'Replacement hiring', detail: draft.isReplacement }, ...(draft.isReplacement ? [{ value: 'replacementEmployeeId', label: 'Employee being replaced', detail: replacementEmployeeLabel }] : []), { value: 'budgetAvailable', label: 'Budget approval required', detail: draft.budgetAvailable }, ...(draft.budgetAvailable ? [{ value: 'budgetAmount', label: 'Annual hiring budget', detail: draft.budgetAmount }, { value: 'budgetApproverUserId', label: 'Budget approver', detail: budgetApproverLabel }] : [])]
-    const decision = await ctx.ask<string>({ kind: 'review', title: 'Review the prefilled hiring request before saving.', rows: [...special.map(row => ({ label: row.label, value: row.detail })), ...fieldRows(draft as unknown as Record<string, unknown>, fields)] })
+    const decision = await ctx.ask<string>({ kind: 'review', title: configuration ? 'Hiring request: continue with these values or customize.' : 'Review the prefilled hiring request before saving.', description: configuration ? 'Without an explicit work-order selection, the existing work-order rules reuse a suitable order or create a linked draft on save.' : undefined, choices: configuration ? [{ value: 'confirm', label: 'Continue with these values' }, { value: 'edit', label: 'Customize' }] : undefined, rows: [...special.map(row => ({ label: row.label, value: row.detail })), ...fieldRows(draft as unknown as Record<string, unknown>, fields)] })
     if (decision !== 'confirm') {
       const key = await ctx.ask<string>({ kind: 'choice', title: 'Which answer would you like to change?', choices: [...special.filter(row => !existing || row.value !== 'requesterUserId').map(({ value, label }) => ({ value, label })), ...fields.map(field => ({ value: field.key, label: field.label }))] })
       let valid = true
@@ -306,6 +317,10 @@ async function request(ctx: InlineWorkflowContext, submitOnly = false): Promise<
     if (!issues.length && draft.salaryMax >= draft.salaryMin) break
     ctx.say(issues.flatMap(row => row.errors).join('\n') || 'Maximum salary must be at least the minimum salary.', 'error')
   }
+  if (configuration) {
+    configuration.onRequest?.(normalizeRequest(draft))
+    return { message: 'Hiring request configured. Continue with its JD and ATS requirements.' }
+  }
   const saved = await inlineRequest(ctx, 'Saving the reviewed hiring request…', () => saveRecruitmentRequisition(normalizeRequest(draft)))
   if (!saved) return { message: 'The hiring request save could not be confirmed. Check the existing request before retrying.', pending: true }
   const attached = await attachSource(ctx, saved.id, source)
@@ -318,13 +333,13 @@ async function request(ctx: InlineWorkflowContext, submitOnly = false): Promise<
   return { message: `Hiring request ${saved.rfrNumber} saved as ${saved.status}.`, patch, pending: saved.status !== 'Approved' }
 }
 
-async function jd(ctx: InlineWorkflowContext, approval = false): Promise<InlineWorkflowResult> {
-  const requests = (await getRecruitmentRequisitions({ clientId: ctx.clientId })).filter(row => row.clientId === ctx.clientId)
-  const request = await rowPick(ctx, requests, 'Which hiring request is this JD for?', row => `${row.rfrNumber} · ${row.positionTitle}`, ctx.context.requisitionId)
+async function jd(ctx: InlineWorkflowContext, approval = false, configuration?: PlanningDraftOptions): Promise<InlineWorkflowResult> {
+  const requests = configuration ? [] : (await getRecruitmentRequisitions({ clientId: ctx.clientId })).filter(row => row.clientId === ctx.clientId)
+  const request = configuration ? previewRecruitmentRequisition(configuration.request) : await rowPick(ctx, requests, 'Which hiring request is this JD for?', row => `${row.rfrNumber} · ${row.positionTitle}`, ctx.context.requisitionId)
   if (!request) return { message: 'A saved hiring request is needed before preparing its JD.', pending: true }
-  const versions = await getRecruitmentJobDescriptions(request.id)
-  const selected = versions.length ? await rowPick(ctx, versions, 'Which JD version should we work on?', row => `${row.title} · v${row.versionNumber} · ${row.status}`, ctx.context.jobDescriptionId) : null
-  const loaded = selected ? await getRecruitmentJobDescription(selected.id) : blankDescription(request)
+  const versions = configuration?.description || !request.id ? [] : await getRecruitmentJobDescriptions(request.id)
+  const selected = configuration ? versions.find(row => ['Draft', 'Sent Back'].includes(row.status)) || versions[0] : versions.length ? await rowPick(ctx, versions, 'Which JD version should we work on?', row => `${row.title} · v${row.versionNumber} · ${row.status}`, ctx.context.jobDescriptionId) : null
+  const loaded = configuration?.description ? structuredClone(configuration.description) : selected ? await getRecruitmentJobDescription(selected.id) : blankDescription(request)
   if (!loaded || loaded.clientId !== ctx.clientId) return { message: 'The selected JD could not be loaded in this client.', pending: true }
   let draft: RecruitmentJobDescriptionVersion = loaded
   if (approval) {
@@ -344,7 +359,7 @@ async function jd(ctx: InlineWorkflowContext, approval = false): Promise<InlineW
     draft = cloneDescription(draft)
   }
   let file: File | null = null
-  if (await ctx.ask<string>({ kind: 'choice', title: 'Would you like to prefill the JD from a document?', choices: yesNo, initialValue: 'yes' }) === 'yes') {
+  if (!configuration && await ctx.ask<string>({ kind: 'choice', title: 'Would you like to prefill the JD from a document?', choices: yesNo, initialValue: 'yes' }) === 'yes') {
     file = await ctx.ask<File>({ kind: 'file', title: 'Upload the JD document.', accept: '.pdf,.docx,.txt', maxBytes: 10 * 1024 * 1024 })
     const parsed = await inlineRequest(ctx, 'Parsing the JD using the existing parser…', () => parseRecruitmentRequestDocument(file!, ctx.clientId), true)
     if (parsed) {
@@ -354,7 +369,7 @@ async function jd(ctx: InlineWorkflowContext, approval = false): Promise<InlineW
       draft = mergeDescriptionSuggestions(draft, suggestions.values); ctx.say(`${suggestions.fields.length} JD fields prefilled. ${parsed.warnings.join(' ')}`)
     }
   }
-  const fields: Field[] = [{ key: 'title', label: 'What is the JD title?', required: true, maxLength: 300 }, { key: 'summary', label: 'What is the candidate-facing role summary?', required: true, maxLength: 16000 }, { key: 'rolePurpose', label: 'What is the purpose of this role?', maxLength: 8000 }]
+  const fields: Field[] = [{ key: 'title', label: 'What is the JD title?', required: true, maxLength: jdTextLimits.title.limit }, { key: 'summary', label: 'What is the candidate-facing role summary?', required: true, maxLength: jdTextLimits.summary.limit }, { key: 'rolePurpose', label: 'What is the purpose of this role?', maxLength: jdTextLimits.rolePurpose.limit }]
   for (const field of fields) if (!draft[field.key as 'title' | 'summary' | 'rolePurpose']) await askField(ctx, draft as unknown as Record<string, unknown>, field)
   const collections = ['responsibilities', 'skills', 'qualifications', 'certifications', 'languages', 'benefits'] as const
   const editCollection = async (key: (typeof collections)[number]) => {
@@ -367,16 +382,16 @@ async function jd(ctx: InlineWorkflowContext, approval = false): Promise<InlineW
       const value: Record<string, unknown> = values[index] || { id: 0, jobDescriptionVersionId: draft!.id, displayOrder: index + 1 }
       if (selection !== 'new' && await ctx.ask<string>({ kind: 'choice', title: 'Edit or remove this JD row?', choices: [{ value: 'edit', label: 'Edit row' }, { value: 'remove', label: 'Remove row' }] }) === 'remove') values.splice(index, 1)
       else {
-        value[labelKey] = await ctx.ask<string>({ kind: 'text', title: `What is the ${key === 'responsibilities' ? 'responsibility' : key.slice(0, -1)}?`, initialValue: value[labelKey], maxLength: key === 'responsibilities' ? 4000 : 500 })
+        value[labelKey] = await ctx.ask<string>({ kind: 'text', title: `What is the ${key === 'responsibilities' ? 'responsibility' : key.slice(0, -1)}?`, initialValue: value[labelKey], maxLength: jdTextLimits[labelKey as JdTextField].limit })
         if (key === 'skills') {
           value.isRequired = await ctx.ask<string>({ kind: 'choice', title: 'Is this a must-have skill?', choices: yesNo, initialValue: value.isRequired === false ? 'no' : 'yes' }) === 'yes'
           value.minimumYears = await ctx.ask<number>({ kind: 'number', title: 'What is the minimum experience in this skill?', initialValue: value.minimumYears || 0, min: 0, max: 100 })
           value.minimumProficiency = await ctx.ask<string>({ kind: 'choice', title: 'What is the minimum proficiency?', choices: ['Beginner', 'Intermediate', 'Advanced', 'Expert'].map(value => ({ value, label: value })), initialValue: value.minimumProficiency || 'Intermediate' })
           value.weightPercent = await ctx.ask<number>({ kind: 'number', title: 'What is this skill’s ATS weight percentage?', initialValue: value.weightPercent || 0, min: 0, max: 100 })
-        } else if (key === 'qualifications') { value.specialization = await ctx.ask<string>({ kind: 'text', title: 'Any required specialization?', initialValue: value.specialization || '', required: false, maxLength: 500 }); value.isMandatory = await ctx.ask<string>({ kind: 'choice', title: 'Is this qualification mandatory?', choices: yesNo, initialValue: value.isMandatory === false ? 'no' : 'yes' }) === 'yes' }
+        } else if (key === 'qualifications') { value.specialization = await ctx.ask<string>({ kind: 'text', title: 'Any required specialization?', initialValue: value.specialization || '', required: false, maxLength: jdTextLimits.specialization.limit }); value.isMandatory = await ctx.ask<string>({ kind: 'choice', title: 'Is this qualification mandatory?', choices: yesNo, initialValue: value.isMandatory === false ? 'no' : 'yes' }) === 'yes' }
         else if (key === 'certifications' || key === 'languages') {
           value.isMandatory = await ctx.ask<string>({ kind: 'choice', title: 'Is this requirement mandatory?', choices: yesNo, initialValue: value.isMandatory ? 'yes' : 'no' }) === 'yes'
-          if (key === 'languages') value.proficiency = await ctx.ask<string>({ kind: 'text', title: 'What language proficiency is required?', initialValue: value.proficiency || 'Professional', maxLength: 100 })
+          if (key === 'languages') value.proficiency = await ctx.ask<string>({ kind: 'text', title: 'What language proficiency is required?', initialValue: value.proficiency || 'Professional', maxLength: jdTextLimits.proficiency.limit })
           else {
             const lookups = await getRecruitmentOrchestrationLookups(ctx.clientId)
             const proofFields = (lookups.attachmentConfigurations || []).filter(row => row.isActive && (row.clientId === 0 || row.clientId === ctx.clientId) && row.moduleCode === 'RECRUITMENT' && ['CANDIDATE_APPLICATION', 'PUBLIC_CANDIDATE_APPLICATION', 'PRE_ONBOARDING'].includes(row.formCode))
@@ -392,17 +407,92 @@ async function jd(ctx: InlineWorkflowContext, approval = false): Promise<InlineW
   if (!draft.responsibilities.some(row => row.responsibilityText.trim())) await editCollection('responsibilities')
   if (!draft.skills.length) await editCollection('skills')
   for (;;) {
-    const choice = await ctx.ask<string>({ kind: 'review', title: 'Review every prefilled JD section before saving.', rows: [...fieldRows(draft as unknown as Record<string, unknown>, fields), ...collections.map(key => ({ label: key, value: draft![key] }))] })
+    const readableRows = [
+      { label: 'Responsibilities', value: draft.responsibilities.map(row => row.responsibilityText).join('\n') },
+      { label: 'ATS skills', value: draft.skills.map(row => `${row.skillName} · ${row.isRequired ? 'Must-have' : 'Preferred'} · ${row.minimumYears} years · ${row.minimumProficiency} · ${row.weightPercent}%`).join('\n') },
+      { label: 'Qualifications', value: draft.qualifications.map(row => `${row.qualificationName} · ${row.specialization} · ${row.isMandatory ? 'Mandatory' : 'Preferred'}`).join('\n') },
+      { label: 'Certifications', value: draft.certifications.map(row => `${row.certificationName} · ${row.isMandatory ? 'Mandatory' : 'Preferred'}`).join('\n') },
+      { label: 'Languages', value: draft.languages.map(row => `${row.languageName} · ${row.proficiency} · ${row.isMandatory ? 'Mandatory' : 'Preferred'}`).join('\n') },
+      { label: 'Benefits', value: draft.benefits.map(row => `${row.benefitName} ${row.description}`).join('\n') },
+    ]
+    const choice = await ctx.ask<string>({ kind: 'review', title: 'Review every prefilled JD section before saving.', choices: configuration ? [{ value: 'confirm', label: 'Continue with these values' }, { value: 'edit', label: 'Customize JD / ATS' }] : undefined, rows: [...fieldRows(draft as unknown as Record<string, unknown>, fields), ...(configuration ? readableRows : collections.map(key => ({ label: key, value: draft![key] })))] })
     if (choice === 'confirm') { const issue = validateDescription(draft); if (!issue) break; ctx.say(issue, 'error') }
     const key = await ctx.ask<string>({ kind: 'choice', title: 'Which JD section should we correct?', choices: [...fields.map(field => ({ value: field.key, label: field.label })), ...collections.map(value => ({ value, label: value }))] })
     const field = fields.find(item => item.key === key)
     if (field) await askField(ctx, draft as unknown as Record<string, unknown>, field)
     else if (collections.includes(key as (typeof collections)[number])) await editCollection(key as (typeof collections)[number])
   }
+  if (configuration) {
+    configuration.onDescription?.(draft)
+    return { message: 'JD and ATS requirements configured.' }
+  }
   const saved = await inlineRequest(ctx, 'Saving the reviewed JD…', () => saveRecruitmentJobDescription(normalizeDescription(draft!)))
   if (!saved) return { message: 'The JD save was not confirmed. Your reviewed data remains in this conversation.', pending: true }
   const attached = await attachSource(ctx, request.id, file)
   return { message: `JD ${saved.title} saved as ${saved.status}.${attached ? '' : ' Source attachment is still pending.'}`, patch: { requisitionId: request.id, jobDescriptionId: saved.id }, pending: true }
+}
+
+/** JD-only entry point: collect through the native planning questions, then save through its editor. */
+export async function runRecruitmentJobDescriptionConfiguration(ctx: InlineWorkflowContext, options: {
+  initialDraft: JobDescriptionConfigurationDraft
+  onSave: (request: SaveRecruitmentRequisition, description: RecruitmentJobDescriptionVersion, source: File | null) => Promise<RecruitmentRequisition | undefined>
+}): Promise<InlineWorkflowResult> {
+  if (options.initialDraft.request.clientId !== ctx.clientId || !permitted(ctx, 'recruitment.rfr.create')) return { message: 'Choose an editable hiring request in your permitted client.', pending: true }
+  let values = structuredClone(options.initialDraft.request)
+  let description = options.initialDraft.description ? structuredClone(options.initialDraft.description) : null
+  let source: File | null = null
+  if (await ctx.ask<string>({ kind: 'choice', title: 'How would you like to prepare this JD?', initialValue: 'current', choices: [{ value: 'current', label: 'Use the current form and editable defaults' }, { value: 'upload', label: 'Upload a JD to prefill these details' }] }) === 'upload') {
+    source = await ctx.ask<File>({ kind: 'file', title: 'Upload the JD document.', accept: '.pdf,.docx,.txt', maxBytes: 10 * 1024 * 1024 })
+    const parsed = await inlineRequest(ctx, 'Reading the JD with the existing parser…', () => parseRecruitmentRequestDocument(source!, ctx.clientId), true)
+    if (!parsed) { ctx.retainDraft?.(); return { message: 'The document could not be read. Your current form and earlier answers remain available.', pending: true } }
+    const defaults: RecruitmentRequestDefaults = { businessUnit: values.businessUnit, costCenter: values.costCenter, project: values.project, businessJustification: values.businessJustification, reasonForHiring: values.reasonForHiring, externalPositionCode: values.externalPositionCode }
+    const patch: Partial<SaveRecruitmentRequisition> = {}
+    for (const field of parsed.detectedFields) {
+      if (['id', 'clientId', 'requesterUserId', 'requestedByEmployeeId', 'requestDate', 'branchId', 'workOrderId', 'workOrderLineNumber', 'workOrderReview'].includes(field)) continue
+      const value = parsed.draft[field as keyof SaveRecruitmentRequisition]
+      if (value !== undefined && value !== null && value !== '') Object.assign(patch, { [field]: value })
+    }
+    values = applyRecruitmentRequestDefaults({ ...values, ...patch, sourceDocumentName: source.name, sourceParsedJson: parsed.draft.sourceParsedJson }, defaults)
+    const lookups = await getRecruitmentOrchestrationLookups(ctx.clientId)
+    const proofFields = (lookups.attachmentConfigurations || []).filter(row => row.isActive && (row.clientId === 0 || row.clientId === ctx.clientId) && row.moduleCode === 'RECRUITMENT' && ['CANDIDATE_APPLICATION', 'PUBLIC_CANDIDATE_APPLICATION', 'PRE_ONBOARDING'].includes(row.formCode) && /certif|credential/i.test(row.fieldLabel))
+    const preview = previewRecruitmentRequisition(values)
+    description = mergeDescriptionSuggestions(description || blankDescription(preview), descriptionSuggestions(preview, parsed, proofFields.length === 1 ? proofFields[0].id : undefined).values)
+    ctx.say(`${parsed.detectedFields.length} fields prefilled. ${parsed.warnings.join(' ')}`)
+  }
+  const prepareRequest = async () => {
+    const before = blankDescription(previewRecruitmentRequisition(values))
+    const result = await request(ctx, false, { request: values, description, onRequest: draft => { values = draft } })
+    if (!result.pending) {
+      const after = blankDescription(previewRecruitmentRequisition(values))
+      if (!description) description = after
+      else {
+        const same = (left: unknown, right: unknown) => JSON.stringify(left, (key, value) => ['id', 'jobDescriptionVersionId'].includes(key) ? undefined : value) === JSON.stringify(right, (key, value) => ['id', 'jobDescriptionVersionId'].includes(key) ? undefined : value)
+        for (const key of ['title', 'summary', 'rolePurpose', 'responsibilities', 'skills', 'qualifications', 'certifications', 'languages', 'benefits'] as const) {
+          if (same(description[key], before[key])) Object.assign(description, { [key]: after[key] })
+        }
+      }
+    }
+    return result
+  }
+  let result = await prepareRequest()
+  if (result.pending) { ctx.retainDraft?.(); return result }
+  for (;;) {
+    result = await jd(ctx, false, { request: values, description, onDescription: draft => { description = draft } })
+    if (result.pending || !description) { ctx.retainDraft?.(); return result }
+    const decision = await ctx.ask<string>({ kind: 'review', title: 'Save this hiring request and JD / ATS draft?', description: 'The editor will link the work order using its existing rules.', rows: [{ label: 'Role', value: values.positionTitle }, { label: 'Openings', value: values.numberOfOpenings }, { label: 'JD', value: description.title }, { label: 'ATS skills', value: description.skills.map(row => `${row.skillName} · ${row.isRequired ? 'Must-have' : 'Preferred'}`).join(', ') }], choices: [{ value: 'save', label: 'Save draft' }, { value: 'edit', label: 'Customize' }] })
+    if (decision === 'save') break
+    if (await ctx.ask<string>({ kind: 'choice', title: 'Which part would you like to customize?', choices: [{ value: 'jd', label: 'JD / ATS requirements' }, { value: 'request', label: 'Hiring request details' }] }) === 'request') {
+      result = await prepareRequest()
+      if (result.pending) { ctx.retainDraft?.(); return result }
+    }
+  }
+  const preparedDescription = description
+  const saved = await inlineOperation(ctx, 'Save hiring request, work order and JD draft', async () => {
+    const row = await options.onSave(values, preparedDescription, source)
+    if (!row) throw new Error('The save was not confirmed. Your form and answers are retained. Review the editor message and current record before resuming.')
+    return row
+  })
+  return { message: `Hiring request ${saved.rfrNumber} and its JD / ATS draft saved.`, patch: { requisitionId: saved.id, jobDescriptionId: saved.latestJobDescriptionVersionId || undefined, workOrderId: saved.workOrderId || undefined } }
 }
 
 async function publish(ctx: InlineWorkflowContext): Promise<InlineWorkflowResult> {

@@ -2,6 +2,7 @@ namespace Payroll.API.Models;
 
 // Constructed by an authenticated module adapter, never bound from a mailbox request.
 public sealed record CommunicationMailboxScope(string Type,long Id,int ClientId,long CandidateId,string CandidateEmail);
+public sealed record EmployeeEssLinkDelivery(string Status, DateTime? SentAtUtc);
 public sealed record CommunicationMailboxFolder(string Name,int Total,int Unread);
 public sealed record CommunicationMailboxRecipient(string Email,string DisplayName,string Source);
 public sealed class CommunicationMailboxSetup

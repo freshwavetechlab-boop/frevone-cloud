@@ -25,6 +25,7 @@ function mount(overrides = {}, propOverrides = {}) {
   const hooks = {
     useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], next => { const value = typeof next === 'function' ? next(slots[i]) : next; if (!Object.is(value, slots[i])) { slots[i] = value; dirty = true } }] },
     useRef(initial) { const i = cursor++; return slots[i] ||= { current: initial } },
+    useMemo(build, dependencies) { const i = cursor++; if (!slots[i] || different(slots[i].dependencies, dependencies)) slots[i] = { dependencies, value: build() }; return slots[i].value },
     useEffect(fn, dependencies) { const i = cursor++; if (!slots[i] || different(slots[i].dependencies, dependencies)) { const previous = slots[i]; slots[i] = { dependencies }; effects.push(() => { previous?.cleanup?.(); slots[i].cleanup = fn() }) } },
   }
   const adapter = {
@@ -39,7 +40,7 @@ function mount(overrides = {}, propOverrides = {}) {
   const { default: Workspace } = compile('../src/components/MailWorkspace.tsx', { react: hooks, antd,
     '@ant-design/icons': new Proxy({}, { get: (_target, key) => String(key) }),
     './AuthGate': { useAuthSession: () => ({ user }) }, '../hooks/useRecruitmentPreferences': { useSessionPreference: (key, fallback) => { preferences.push(key); return hooks.useState(fallback) } },
-    '../utils/mailWorkspace': { mailMessageForConversation: value => value }, './CommunicationEmailConversation': { __esModule: true, default: 'SharedThread' }, './CommunicationComposeSurface': { CommunicationAttachmentArea: 'SharedAttachments' }, './MailDraftComposer': { __esModule: true, default: 'SharedComposer' },
+    '../utils/mailWorkspace': compile('../src/utils/mailWorkspace.ts'), './CommunicationEmailConversation': { __esModule: true, default: 'SharedThread' }, './CommunicationComposeSurface': { CommunicationAttachmentArea: 'SharedAttachments' }, './MailDraftComposer': { __esModule: true, default: 'SharedComposer' },
   })
   const previousWindow = globalThis.window
   globalThis.window = { setTimeout(fn) { const id = ++timerId; timers.set(id, fn); return id }, clearTimeout(id) { timers.delete(id) }, dispatchEvent(event) { events.push(event.type) } }

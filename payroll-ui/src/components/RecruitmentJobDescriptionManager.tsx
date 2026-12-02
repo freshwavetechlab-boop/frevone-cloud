@@ -21,7 +21,8 @@ import {
   approveRecruitmentJobDescriptionDirectly, deleteRecruitmentJobDescription, getRecruitmentJobDescription, getRecruitmentJobDescriptions, getRecruitmentOrchestrationLookups,
   saveRecruitmentJobDescription, submitRecruitmentJobDescription,
 } from '../services/recruitmentOrchestrationService'
-import type { Client, RecruitmentRequisition, RecruitmentRequestDocumentParseResult, WorkflowRequestProgress } from '../types/payroll'
+import type { Client, RecruitmentRequisition, RecruitmentRequestDocumentParseResult, SaveRecruitmentRequisition, WorkflowRequestProgress } from '../types/payroll'
+import { previewRecruitmentRequisition } from '../utils/recruitmentRequestDefaults'
 import { requisitionOperationError, type RequisitionRequestFailure } from '../utils/requisitionOperationError'
 import { embeddedJdAutosaveKey } from '../utils/embeddedJdAutosave'
 import { jdFieldLengthIssues, jdTextLength, type JdTextField } from '../utils/jdFieldLength'
@@ -45,12 +46,18 @@ type Props = {
   historyOnly?: boolean
   onDeleted?: () => void
   requireSourceAttachment?: boolean
+  draftRequest?: SaveRecruitmentRequisition
+  initialDescription?: RecruitmentJobDescriptionVersion | null
+  onDraftChange?: (description: RecruitmentJobDescriptionVersion) => void
+  suspendAutoSave?: boolean
 }
 
 export type RecruitmentJobDescriptionManagerHandle = {
   saveDraftIfNeeded: () => Promise<boolean>
   getLastSaveFailure: () => RequisitionRequestFailure | null
   getCurrentDescription: () => RecruitmentJobDescriptionVersion | null
+  getDraftDescription: () => RecruitmentJobDescriptionVersion | null
+  hasDraftEdits: () => boolean
 }
 
 const emptyLookups: RecruitmentOrchestrationLookups = {
@@ -58,10 +65,11 @@ const emptyLookups: RecruitmentOrchestrationLookups = {
 }
 const localId = () => -Math.floor(Date.now() + Math.random() * 100000)
 const editableStatuses = new Set(['Draft', 'Sent Back'])
+const draftPart = (value: unknown) => JSON.stringify(value, (key, item) => ['id', 'jobDescriptionVersionId'].includes(key) ? undefined : item)
 type EditorStep = 'role' | 'screening'
 type EditorSection = 'role' | 'responsibilities' | 'skills' | 'qualifications' | 'additional'
 
-const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionManagerHandle, Props>(function RecruitmentJobDescriptionManager({ initialClientId = 0, clientScopeManaged = false, initialRequisitionId = 0, onSaved, onApprovalChanged, onNavigationStateChange, onWeightChange, embedded = false, historyOnly = false, onDeleted, requireSourceAttachment = false }, ref) {
+const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionManagerHandle, Props>(function RecruitmentJobDescriptionManager({ initialClientId = 0, clientScopeManaged = false, initialRequisitionId = 0, onSaved, onApprovalChanged, onNavigationStateChange, onWeightChange, embedded = false, historyOnly = false, onDeleted, requireSourceAttachment = false, draftRequest, initialDescription, onDraftChange, suspendAutoSave = false }, ref) {
   const session = useAuthSession()
   const navigate = useNavigate()
   const canDelete = Boolean(session?.user.permissions.includes('settings.manage'))
@@ -104,6 +112,31 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
   const savedDescription = useRef<RecruitmentJobDescriptionVersion | null>(null)
   const embeddedAutoSaveTimer = useRef<number | null>(null)
   const embeddedAutoSaveAttempt = useRef('')
+  const localSeed = useRef<RecruitmentJobDescriptionVersion | null>(null)
+  const localRequest = draftRequest ? previewRecruitmentRequisition({ ...draftRequest, id: 0 }) : null
+  const localSourceKey = draftRequest ? JSON.stringify(draftRequest) : ''
+
+  useEffect(() => {
+    if (!localRequest) return
+    const next = blankDescription(localRequest)
+    next.skills = normalizeSkillWeights(next.skills)
+    const previous = localSeed.current
+    localSeed.current = next
+    if (!previous) {
+      setDraftSnapshot(initialDescription && (!initialDescription.clientId || initialDescription.clientId === clientId)
+        ? { ...initialDescription, requisitionId: 0, clientId } : next)
+      return
+    }
+    setDraft(current => {
+      if (!current) return next
+      const updated = { ...current }
+      for (const field of ['title', 'summary', 'rolePurpose', 'responsibilities', 'skills', 'qualifications', 'certifications', 'languages', 'benefits'] as const) {
+        if (draftPart(current[field]) === draftPart(previous[field])) Object.assign(updated, { [field]: next[field] })
+      }
+      return descriptionSnapshot(updated) === descriptionSnapshot(current) ? current : updated
+    })
+  }, [localSourceKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (draft && localRequest) onDraftChange?.(draft) }, [draft]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (clientScopeManaged) return
@@ -119,6 +152,10 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
   useEffect(() => {
     const sequence = ++scopeLoad.current
     ++versionLoad.current
+    if (draftRequest) {
+      if (clientId) void getRecruitmentOrchestrationLookups(clientId).then(rows => { if (sequence === scopeLoad.current) setLookups(rows) })
+      return () => { ++scopeLoad.current; ++versionLoad.current }
+    }
     if (!clientId) return
     setLoading(true)
     Promise.all([
@@ -172,7 +209,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
     return () => { cancelled = true }
   }, [draft?.workflowInstanceId, draft?.status, approvalProgressRefreshKey])
 
-  const selectedRequisition = requisitions.find(row => row.id === requisitionId)
+  const selectedRequisition = localRequest || requisitions.find(row => row.id === requisitionId)
   const requestReadOnly = !!selectedRequisition && !['Draft', 'Sent Back', 'Approved'].includes(selectedRequisition.status)
   const readOnly = requestReadOnly || (!!draft?.id && !editableStatuses.has(draft.status))
   const editingDisabled = readOnly || saving || sourceParsing || Boolean(deletingId)
@@ -188,6 +225,8 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
     },
     getLastSaveFailure: () => lastSaveFailure.current,
     getCurrentDescription: () => savedDescription.current || draft,
+    getDraftDescription: () => draft,
+    hasDraftEdits: () => localSeed.current && draft ? draftPart(JSON.parse(descriptionSnapshot(draft))) !== draftPart(JSON.parse(descriptionSnapshot(localSeed.current))) : hasUserEdits,
   }))
   useEffect(() => {
     onNavigationStateChange?.({ dirty: hasUserEdits, busy: saving || sourceParsing })
@@ -202,7 +241,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
   }, [hasUserEdits, saving, sourceParsing])
   useEffect(() => {
     if (embeddedAutoSaveTimer.current) window.clearTimeout(embeddedAutoSaveTimer.current)
-    if (historyOnly || deletingId || !embedded || !draft || readOnly || saving || sourceParsing || sourceUploadError || !hasUnsavedChanges || validateDescription(draft)) return
+    if (suspendAutoSave || draftRequest || historyOnly || deletingId || !embedded || !draft || readOnly || saving || sourceParsing || sourceUploadError || !hasUnsavedChanges || validateDescription(draft)) return
     const attemptKey = embeddedJdAutosaveKey(descriptionSnapshot(draft), draftBaseline.current, sourceFile, embeddedAutoSaveAttempt.current)
     if (!attemptKey) return
     embeddedAutoSaveTimer.current = window.setTimeout(() => {
@@ -213,7 +252,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
     return () => {
       if (embeddedAutoSaveTimer.current) window.clearTimeout(embeddedAutoSaveTimer.current)
     }
-  }, [embedded, historyOnly, deletingId, draft, readOnly, saving, sourceParsing, sourceFile, sourceUploadError, hasUnsavedChanges])
+  }, [suspendAutoSave, Boolean(draftRequest), embedded, historyOnly, deletingId, draft, readOnly, saving, sourceParsing, sourceFile, sourceUploadError, hasUnsavedChanges])
   const approvalWorkflows = useMemo(() => {
     const active = lookups.workflows.filter(row => row.isActive && (!row.clientId || row.clientId === clientId))
     return active.filter(row => row.resourceType === 'RecruitmentJobDescription')
@@ -241,7 +280,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
   }, [lookups.attachmentConfigurations, draft?.clientId, clientId])
 
   function setDraftSnapshot(value: RecruitmentJobDescriptionVersion | null) {
-    const prepared = value && editableStatuses.has(value.status) ? applyEditableJdDefaults(value) : value
+    const prepared = value && editableStatuses.has(value.status) ? embedded ? { ...value, skills: normalizeSkillWeights(value.skills) } : applyEditableJdDefaults(value) : value
     savedDescription.current = prepared
     draftBaseline.current = prepared ? descriptionSnapshot(prepared) : ''
     lastSaveFailure.current = null
@@ -302,7 +341,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
     if (historyOnly) setDraftSnapshot(null)
     else if (full) setDraftSnapshot(full)
     setAttachmentRefresh(value => value + 1)
-  }, !hasUnsavedChanges && !saving && !sourceParsing && !approvalOpen)
+  }, !draftRequest && !hasUnsavedChanges && !saving && !sourceParsing && !approvalOpen)
 
   async function loadVersions(requestId: number, preferredId = 0, requestRows = requisitionsRef.current, createDraft = true) {
     const sequence = ++versionLoad.current
@@ -322,7 +361,10 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
       if (sequence !== versionLoad.current) return
       setVersions(rows)
       const request = requestRows.find(row => row.id === requestId)
-      setDraftSnapshot(full ?? preferred ?? (request && createDraft ? blankDescription(request) : null))
+      const pending = initialDescription?.requisitionId === requestId && editableStatuses.has(initialDescription.status) ? initialDescription : null
+      const restored = pending ? { ...pending, id: pending.id || (editableStatuses.has(full?.status || '') ? full?.id || 0 : 0), versionNumber: full?.versionNumber || pending.versionNumber } : null
+      setDraftSnapshot(restored ?? full ?? preferred ?? (request && createDraft ? blankDescription(request) : null))
+      if (restored) draftBaseline.current = full ? descriptionSnapshot(full) : ''
     } catch {
       if (sequence === versionLoad.current) message.error('Unable to load the JD. Please try again.')
     } finally {
@@ -472,6 +514,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
       lastSaveFailure.current = { error: 'The linked JD is unavailable, read-only or still processing.', requestSent: false }
       return false
     }
+    if (!draft.requisitionId) return false
     const error = validateDescription(draft)
     if (error) {
       lastSaveFailure.current = { error, requestSent: false }
@@ -607,7 +650,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
               { key: 'additional', label: 'Additional requirements', description: 'Certifications, languages, benefits', icon: <GiftOutlined />, badge: draft.certifications.length + draft.languages.length + draft.benefits.length },
             ]}
             footer={<div className="jd-editor-footer">
-              <Typography.Text type="secondary">{readOnly ? `${draft.status} · v${draft.versionNumber}` : embedded ? saving ? 'Saving JD draft…' : lastSaveNotice ? 'JD save needs attention · review the message above' : hasUserEdits ? 'JD changes will save automatically' : !draft.id ? 'New JD draft · use Save draft to store it' : 'JD draft saved' : draft.id ? 'Editing saved draft' : 'New draft · review prefilled details'}</Typography.Text>
+              <Typography.Text type="secondary">{readOnly ? `${draft.status} · v${draft.versionNumber}` : draftRequest ? 'JD / ATS stays in this browser until you save the hiring request' : embedded ? saving ? 'Saving JD draft…' : lastSaveNotice ? 'JD save needs attention · review the message above' : hasUserEdits ? 'JD changes will save automatically' : !draft.id ? 'New JD draft · use Save draft to store it' : 'JD draft saved' : draft.id ? 'Editing saved draft' : 'New draft · review prefilled details'}</Typography.Text>
               <Space wrap>
                 {editorStep === 'role' && <Button icon={<ArrowRightOutlined />} onClick={() => selectStep('screening')}>Skills & screening</Button>}
                 {!readOnly && !embedded && <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={sourceParsing || lengthIssues.length > 0} onClick={() => void saveDraft()}>{draft.id ? 'Update draft' : 'Save draft'}</Button>}
@@ -730,7 +773,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
     </Spin>
 
     <Modal width={860} title="Source documents" open={sourceDocumentsOpen} onCancel={() => setSourceDocumentsOpen(false)} footer={null} destroyOnClose>
-      {selectedRequisition && <EntityAttachmentPanel key={`${selectedRequisition.id}-${attachmentRefresh}`} entityType="RECRUITMENT_REQUISITION" entityId={selectedRequisition.id} clientId={selectedRequisition.clientId} moduleCode="RECRUITMENT" formCodes={['HIRING_REQUEST']} title="Hiring documents" description="Original documents linked to this hiring request. Preview or download a saved version." readOnly />}
+      {selectedRequisition && selectedRequisition.id > 0 && <EntityAttachmentPanel key={`${selectedRequisition.id}-${attachmentRefresh}`} entityType="RECRUITMENT_REQUISITION" entityId={selectedRequisition.id} clientId={selectedRequisition.clientId} moduleCode="RECRUITMENT" formCodes={['HIRING_REQUEST']} title="Hiring documents" description="Original documents linked to this hiring request. Preview or download a saved version." readOnly />}
     </Modal>
 
     <Modal width={760} title="Review job-description approval route" open={approvalOpen} okText={approvalMode === 'direct' ? 'Approve directly' : 'Submit to workflow'} confirmLoading={saving}
@@ -814,7 +857,7 @@ export function blankDescription(request: RecruitmentRequisition): RecruitmentJo
   const qualifications = parsed.qualifications.length ? parsed.qualifications : splitTerms(request.qualification)
   const responsibilities = parsed.responsibilities.length ? parsed.responsibilities : splitTerms(request.businessJustification || request.reasonForHiring)
   const skills = parsed.skillRequirements.length
-    ? parsed.skillRequirements.map(row => ({ ...skill(row.skillName, row.isRequired), minimumYears: 0, minimumProficiency: row.proficiency, weightPercent: row.weightPercent }))
+    ? parsed.skillRequirements.map(row => ({ ...skill(row.skillName, row.isRequired), minimumYears: row.minimumYears, minimumProficiency: row.proficiency, weightPercent: row.weightPercent }))
     : [...required.map(name => skill(name, true)), ...preferred.map(name => skill(name, false))]
   const qualificationRows = parsed.qualificationRequirements.length
     ? parsed.qualificationRequirements.map(row => ({ ...qualification(row.qualificationName), specialization: row.specialization, isMandatory: row.isMandatory }))
@@ -1059,6 +1102,10 @@ export function validateDescription(row: RecruitmentJobDescriptionVersion) {
   if (row.skills.some(item => !item.skillName.trim())) return 'Enter a name for every skill row, or remove the blank row.'
   if (!row.skills.some(item => item.isRequired)) return 'Add at least one must-have skill.'
   if (row.skills.some(item => item.weightPercent < 0 || item.weightPercent > 100)) return 'Every ATS skill weight must be between 0 and 100.'
+  for (const required of [true, false]) {
+    const group = row.skills.filter(item => item.isRequired === required)
+    if (group.some(item => item.weightPercent > 0) && group.some(item => item.weightPercent <= 0)) return `Give every ${required ? 'must-have' : 'preferred'} skill a weight, or leave the whole group at zero for equal weighting.`
+  }
   const totalWeight = skillWeightTotal(row.skills)
   if (totalWeight > 0 && Math.abs(totalWeight - 100) > 0.01) return `Cumulative ATS skill weight must be exactly 100%. It is currently ${formatPercent(totalWeight)}.`
   return ''

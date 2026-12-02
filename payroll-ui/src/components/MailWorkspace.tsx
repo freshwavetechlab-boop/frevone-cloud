@@ -18,9 +18,9 @@ const dateLabel = (date: string) => { const parsed = new Date(date); return Numb
 export type MailWorkspaceProps = {
   adapter: MailWorkspaceAdapter; scopeKey: string; title?: string; initialFolder?: MailFolder; composeModes?: MailComposeMode[]
   initialMessage?: Pick<MailMessage, 'source' | 'id'>
-  readOnlyTo?: boolean; defaultTo?: string[]; headerActions?: ReactNode; onBusyChange?: (busy: boolean) => void
+  readOnlyTo?: boolean; defaultTo?: string[]; headerActions?: ReactNode; onBusyChange?: (busy: boolean) => void; refreshKey?: number
 }
-export default function MailWorkspace({ adapter, scopeKey, title = 'Mail', initialFolder = 'Inbox', initialMessage, composeModes = allModes, readOnlyTo = false, defaultTo, headerActions, onBusyChange }: MailWorkspaceProps) {
+export default function MailWorkspace({ adapter, scopeKey, title = 'Mail', initialFolder = 'Inbox', initialMessage, composeModes = allModes, readOnlyTo = false, defaultTo, headerActions, onBusyChange, refreshKey }: MailWorkspaceProps) {
   const session = useAuthSession()
   const user = session?.user
   const accessFingerprint = JSON.stringify(user ? [user.id, user.clientId, user.isActive, user.mustChangePassword, user.clientAccessMode,
@@ -75,7 +75,7 @@ export default function MailWorkspace({ adapter, scopeKey, title = 'Mail', initi
       }
     }).catch(failure => { if (token === setupGeneration.current) setSetupError(failure instanceof Error ? failure.message : 'Mailbox settings and counts could not be loaded. Refresh to retry.') })
     return () => { setupGeneration.current++ }
-  }, [adapter, accessScope, revision])
+  }, [adapter, accessScope, revision, refreshKey])
   useEffect(() => {
     const token = ++listGeneration.current
     setLoading(true); setError('')
@@ -91,7 +91,7 @@ export default function MailWorkspace({ adapter, scopeKey, title = 'Mail', initi
         .finally(() => { if (token === listGeneration.current) setLoading(false) })
     }, 200)
     return () => { window.clearTimeout(timer); listGeneration.current++ }
-  }, [adapter, listKey, revision])
+  }, [adapter, listKey, revision, refreshKey])
   useEffect(() => { if (!loading && list.key === listKey && selectedKey && !selected) setSelectedKey('') }, [loading, list.key, listKey, selectedKey, selected])
   useEffect(() => {
     const token = ++detailGeneration.current
@@ -124,7 +124,7 @@ export default function MailWorkspace({ adapter, scopeKey, title = 'Mail', initi
     }).catch(failure => { if (token === detailGeneration.current) setDetailError(failure instanceof Error ? failure.message : 'The email could not be opened.') })
       .finally(() => { if (token === detailGeneration.current) setDetailLoading(false) })
     return () => { detailGeneration.current++ }
-  }, [adapter, accessScope, selectedKey, selected?.id, selected?.source, revision])
+  }, [adapter, accessScope, selectedKey, selected?.id, selected?.source, revision, refreshKey])
   const changeState = async (row: MailMessage, changes: { isRead?: boolean; isStarred?: boolean; isArchived?: boolean }) => {
     if (!adapter.state || stateBusy) return
     const scope = accessScope; setStateBusy(true); setDetailError('')

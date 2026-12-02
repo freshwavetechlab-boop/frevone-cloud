@@ -96,7 +96,18 @@ CREATE TABLE IF NOT EXISTS recruitment_document_roster_jds (
             new RecruitmentRosterSimpleJdLink(link.RosterId, SimpleJdDisplayId(link), link.Source, link.Title)).ToList();
     }
 
-    private static async Task<List<SimpleJdStoredLink>> ReadVisibleSimpleJdLinksAsync(MySqlConnection db, int clientId, AuthUser user, MySqlTransaction? tx = null)
+    internal static async Task<RecruitmentRosterSimpleJdLink[]> EmployeeRosterJdLinksAsync(MySqlConnection db, int clientId,
+        AuthUser user, long[] rosterIds)
+    {
+        if (rosterIds.Length == 0 || !RecruitmentPermissions.Has(user, "recruitment.candidate.manage", "recruitment.offer.manage", "recruitment.offer.issue"))
+            return [];
+        Access(user, clientId);
+        return (await ReadVisibleSimpleJdLinksAsync(db, clientId, user, rosterIds: rosterIds))
+            .Select(link => new RecruitmentRosterSimpleJdLink(link.RosterId, SimpleJdDisplayId(link), link.Source, link.Title)).ToArray();
+    }
+
+    private static async Task<List<SimpleJdStoredLink>> ReadVisibleSimpleJdLinksAsync(MySqlConnection db, int clientId, AuthUser user,
+        MySqlTransaction? tx = null, long[]? rosterIds = null)
     {
         if (!await SimpleJdTableExistsAsync(db, "recruitment_document_roster_jds", tx)
             || !await SimpleJdTableExistsAsync(db, "recruitment_simple_job_descriptions", tx)) return [];
@@ -113,8 +124,8 @@ JOIN recruitment_candidates candidate ON candidate.Id=r.CandidateId AND candidat
 LEFT JOIN recruitment_simple_job_descriptions simple ON simple.Id=link.SimpleJdId AND simple.ClientId=link.ClientId
 LEFT JOIN recruitment_job_description_versions native ON native.Id=link.ExistingJobDescriptionId AND native.ClientId=link.ClientId
 LEFT JOIN recruitment_requisitions nativeRequest ON nativeRequest.Id=native.RequisitionId AND nativeRequest.ClientId=link.ClientId
-WHERE link.ClientId=@ClientId ORDER BY link.RosterId
-""", new { ClientId = clientId }, tx);
+WHERE link.ClientId=@ClientId AND (@LimitRows=FALSE OR link.RosterId IN @RosterIds) ORDER BY link.RosterId
+""", new { ClientId = clientId, LimitRows = rosterIds is not null, RosterIds = rosterIds ?? [0L] }, tx);
         var locations = await RecruitmentAccessScope.WorkLocationsAsync(db, user, clientId, tx);
         var visible = new List<SimpleJdStoredLink>();
         foreach (var link in links)

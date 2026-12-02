@@ -22,7 +22,7 @@ export function employeeSalaryInputFields(template: Structure, components: Compo
     const code = `SALARY_INPUT:${component.id}`
     const unit = method === 'Daily Rate' ? 'Daily rate' : 'Monthly amount'
     fields.push({
-      code, header: `${component.name} · ${unit} [${code}]`, label: `${component.name} · ${component.code} · ${unit}`,
+      code, header: `${component.name} · ${unit} [${code}]`, label: component.name,
       group: `Salary inputs · ${template.name}`, type: 'number', aliases: [component.code, component.name],
       description: unit,
     })

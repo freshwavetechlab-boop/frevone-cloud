@@ -130,7 +130,9 @@ export default function BulkUploadPreviewModal(p: { preview: BulkUploadPreviewSt
             <thead><tr><th>#</th><th>Action</th>{(current?.headers ?? []).map(header => {
               if (header === 'Salary Apply Mode') return null
               const meta = draft.columnMeta?.[header]
-              return <th key={header} className={meta ? 'mapped-preview-column' : ''} style={meta ? { '--preview-map-color': meta.color } as CSSProperties : undefined}><div className="bulk-preview-column-head"><span>{header}</span>{meta && <small>{meta.kind === 'mapped' ? `From: ${meta.sourceHeader}` : meta.sourceHeader}</small>}</div></th>
+              const label = p.syncEmployeeCtc ? header.replace(/ · (?:Monthly amount|Daily rate|Calculated) \[SALARY_(?:INPUT|CALC):\d+\]$/i, '') : header
+              const source = label !== header && meta?.sourceHeader === header ? undefined : meta?.sourceHeader
+              return <th key={header} className={meta ? 'mapped-preview-column' : ''} style={meta ? { '--preview-map-color': meta.color } as CSSProperties : undefined}><div className="bulk-preview-column-head"><span title={label === header ? undefined : header}>{label}</span>{source && <small>{meta?.kind === 'mapped' ? `From: ${source}` : source}</small>}</div></th>
             })}</tr></thead>
             <tbody>{visibleRows.map((row, visibleRowIndex) => {
               const rowIndex = pageStart + visibleRowIndex
