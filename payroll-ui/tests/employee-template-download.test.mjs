@@ -74,6 +74,59 @@ test('bulk salary component roundtrip sends only edited amounts and leaves untou
   assert.deepEqual(await prepare(), { file: null, unchangedRows: 2 }, 'legacy untouched values and their default zeros are skipped too')
 })
 
+test('bulk salary component download and re-upload use only the selected columns and their original amounts', async () => {
+  const context = { clientId: 42, employees: [employee()], setup: { salaryStructures: [template], salaryComponents: components },
+    locationRules: { clientId: 42, bindings: [], rules: [] } }
+  let sheets, output
+  const workbook = salaryComponentsWorkbook(async () => sheets, value => { output = value; return new Blob(['xlsx']) })
+  const downloaded = workbook.buildEmployeeSalaryComponentsWorkbook(context, ['4'])
+  assert.deepEqual(downloaded[0].rows[0], ['Employee ID', 'Employee Code', 'Employee Name', 'RATE'])
+  assert.deepEqual(downloaded[1].rows.slice(2), [
+    ['Employee', '11', '81', '{"4":123.4567}'],
+    ['Component', '4', 'RATE'],
+  ])
+  assert.throws(() => workbook.buildEmployeeSalaryComponentsWorkbook(context, []), /at least one salary component/)
+  assert.throws(() => workbook.buildEmployeeSalaryComponentsWorkbook(context, ['2']), /no longer editable/)
+  sheets = downloaded.map(({ name, rows: [headers, ...rows] }) => ({ name, headers, rows: rows.map(row => row.map(String)) }))
+  const file = new File(['fixture'], 'employee-salary-components.xlsx')
+  assert.deepEqual(await workbook.prepareEmployeeSalaryComponentsUpload(file, context), { file: null, unchangedRows: 1 })
+
+  sheets[0].rows[0][3] = '0'
+  const prepared = await workbook.prepareEmployeeSalaryComponentsUpload(file, context)
+  assert.ok(prepared.file)
+  assert.deepEqual(output[0].rows, [
+    ['Employee ID', 'Employee Code', 'Salary Template Id', 'Salary Apply Mode', 'RATE · Daily rate [SALARY_INPUT:4]'],
+    ['11', 'SYN-11', '81', 'Recurring', '0'],
+  ])
+})
+
+test('payroll upload and update templates keep core fields and round-trip only the selected salary inputs', async () => {
+  const config = { clientId: 42, templateId: '81', employees: [employee()], locations: [], operation: 'update',
+    setup: { salaryStructures: [template], salaryComponents: components }, locationRules: { clientId: 42, bindings: [], rules: [] } }
+  let sheets, output
+  const payroll = load('utils/employeePayrollDataWorkbook', {
+    './employeeSalaryTemplate': salaryTemplates, './employeeSalaryComponentsWorkbook': salaryComponentsWorkbook(),
+    './employeeCtc': ctc, './importPreview': { parseImportPreviewSheets: async () => sheets }, './smartBulkImport': smartImport,
+    './xlsx': { buildXlsxBlob: value => { output = value; return new Blob(['xlsx']) } },
+  })
+  const core = ['Employee Code', 'Emp Name', 'Email', 'Mobile', 'Location', 'Monthly CTC']
+  assert.deepEqual(payroll.employeePayrollDataColumns(config, '81').map(column => column.name), ['BASIC', 'RATE'])
+  assert.deepEqual(payroll.buildEmployeePayrollDataWorkbook(config)[0].rows[0], [...core, 'BASIC', 'RATE'])
+  assert.deepEqual(payroll.buildEmployeePayrollDataWorkbook({ ...config, operation: 'insert' }, ['4'])[0].rows, [[...core, 'RATE']])
+  assert.deepEqual(payroll.buildEmployeePayrollDataWorkbook(config, [])[0].rows[0], core)
+  const changed = { ...config, locationRules: { ...config.locationRules,
+    rules: [{ active: true, componentId: '4', calculationType: 'Formula', formula: 'BASIC * 0.1' }] } }
+  assert.deepEqual(payroll.employeePayrollDataColumns(changed, '81').map(column => column.name), ['BASIC'])
+  assert.throws(() => payroll.buildEmployeePayrollDataWorkbook(changed, ['4']), /no longer editable/)
+
+  const [{ name, rows: [headers, ...rows] }] = payroll.buildEmployeePayrollDataWorkbook(config, ['4'])
+  sheets = [{ name, headers, rows: rows.map(row => row.map(String)) }]
+  sheets[0].rows[0][core.length] = '0'
+  await payroll.prepareEmployeePayrollDataUpload(new File(['fixture'], 'employee-payroll-update.xlsx'), config)
+  assert.deepEqual(output[0].rows[0].filter(header => header.includes('[SALARY_INPUT:')), ['RATE · Daily rate [SALARY_INPUT:4]'])
+  assert.deepEqual(output[0].rows[1].slice(-4), ['', '81', 'Recurring', '0'])
+})
+
 const salaryColumn = (headers,id) => headers.findIndex(header => header.endsWith(`[SALARY_INPUT:${id}]`))
 const calculatedColumn = (headers,id) => headers.findIndex(header => header.endsWith(`[SALARY_CALC:${id}]`))
 const editableHeaders = headers => headers.filter(header=>!header.includes('[SALARY_CALC:'))

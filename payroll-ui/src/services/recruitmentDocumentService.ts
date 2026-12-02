@@ -59,6 +59,12 @@ export async function uploadDocumentRoster<T>(action: 'inspect' | 'preview' | 'i
 }
 export const editDocumentRoster = (clientId: number, row: DocumentRosterRow, values: Record<string, string>, fields: DocumentInput[]) => putJson<{ values: Record<string, string>; revision: string }, null>(`${root}/rows/${row.id}?clientId=${clientId}`, { values: rosterEditValues(fields, row, values), revision: row.revision }, null, { toast: false })
 
+export function rosterOfferPreviewPath(clientId: number, rosterId: number, canIssue: boolean, applySignature = false, revision?: string) {
+  const query = new URLSearchParams({ clientId: String(clientId), applySignature: String(applySignature) })
+  if (revision) query.set('revision', revision)
+  return `${root}/rows/${rosterId}/${canIssue ? 'preview-pdf' : 'draft'}?${query.toString()}` as const
+}
+
 export async function downloadRosterDrafts(clientId: number, ids: number[]) {
   const single = ids.length === 1
   const response = await apiRequest(single ? `${root}/rows/${ids[0]}/draft?clientId=${clientId}` : `${root}/drafts?clientId=${clientId}`, { method: 'POST', ...(single ? {} : { body: JSON.stringify({ ids }) }), timeoutMs: 180000, loader: false, toast: false })

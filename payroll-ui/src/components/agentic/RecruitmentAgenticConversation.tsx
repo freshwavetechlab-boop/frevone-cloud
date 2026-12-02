@@ -180,7 +180,7 @@ export default function RecruitmentAgenticConversation(props: Props) {
     ] }
     else if (phase === 'bulk-selection') question = { id: phase, title: 'Which bulk selection process would you like to review?', choices: taskChoices(['bulk-interviews', 'profile-batches']) }
     else if (phase === 'bulk-candidates') question = { id: phase, title: 'Which bulk candidate operation do you need?', choices: taskChoices(['resumes', 'bulk-resume-bank', 'bulk-ats', 'bulk-candidate-return']) }
-    else if (phase === 'bulk-offers') question = { id: phase, title: 'Would you like to upload, update or release employee-list offers?', choices: taskChoices(['bulk-offer-import', 'bulk-offer-update', 'bulk-offer-release', 'roster-onboarding']) }
+    else if (phase === 'bulk-offers') question = { id: phase, title: 'Would you like to upload, update or email employee-list offers?', choices: taskChoices(['bulk-offer-import', 'bulk-offer-update', 'bulk-offer-release', 'roster-onboarding']) }
     else question = { id: 'next', title: recommendation ? questionForTask[recommendation] || `Shall we continue with ${props.available.find(item => item.id === recommendation)?.title.toLowerCase()}?` : 'Which existing part of the hiring should we review?',
       description: [processPreview, snapshot.nextReason].filter(Boolean).join('\n'), choices: [
         ...(recommendation ? [{ value: `task:${recommendation}`, label: `Continue · ${props.available.find(item => item.id === recommendation)!.title}`, recommended: true }] : []),

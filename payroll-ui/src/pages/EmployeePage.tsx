@@ -489,10 +489,10 @@ export default function EmployeePage({ view = 'master' }: { view?: EmployeePageV
     if (!locationResult.ok) throw Error(locationResult.error || 'Work locations could not be loaded.')
     return { ...salary, operation, templateId, locations: locationResult.data.filter(location => location.clientId === clientFilter) }
   }
-  const downloadPayrollTemplate = async (operation: BulkImportOperation, templateId: string) => {
+  const downloadPayrollTemplate = async (operation: BulkImportOperation, templateId: string, selectedColumnIds: string[]) => {
     const context = await payrollDataContext(operation, templateId)
     if (!context) return
-    saveBlob(buildXlsxBlob(buildEmployeePayrollDataWorkbook(context)), `employee-payroll-${operation}.xlsx`)
+    saveBlob(buildXlsxBlob(buildEmployeePayrollDataWorkbook(context, selectedColumnIds)), `employee-payroll-${operation}.xlsx`)
   }
   const runEmployeeImport = async (file: File, importClientId = clientFilter, operation: BulkImportOperation = 'upsert', reviewToken = '', decisions: EmployeeImportDecision[] = [],
     assignment?: Pick<SalaryAssignmentReview, 'alreadyAssigned' | 'blocked'> & { rosterTemplateId?: string; removeTestPayroll?: boolean }) => {

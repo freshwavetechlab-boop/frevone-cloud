@@ -31,6 +31,7 @@ function mount(options = {}) {
   const hooks = {
     useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = { value: typeof initial === 'function' ? initial() : initial }; return [slots[i].value, next => { slots[i].value = typeof next === 'function' ? next(slots[i].value) : next; dirty = true }] },
     useRef(initial) { const i = cursor++; if (!(i in slots)) slots[i] = { value: { current: initial } }; return slots[i].value },
+    useId() { return `test-field-${cursor++}` },
     useMemo(build, deps) { const i = cursor++; if (!slots[i] || !same(slots[i].deps, deps)) slots[i] = { deps, value: build() }; return slots[i].value },
     useCallback(callback, deps) { return hooks.useMemo(() => callback, deps) },
     useEffect(effect, deps) { const i = cursor++; if (!slots[i] || !same(slots[i].deps, deps)) { const cleanup = slots[i]?.cleanup; slots[i] = { deps }; effects.push(() => { cleanup?.(); slots[i].cleanup = effect() }) } },
@@ -46,6 +47,7 @@ function mount(options = {}) {
     '../utils/smartBulkImport': { ...mapping, autoMapBulkImportColumns: () => ({ EmployeeCode: 0 }), prepareMappedBulkImport: (...args) => args },
     '../utils/bulkImportSuggestions': { ...helpers, suggestBulkImportMappings: () => [{ targetCode: 'WorkEmail', columnIndex: 1, confidence: 1, reason: 'Header match' }] },
     '../services/employeeBulkMappingService': { suggestEmployeeBulkMapping: (clientId, request, signal) => { const pending = deferred(); aiCalls.push({ clientId, request, signal, ...pending }); return pending.promise } },
+    './EmployeeSalaryColumnPicker': { PayrollSalaryColumnPicker: 'PayrollSalaryColumnPicker' },
     './SmartBulkUploadMapper.css': {},
   }).default
   let props = { open: true, definition, clientId: 42, clientCode: 'SYN', existingEmployeeCodes: ['SYN1'], salaryTemplates: [], salaryComponents: [], salaryLoading: false, initialOperation: 'update', onCancel() {}, onPrepared: result => prepared.push(result), ...options }

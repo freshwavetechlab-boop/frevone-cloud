@@ -1,7 +1,7 @@
 import { getJsonResult, postJson } from '../../../services/apiClient'
 import { saveOffer, generateOfferLetter, getOfferReleaseIntent, updateOfferStatus, previewEmployeeConversion, convertCandidateToEmployee, uploadCandidateResume, completeCandidateChecklistItem } from '../../../services/recruitmentTalentService'
 import { getRecruitmentJoiningCandidates, acceptRecruitmentJoiningOffers, importRecruitmentJoiningCandidates } from '../../../services/recruitmentJoiningService'
-import { getDocumentTemplates, prepareDocumentTemplates, getDocumentRoster, getRosterSigningAsset, uploadRosterSigningAsset, preflightRosterLetters, releaseRosterLetters } from '../../../services/recruitmentDocumentService'
+import { getDocumentTemplates, prepareDocumentTemplates, getDocumentRoster, getRosterSigningAsset, uploadRosterSigningAsset } from '../../../services/recruitmentDocumentService'
 import { getStandardRosterTemplate, uploadStandardRoster, type RosterExchangePreview, type RosterExchangeResult, type RosterExchangeSettings } from '../../../services/recruitmentRosterExchangeService'
 import { getOfferDocumentRequestFields, getOfferMailCompose, previewOfferMail, sendOfferMail, createOfferMailDraft, type OfferDocumentRequestSelection, type OfferMailCompose } from '../../../services/recruitmentOfferMailService'
 import { getEffectiveAttachmentConfigurationsResult, getEntityAttachmentsResult, uploadEntityAttachment, verifyEntityAttachment, rejectEntityAttachment } from '../../../services/attachmentService'
@@ -468,58 +468,49 @@ async function bulkExchange(ctx: Ctx, update: boolean): Promise<InlineWorkflowRe
   }
 }
 
-async function bulkRelease(ctx: Ctx): Promise<InlineWorkflowResult> {
+async function bulkOfferEmail(ctx: Ctx): Promise<InlineWorkflowResult> {
   const rows = await read(ctx, 'Checking current employee-list letters', () => getDocumentRoster(ctx.clientId))
   if (!rows) return pending('Employee-list letters could not be checked.')
   const allowed = rows.filter(row => row.clientId === ctx.clientId)
   if (!allowed.length) return pending('This client has no employee-list letters.')
-  const selected = await ask<number[]>(ctx, { kind: 'multi', title: 'Which employee-list letters shall we review?', description: 'Select up to 200 letters. Each current revision is checked before release.', choices: allowed.map(row => ({ value: row.id, label: `${row.candidateName} · ${row.candidateCode} · ${row.workLocation}`, description: row.documentIssues.join('; ') })), initialValue: ctx.context.rosterId ? [ctx.context.rosterId] : [] })
-  if (selected.length > 200) return pending('Select no more than 200 letters in one release.')
-  const action = await ask<string>(ctx, { kind: 'choice', title: 'Release and download these letters, or email letters that are already released?', choices: [{ value: 'release', label: 'Release and download letters' }, { value: 'email', label: 'Review and email released letters' }] })
-  if (action === 'email') return bulkMail(ctx, selected)
+  const selected = await ask<number[]>(ctx, { kind: 'multi', title: 'Which employee-list letters shall we review?', description: 'Select up to 200 letters. We will check the current details and recipients before emailing.', choices: allowed.map(row => ({ value: row.id, label: `${row.candidateName} · ${row.candidateCode} · ${row.workLocation}`, description: row.documentIssues.join('; ') })), initialValue: ctx.context.rosterId ? [ctx.context.rosterId] : [] })
+  if (selected.length > 200) return pending('Select no more than 200 letters in one email job.')
   const asset = await read(ctx, 'Checking the saved client signature and stamp', () => getRosterSigningAsset(ctx.clientId))
   if (!asset) return pending('The signature configuration could not be checked.')
   let available = asset.available
   if (permitted(ctx, 'settings.manage', 'recruitment.manage', 'recruitment.offer.manage')) {
-    const mode = await ask<string>(ctx, { kind: 'choice', title: 'Which signature should these letters use?', choices: [{ value: 'plain', label: 'Release plain letters' }, ...(available ? [{ value: 'saved', label: `Use saved signature · ${asset.fileName}` }] : []), { value: 'upload', label: 'Upload a client signature and stamp' }] })
+    const mode = await ask<string>(ctx, { kind: 'choice', title: 'Which signature should these letters use?', choices: [{ value: 'plain', label: 'Use plain letters' }, ...(available ? [{ value: 'saved', label: `Use saved signature · ${asset.fileName}` }] : []), { value: 'upload', label: 'Upload a client signature and stamp' }] })
     if (mode === 'upload') {
       const file = await ask<File>(ctx, { kind: 'file', title: 'Choose the combined signature and stamp image.', accept: '.png,.jpg,.jpeg' })
       const invalid = signingAssetFileError(file)
       if (invalid) return pending(invalid)
-      if (!await review(ctx, 'Save this signature for the selected client?', rowsOf({ Client: ctx.clientId, File: file.name }), 'Save client signature')) return pending('Signature upload paused. No letters released.')
+      if (!await review(ctx, 'Save this signature for the selected client?', rowsOf({ Client: ctx.clientId, File: file.name }), 'Save client signature')) return pending('Signature upload paused.')
       const saved = await write(ctx, 'Saving the client signature and stamp', async () => ({ ok: true, data: await uploadRosterSigningAsset(ctx.clientId, file) }))
       if (!saved?.value?.available) return pending('The signature save could not be confirmed.')
       available = true
     }
     if (mode === 'plain') available = false
-  } else if (available) available = await ask<string>(ctx, { kind: 'choice', title: 'Apply the saved client signature?', choices: [{ value: 'yes', label: 'Use saved signature' }, { value: 'no', label: 'Release plain letters' }] }) === 'yes'
-  const revisions = Object.fromEntries(allowed.filter(row => selected.includes(row.id)).map(row => [String(row.id), row.revision]))
-  const checked = await read(ctx, 'Checking the current letter content and exact revisions', () => preflightRosterLetters(ctx.clientId, selected, available, revisions))
-  if (!checked || !checked.canRelease || checked.issues.length || checked.items.length !== selected.length || checked.items.some(row => !selected.includes(row.rosterId) || !row.ready || row.revision !== revisions[String(row.rosterId)] || row.issues.length)) {
-    if (checked) { checked.issues.forEach(issue => ctx.say(issue, 'error')); checked.items.filter(row => !row.ready).forEach(row => ctx.say(`${row.profileCode}: ${row.issues.join('; ')}`, 'error')) }
-    return pending('The existing letter preflight requires corrections. No letters released.')
-  }
-  if (!await review(ctx, 'Release these checked letters now?', checked.items.map(row => ({ label: row.profileCode, value: { Template: row.templateName, Revision: row.revision, Signature: available } })), 'Release and download letters')) return pending('Letter release paused. No letters released.')
-  const response = await write(ctx, 'Releasing and downloading the checked letters', async () => { await releaseRosterLetters(ctx.clientId, selected, available, revisions); return { ok: true, data: { count: selected.length } } })
-  return response ? { message: `${selected.length} letters released and downloaded. Email remains a separate explicit send.`, patch: { rosterId: selected.length === 1 ? selected[0] : undefined } } : pending('The release response could not be confirmed. Check saved releases before retrying.')
+  } else if (available) available = await ask<string>(ctx, { kind: 'choice', title: 'Apply the saved client signature?', choices: [{ value: 'yes', label: 'Use saved signature' }, { value: 'no', label: 'Use plain letters' }] }) === 'yes'
+  return bulkMail(ctx, selected, available)
 }
 
-async function bulkMail(ctx: Ctx, ids: number[]): Promise<InlineWorkflowResult> {
-  const preview = await read(ctx, 'Checking recipients and immutable released letter versions', () => previewOfferMail(ctx.clientId, ids))
+async function bulkMail(ctx: Ctx, ids: number[], applySignature: boolean): Promise<InlineWorkflowResult> {
+  const options = { releaseBeforeSend: true, applySignature }
+  const preview = await read(ctx, 'Checking current offer letters and recipients', () => previewOfferMail(ctx.clientId, ids, true, options))
   if (!preview || preview.items.length !== ids.length || preview.items.some(row => !ids.includes(row.rosterId))) return pending('The mail recipient preview could not be verified. No email sent.')
-  const ready = preview.items.filter(row => row.status === 'Ready' && row.releaseId && row.email)
+  const ready = preview.items.filter(row => row.status === 'Ready' && row.revision && row.email)
   preview.items.filter(row => row.status !== 'Ready').forEach(row => ctx.say(`${row.candidateName}: ${row.status} · ${row.message}`, row.status === 'Skipped' ? 'info' : 'error'))
-  if (!ready.length) return pending('No released letters are ready to email. Check recipient and release details.')
-  const selection = await ask<number[]>(ctx, { kind: 'multi', title: 'Which ready recipients should receive their released offer?', choices: ready.map(row => ({ value: row.rosterId, label: `${row.candidateName} · ${row.email}`, description: `Released version ${row.releaseId}` })), initialValue: ready.map(row => row.rosterId) })
+  if (!ready.length) return pending('No offer letters are ready to email. Check the listed statuses.')
+  const selection = await ask<number[]>(ctx, { kind: 'multi', title: 'Which recipients should receive their current offer?', choices: ready.map(row => ({ value: row.rosterId, label: `${row.candidateName} · ${row.email}` })), initialValue: ready.map(row => row.rosterId) })
   const requested = await documentRequests(ctx)
   if (!requested) return pending('Document request review is incomplete. No email sent.')
   const requests = requested.selections
   const compose = await composeMail(ctx)
   if (!compose) return pending('Email composition is incomplete. No email sent.')
   const items = ready.filter(row => selection.includes(row.rosterId))
-  if (!await review(ctx, 'Review the bulk offer emails', [...items.map(row => ({ label: row.candidateName, value: { Recipient: row.email, 'Released letter version': row.releaseId } })), ...rowsOf({ Documents: requested.review, Email: compose })], 'Queue these offer emails')) return pending('Email send paused. Nothing queued.')
+  if (!await review(ctx, 'Review the bulk offer emails', [...items.map(row => ({ label: row.candidateName, value: { Recipient: row.email } })), ...rowsOf({ Documents: requested.review, Email: compose })], 'Queue these offer emails')) return pending('Email send paused. Nothing queued.')
   const requestId = crypto.randomUUID()
-  const response = await write(ctx, 'Queuing the reviewed offer emails', () => sendOfferMail(ctx.clientId, selection, requestId, items, false, requests, compose))
+  const response = await write(ctx, 'Queuing the reviewed offer emails', () => sendOfferMail(ctx.clientId, selection, requestId, items, true, requests, compose, options))
   if (!response?.value) return pending(`The mail queue response could not be confirmed. Check existing mail jobs before sending again. Request: ${requestId}.`)
   const job = response.value
   return { message: `Offer mail job ${job.id} recorded for ${items.length} recipients. Check its delivery results; queued does not mean delivered.`, pending: true }
@@ -586,7 +577,7 @@ export async function runRecruitmentClosingWorkflow(taskId: RecruitmentAgenticTa
     case 'onboarding': return onboarding(ctx)
     case 'bulk-offer-import': return bulkExchange(ctx, false)
     case 'bulk-offer-update': return bulkExchange(ctx, true)
-    case 'bulk-offer-release': return bulkRelease(ctx)
+    case 'bulk-offer-release': return bulkOfferEmail(ctx)
     case 'approvals': return approvals(ctx)
     default: return pending('This action belongs to another recruitment workflow.')
   }

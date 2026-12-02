@@ -4,6 +4,7 @@ import { BulbOutlined, CloudUploadOutlined, DeleteOutlined, DownloadOutlined, Li
 import { parseImportSourceSheets, selectImportHeader, type ImportPreviewSheet, type ImportSourceSheet } from '../utils/importPreview'
 import SmartBulkSourcePreview from './SmartBulkSourcePreview'
 import EmployeeCodeGeneration from './EmployeeCodeGeneration'
+import { PayrollSalaryColumnPicker } from './EmployeeSalaryColumnPicker'
 import type { Component, Structure } from '../types/payroll'
 import { employeeSalaryInputFields } from '../utils/employeeSalaryImport'
 import { bulkImportMappingEvidence, mergeBulkImportSuggestions, suggestBulkImportMappings } from '../utils/bulkImportSuggestions'
@@ -38,7 +39,7 @@ type Props = {
   onPrepared: (result: PreparedBulkImport) => void | Promise<void>
   onTemplateFile?: (file: File, operation: BulkImportOperation, salaryContext?: { templateId: string }) => void | Promise<void>
   onDownloadTemplate?: (operation?: BulkImportOperation, selectedFieldCodes?: string[], salaryTemplateId?: string) => void
-  onDownloadPayrollTemplate?: (operation: BulkImportOperation, templateId: string) => Promise<void>
+  onDownloadPayrollTemplate?: (operation: BulkImportOperation, templateId: string, selectedColumnIds: string[]) => Promise<void>
   onPayrollTemplateFile?: (file: File, operation: BulkImportOperation, salaryContext: { templateId: string }) => Promise<void>
   onCreateSalaryTemplate?: () => void
   clientCode?: string
@@ -493,10 +494,10 @@ export default function SmartBulkUploadMapper(p: Props) {
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Template could not be prepared.') }
     finally { setBusy(false) }
   }
-  const downloadPayrollTemplate = async () => {
+  const downloadPayrollTemplate = async (selectedColumnIds: string[]) => {
     if (busy || p.salaryLoading || !salaryTemplate || !p.onDownloadPayrollTemplate) return
     setBusy(true); setError('')
-    try { await p.onDownloadPayrollTemplate(operation, String(salaryTemplate.id)) }
+    try { await p.onDownloadPayrollTemplate(operation, String(salaryTemplate.id), selectedColumnIds) }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Payroll template could not be downloaded.') }
     finally { setBusy(false) }
   }
@@ -555,8 +556,11 @@ export default function SmartBulkUploadMapper(p: Props) {
       {mode === 'payroll' ? <section className="smart-bulk-template-panel" data-testid="smart-bulk-payroll-panel">
         <div><h3>Payroll-related data · {operation === 'update' ? 'Update' : 'Upload'}</h3>
           <p>{operation === 'update' ? 'Download existing employees and their saved amounts. Blank cells keep existing values; 0 sets an amount to zero.' : operation === 'upsert' ? 'Fill employee codes and salary amounts. Existing codes update; new codes add employees.' : 'Download a blank template and fill new employees with their salary amounts.'}</p>
-          <p>Employee Code, Emp Name, Email, Mobile, Location, Monthly CTC and salary input columns. Calculated components stay in the salary template.</p>
-          <Button data-testid="smart-bulk-payroll-download" icon={<DownloadOutlined />} disabled={busy || p.salaryLoading || !salaryTemplate || !p.onDownloadPayrollTemplate} onClick={() => void downloadPayrollTemplate()}>Download payroll {operation === 'update' ? 'update' : 'upload'} template</Button>
+          <p>Employee Code, Emp Name, Email, Mobile, Location and Monthly CTC are included. Choose the salary inputs to add.</p>
+          {p.clientId && salaryTemplate && !p.salaryLoading && p.onDownloadPayrollTemplate && <PayrollSalaryColumnPicker
+            key={`${p.clientId}:${salaryTemplate.id}`} clientId={p.clientId} templateId={String(salaryTemplate.id)} operation={operation}
+            busy={busy} testId="smart-bulk-payroll-download" downloadLabel={`Download payroll ${operation === 'update' ? 'update' : 'upload'} template`}
+            onDownload={ids => void downloadPayrollTemplate(ids)} />}
         </div>
         <FileDropZone testId="smart-bulk-payroll-file-input" title={payrollFile ? payrollFile.name : 'Upload completed payroll-related data'} detail={payrollFile ? formatBytes(payrollFile.size) : 'Plain Excel or CSV. Matching headings are read automatically.'} busy={busy || p.salaryLoading || !salaryTemplate} onFile={setPayrollFile} />
       </section> : mode === 'template' ? <TemplateUploadPanel file={templateFile} busy={busy || salaryIntakeBlocked} operation={operation} definition={definition} selectedFields={templateFields} onSelectedFields={chooseTemplateFields} onFile={file => { if (!salaryIntakeBlocked && !busy) setTemplateFile(file) }} onDownload={p.onDownloadTemplate ? (operation, fields) => { if (!salaryIntakeBlocked && !busy) p.onDownloadTemplate?.(operation, fields, salaryTemplate ? String(salaryTemplate.id) : undefined) } : undefined} /> : <>

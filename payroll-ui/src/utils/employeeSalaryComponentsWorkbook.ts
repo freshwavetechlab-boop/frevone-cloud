@@ -82,14 +82,24 @@ export function employeeSavedSalaryInput(employee: Employee, component: Componen
   return Number(normalizeEmployeeSalaryAmount(text))
 }
 
-export function buildEmployeeSalaryComponentsWorkbook(context: EmployeeSalaryComponentsContext): XlsxSheet[] {
+export function selectEmployeeSalaryInputColumns(columns: EmployeeSalaryInputColumn[], selectedColumnIds?: readonly string[]): EmployeeSalaryInputColumn[] {
+  if (selectedColumnIds === undefined) return columns
+  const selected = new Set(selectedColumnIds)
+  const included = columns.filter(column => selected.has(column.id))
+  if (included.length !== selected.size) throw Error('Some selected salary columns are no longer editable. Review the current salary column choices.')
+  return included
+}
+
+export function buildEmployeeSalaryComponentsWorkbook(context: EmployeeSalaryComponentsContext, selectedColumnIds?: readonly string[]): XlsxSheet[] {
   const model = employeeSalaryComponentsModel(context)
   if (!model.employees.length) throw Error('There are no existing employees for this client.')
   if (!model.columns.length) throw Error('No zero-default employee inputs are configured in the assigned salary templates. Calculated components do not need bulk amounts.')
-  const headers = [...identityHeaders, ...model.columns.map(column => column.name)]
+  const columns = selectEmployeeSalaryInputColumns(model.columns, selectedColumnIds)
+  if (!columns.length) throw Error('Choose at least one salary component column to download.')
+  const headers = [...identityHeaders, ...columns.map(column => column.name)]
   const rows = model.employees.map(employee => {
     const inputs = model.byTemplate.get(model.assignments.get(employee.id) || '')
-    return [String(employee.id), employee.employeeCode, `${employee.firstName} ${employee.lastName}`.trim(), ...model.columns.map(column =>
+    return [String(employee.id), employee.employeeCode, `${employee.firstName} ${employee.lastName}`.trim(), ...columns.map(column =>
       inputs?.has(column.id) ? employeeSavedSalaryInput(employee, model.components.get(column.id)!, '') : '')]
   })
   return [
@@ -97,8 +107,8 @@ export function buildEmployeeSalaryComponentsWorkbook(context: EmployeeSalaryCom
       columnWidths: headers.map((header, index) => index === 2 ? 30 : Math.max(18, Math.min(40, header.length + 3))) },
     { name: metadataSheet, hidden: true, rows: [['Type', 'ID', 'Value', 'Original amounts'], ['Client', String(context.clientId), '2'],
       ...model.employees.map((employee, index) => ['Employee', String(employee.id), model.assignments.get(employee.id) || '',
-        JSON.stringify(Object.fromEntries(model.columns.map((column, columnIndex) => [column.id, rows[index][identityHeaders.length + columnIndex]])))]),
-      ...model.columns.map(column => ['Component', column.id, column.name])] },
+        JSON.stringify(Object.fromEntries(columns.map((column, columnIndex) => [column.id, rows[index][identityHeaders.length + columnIndex]])))]),
+      ...columns.map(column => ['Component', column.id, column.name])] },
   ]
 }
 

@@ -1,0 +1,22 @@
+.employee-salary-column-picker {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  max-width: 620px;
+}
+
+.employee-salary-column-picker-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.employee-salary-column-picker-heading span,
+.employee-salary-column-picker > small {
+  color: var(--ant-color-text-secondary, #667085);
+}
+
+.employee-salary-column-picker > .ant-select { width: 100%; min-width: 0; }
