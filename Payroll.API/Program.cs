@@ -471,18 +471,11 @@ app.MapPost("/api/auth/login", async (AuthRepository repository, LoginRequest re
     if (!AuthRepository.IsValidClientSessionId(request.ClientSessionId))
         return Results.BadRequest(new { error = "The browser session identifier is invalid. Refresh and try again." });
     context.Response.Headers.CacheControl = "no-store";
-    var attempt = await repository.LoginWithSessionPolicyAsync(request, context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
+    // TenantClientId is resolved server-side by TenantSubdomainScopeMiddleware, never from login JSON.
+    var tenantClientId = context.Items["TenantClientId"] is int workspaceClientId ? (int?)workspaceClientId : null;
+    var attempt = await repository.LoginWithSessionPolicyAsync(request, context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString(), tenantClientId, enforceWorkspace: true);
     if (attempt.Conflict is not null) return Results.Conflict(attempt.Conflict);
     var result = attempt.Response;
-    if (result is not null && TenantSubdomain.TryGetFromRequest(context, app.Configuration["TenantDomains:RootDomain"], out var tenantSubdomain))
-    {
-        var client = await context.RequestServices.GetRequiredService<OrganizationRepository>().GetClientBrandBySubdomainAsync(tenantSubdomain);
-        if (client is null || !TenantSubdomain.CanAccessClient(result.User, client.Id))
-        {
-            await repository.LogoutAsync(result.Token, result.User, context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
-            return Results.StatusCode(client is null ? StatusCodes.Status404NotFound : StatusCodes.Status403Forbidden);
-        }
-    }
     // Browser sessions use a tab-owned bearer token; a shared cookie would sign another tab in automatically.
     if (result is not null && string.IsNullOrEmpty(request.ClientSessionId))
         WriteAuthCookie(context, AuthCookieName, result.Token, result.ExpiresAt);

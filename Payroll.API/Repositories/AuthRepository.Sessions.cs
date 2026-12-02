@@ -31,7 +31,7 @@ public partial class AuthRepository
     public static bool IsValidClientSessionId(string? value) => string.IsNullOrEmpty(value)
         || Regex.IsMatch(value, "^[A-Za-z0-9_-]{32,128}$");
 
-    public async Task<LoginAttemptResult> LoginWithSessionPolicyAsync(LoginRequest request, string ipAddress, string userAgent)
+    public async Task<LoginAttemptResult> LoginWithSessionPolicyAsync(LoginRequest request, string ipAddress, string userAgent, int? tenantClientId = null, bool enforceWorkspace = false)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password)
             || !IsValidClientSessionId(request.ClientSessionId)) return new();
@@ -57,6 +57,9 @@ public partial class AuthRepository
         }
         var user = await BuildUserAsync(connection, locked.Id, transaction);
         if (user is null || !user.IsActive) return new();
+        // Authorize the workspace before exposing a session conflict or revoking/issuing sessions.
+        if ((enforceWorkspace || tenantClientId.HasValue)
+            && !Payroll.API.Services.TenantSubdomain.CanLoginToWorkspace(user, tenantClientId)) return new();
         if (phoneLogin && (user.EmployeeId is null || !user.Permissions.Contains("ess.self", StringComparer.OrdinalIgnoreCase))) return new();
         if (string.Equals(request.Portal, "Admin", StringComparison.OrdinalIgnoreCase) && !HasBackofficeAccess(user)) return new();
 

@@ -22,6 +22,36 @@ public sealed class EssLoginPolicyDatabaseTests
     }
 
     [IsolatedFact]
+    public async Task Wrong_workspace_cannot_create_disclose_or_replace_a_session()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await f.SetPolicyAsync(907, "Fixed", "SyntheticWorkspace@2026");
+        await f.AddEmployeeAsync(107, 907, "POLICY-107", "");
+        await f.Auth.EnsureEmployeeLoginAsync(107);
+        var request = new LoginRequest { Email = "POLICY-107", Password = "SyntheticWorkspace@2026", Portal = "ESS" };
+        var denied = await f.Auth.LoginWithSessionPolicyAsync(request, "127.0.0.1", "workspace-test", 908);
+        Assert.Null(denied.Response);
+        Assert.Null(denied.Conflict);
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM authsessions"));
+        var rootDenied = await f.Auth.LoginWithSessionPolicyAsync(request, "127.0.0.1", "workspace-test", enforceWorkspace: true);
+        Assert.Null(rootDenied.Response);
+        Assert.Null(rootDenied.Conflict);
+        Assert.Equal(0, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM authsessions"));
+        var allowed = await f.Auth.LoginWithSessionPolicyAsync(request, "127.0.0.1", "workspace-test", 907);
+        Assert.NotNull(allowed.Response);
+        request.TerminateExistingSession = true;
+        rootDenied = await f.Auth.LoginWithSessionPolicyAsync(request, "127.0.0.1", "workspace-test", enforceWorkspace: true);
+        Assert.Null(rootDenied.Response);
+        Assert.Null(rootDenied.Conflict);
+
+        denied = await f.Auth.LoginWithSessionPolicyAsync(request, "127.0.0.1", "workspace-test", 908);
+        Assert.Null(denied.Response);
+        Assert.Null(denied.Conflict);
+        Assert.Equal(1, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM authsessions WHERE RevokedAt IS NULL"));
+        Assert.Equal(1, await f.Db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM authsessions"));
+    }
+
+    [IsolatedFact]
     public async Task Aadhaar_initial_password_forces_change_even_when_bulk_request_opts_out()
     {
         await using var f = await Fixture.CreateAsync();
