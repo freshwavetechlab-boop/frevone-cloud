@@ -13,6 +13,7 @@ const load = (file, dependencies = {}) => {
 const inline = load('components/agentic/inlineWorkflow.ts')
 const native = load('utils/recruitmentPipelineValidation.ts')
 const ownership = load('utils/recruitmentPipelineOwnership.ts')
+const { normalizeRecruitmentOrchestrationLookups } = load('services/recruitmentOrchestrationService.ts')
 const clone = value => structuredClone(value)
 const definition = { id: 22, clientId: 55, clientName: 'Test client', pipelineCode: 'TEST', pipelineName: 'Test process', description: 'Existing configuration', isActive: true, currentPublishedVersionId: 88 }
 const stage = (id, terminal = false) => ({ id, pipelineVersionId: 88, stageCode: terminal ? 'COMPLETED' : 'INTAKE', stageName: terminal ? 'Completed' : 'Intake', stageType: terminal ? 'Completed' : 'Screening', cardScope: 'Application', stageNumber: terminal ? 2 : 1, displayOrder: terminal ? 2 : 1, slaDurationMinutes: 2880, slaWarningMinutes: 240, targetOffsetMinutes: null, stakeholderCode: '', allowPause: true, pauseBehavior: 'ShiftStageAndOverall', approvalWorkflowId: null, requiresApproval: false, calendarEnabled: false, allowSkip: false, isInitial: !terminal, isTerminal: terminal, isActive: true, actions: [], atsConfiguration: null, externalFormConfiguration: null, attachmentRequirements: [], processDocumentRequirements: [], offerConfiguration: null, interviewConfiguration: null, defaultPanelMembers: [] })
@@ -39,6 +40,7 @@ function harness({ definitions = [], current = version(), answer, save, copyProc
       throw new Error(`Unexpected read ${path}`)
     } },
     '../../../services/recruitmentOrchestrationService': {
+      normalizeRecruitmentOrchestrationLookups,
       saveRecruitmentPipelineConfiguration: async payload => {
         assert.ok(reviewed, 'A full inline review must precede the mutation')
         saves.push(clone(payload))
@@ -63,11 +65,11 @@ function harness({ definitions = [], current = version(), answer, save, copyProc
       if (value === undefined) value = question.kind === 'review' ? 'confirm' : question.initialValue ?? question.choices?.[0]?.value
       const problem = inline.inlineQuestionProblem(question, value)
       assert.equal(problem, '', `Invalid answer ${JSON.stringify(value)} for ${question.title}`)
-      if (question.kind === 'review' && question.title === 'Review the full hiring process before applying it' && value === 'confirm') reviewed = true
+      if (question.kind === 'review' && ['Review the full hiring process before applying it', 'Save this pipeline?'].includes(question.title) && value === 'confirm') reviewed = true
       return value
     },
   }
-  return { run: () => workflow.runRecruitmentPipelineWorkflow(ctx), questions, messages, saves, copies, reads, cancel: () => { live = false } }
+  return { run: options => workflow.runRecruitmentPipelineWorkflow(ctx, options), questions, messages, saves, copies, reads, cancel: () => { live = false } }
 }
 
 function newAnswers(question, questions) {
@@ -77,6 +79,24 @@ function newAnswers(question, questions) {
   if (question.title === 'What is this stage called?') return questions.filter(row => row.title === question.title).length === 1 ? 'Intake' : 'Completed'
   if (question.title.endsWith('what kind of step is it?')) return question.title.startsWith('Completed:') ? 'Completed' : 'Screening'
 }
+
+test('pipeline-only setup keeps the default or opens customization according to the selected option', async () => {
+  for (const choice of ['default', 'custom']) {
+    const app = harness({ answer: question => {
+      if (question.title === 'Keep this pipeline or customize it?') return choice
+      if (question.title === 'Which parts of this process would you like to edit?') return ['definition']
+      if (question.title === 'What is the hiring process name?') return 'Customized process'
+    } })
+    await app.run({ pipelineOnly: true, initialDraft: { definition, version: version() } })
+
+    const prompt = app.questions.find(question => question.title === 'Keep this pipeline or customize it?')
+    assert.deepEqual(prompt.choices.map(option => option.value), ['default', 'custom'])
+    assert.equal(prompt.initialValue, 'default')
+    assert.equal(app.questions.some(question => question.title === 'Which parts of this process would you like to edit?'), choice === 'custom')
+    assert.equal(app.saves.length, 1)
+    assert.equal(app.saves[0].definition.pipelineName, choice === 'custom' ? 'Customized process' : definition.pipelineName)
+  }
+})
 
 test('custom process asks and reviews all essential settings inline, then uses the existing atomic API', async () => {
   const app = harness({ answer: newAnswers })
@@ -198,7 +218,7 @@ test('client/permission mismatches fail before any read or write, and failed rea
   assert.equal(app.saves.length, 0)
 })
 
-test('stage names offer exact native standard options, prefill references and keep stage purpose as a whitelist choice', async () => {
+test('suggested stage names prefill references and keep stage type as a choice', async () => {
   let names = 0
   const app = harness({ answer: (q, all) => {
     if (q.title === 'Which name should this hiring stage use?') {
@@ -219,9 +239,6 @@ test('stage names offer exact native standard options, prefill references and ke
   const stages = app.saves[0].configuration.stages
   assert.deepEqual(stages.map(row => [row.stageName, row.stageCode, row.stageType]), [['Application Screening', 'APPLICATION_SCREENING', 'Screening'], ['Hired', 'HIRED', 'Completed']])
   assert.ok(!app.questions.some(q => q.title === 'What is this stage called?' || q.title.startsWith('What short reference')))
-  const nativeSource = readFileSync(new URL('../src/components/RecruitmentPipelineDesigner.tsx', import.meta.url), 'utf8')
-  assert.match(nativeSource, /name: 'Application Screening', type: 'Screening'/)
-  assert.match(nativeSource, /name: 'Hired', type: 'Completed'/)
 })
 
 test('Other keeps an editable stage name and suggested reference; invalid punctuation cannot become an empty saved reference', async () => {

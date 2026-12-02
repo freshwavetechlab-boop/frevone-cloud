@@ -11,7 +11,7 @@ import type { RecruitmentOrchestrationLookups, RecruitmentPipelineDefinition, Re
   RecruitmentStageAttachmentRequirement, RecruitmentStageProcessDocumentRequirement, RecruitmentStageActionRecipient,
   RecruitmentStageDefaultPanelMember, RecruitmentInterviewStageCompetency } from '../../../types/recruitmentOrchestration'
 
-type Choice = { value: string | number; label: string; description?: string }
+type Choice<T extends string | number = string | number> = { value: T; label: string; description?: string }
 export type PipelineWorkflowDraft = { definition: RecruitmentPipelineDefinition; version: RecruitmentPipelineVersion }
 type PipelineWorkflowOptions = { pipelineOnly?: boolean; clientName?: string; initialDraft?: PipelineWorkflowDraft; onDraft?: (draft: PipelineWorkflowDraft) => void; onSaved?: (draft: PipelineWorkflowDraft) => void }
 const stageTypes = ['Screening', 'ATS', 'ExternalForm', 'Documents', 'Interview', 'HR', 'Approval', 'PreOnboarding', 'Offer', 'Joining', 'Rejected', 'Withdrawn', 'Completed']
@@ -36,7 +36,7 @@ const standardStageSuggestions: Record<'Position' | 'Application' | 'Hybrid', Ar
   ],
 }
 const normalizeCode = (text: string) => text.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
-const choices = (values: readonly (string | number)[]): Choice[] => values.map(value => ({ value, label: String(value).replaceAll('_', ' ') }))
+const choices = <const T extends string | number,>(values: readonly T[]): Choice<T>[] => values.map(value => ({ value, label: String(value).replaceAll('_', ' ') }))
 const copy = <T,>(value: T): T => structuredClone(value)
 const text = (ctx: InlineWorkflowContext, title: string, value = '', required = true, maxLength = 1000) => ctx.ask<string>({ kind: 'text', title, initialValue: value, required, maxLength })
 const number = (ctx: InlineWorkflowContext, title: string, value: number, min = 0, max = 1_000_000_000, precision = 0) => {
@@ -45,11 +45,12 @@ const number = (ctx: InlineWorkflowContext, title: string, value: number, min = 
       : /hours/i.test(title) ? [0, 4, 8, 24, 48, 72] : undefined
   return ctx.ask<number>({ kind: 'number', title, initialValue: value, min, max, precision, suggestions: presets?.filter(item => item >= min && item <= max) })
 }
-const choose = <T extends string | number,>(ctx: InlineWorkflowContext, title: string, options: Choice[], value?: T) => ctx.ask<T>({ kind: 'choice', title, choices: options, initialValue: value })
+const choose = <const T extends string | number,>(ctx: InlineWorkflowContext, title: string, options: Choice<T>[], preferred?: string | number) =>
+  ctx.ask<T>({ kind: 'choice', title, choices: options, initialValue: options.find(option => option.value === preferred)?.value })
 const yes = async (ctx: InlineWorkflowContext, title: string, value = false) => await choose(ctx, title, [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }], value ? 'yes' : 'no') === 'yes'
 const multi = <T extends string | number,>(ctx: InlineWorkflowContext, title: string, options: Choice[], value: T[] = [], required = false) => ctx.ask<T[]>({ kind: 'multi', title, choices: options, initialValue: value, required })
-const optionalId = async (ctx: InlineWorkflowContext, title: string, options: Choice[], value?: number | null) => Number(await choose(ctx, title,
-  [{ value: 0, label: 'None / keep unconfigured' }, ...options, ...(value && !options.some(option => option.value === value) ? [{ value, label: `Saved selection #${value}` }] : [])], value || 0)) || null
+const optionalId = async (ctx: InlineWorkflowContext, title: string, options: Choice<number>[], value?: number | null) => await choose(ctx, title,
+  [{ value: 0, label: 'None / keep unconfigured' }, ...options, ...(value && !options.some(option => option.value === value) ? [{ value, label: `Saved selection #${value}` }] : [])], value || 0) || null
 
 async function read<T>(ctx: InlineWorkflowContext, title: string, path: string): Promise<T> {
   for (;;) {
@@ -233,7 +234,8 @@ export async function runRecruitmentPipelineWorkflow(ctx: InlineWorkflowContext,
     const previousType = stage.stageType
     stage.stageType = await choose(ctx, `${prefix()}: what kind of step is it?`, choices(stageTypes), stage.id < 0 && suggested ? suggested.type : stage.stageType)
     if (previousType !== stage.stageType) Object.assign(stage, recruitmentPipelineStageTypePatch(stage, stage.stageType))
-    stage.cardScope = await choose(ctx, `${prefix()}: is this a hiring-demand or candidate step?`, choices(version.scopeType === 'Hybrid' ? ['Position', 'Application'] : [version.scopeType === 'Position' ? 'Position' : 'Application']), stage.cardScope)
+    const allowedScopes = choices<'Position' | 'Application'>(version.scopeType === 'Hybrid' ? ['Position', 'Application'] : [version.scopeType === 'Position' ? 'Position' : 'Application'])
+    stage.cardScope = await choose(ctx, `${prefix()}: is this a hiring-demand or candidate step?`, allowedScopes, stage.cardScope)
     if (version.slaMode === 'CumulativeFromAnchor') stage.targetOffsetMinutes = Math.round(await number(ctx, `${prefix()}: what is the cumulative target in days?`, (stage.targetOffsetMinutes || 0) / 1440, 0, 10000, 2) * 1440)
     else stage.slaDurationMinutes = Math.round(await number(ctx, `${prefix()}: complete within how many hours?`, stage.slaDurationMinutes / 60, 0, 100000, 2) * 60)
     const groups = await multi<string>(ctx, `${prefix()}: which additional settings would you like to review?`, [
