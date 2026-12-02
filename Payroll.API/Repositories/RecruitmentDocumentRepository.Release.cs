@@ -84,6 +84,13 @@ CREATE TABLE IF NOT EXISTS recruitment_document_roster_releases (
  FileName VARCHAR(180) NOT NULL,ReleasedByUserId INT NOT NULL,ReleasedAt DATETIME(6) NOT NULL,
  UNIQUE KEY UX_document_roster_release(RosterId,RevisionKey),INDEX IX_document_roster_release_client(ClientId,RosterId),
  CONSTRAINT FK_document_roster_release_row FOREIGN KEY (RosterId) REFERENCES recruitment_document_roster(Id) ON DELETE RESTRICT);
+CREATE TABLE IF NOT EXISTS recruitment_document_offer_render_setups (
+ ClientId INT NOT NULL,SetupHash CHAR(64) NOT NULL,TemplateBody LONGTEXT NOT NULL,
+ LogoBytes LONGBLOB NULL,SignatureBytes LONGBLOB NULL,PRIMARY KEY (ClientId,SetupHash));
+CREATE TABLE IF NOT EXISTS recruitment_document_offer_render_inputs (
+ ReleaseId BIGINT PRIMARY KEY,ClientId INT NOT NULL,SetupHash CHAR(64) NOT NULL,ValuesJson LONGTEXT NOT NULL,
+ CONSTRAINT FK_offer_render_release FOREIGN KEY (ReleaseId) REFERENCES recruitment_document_roster_releases(Id) ON DELETE CASCADE,
+ CONSTRAINT FK_offer_render_setup FOREIGN KEY (ClientId,SetupHash) REFERENCES recruitment_document_offer_render_setups(ClientId,SetupHash));
 """);
         await EnsureMailSchemaAsync(db);
     }
@@ -180,25 +187,26 @@ ON DUPLICATE KEY UPDATE FileName=VALUES(FileName),ContentType=VALUES(ContentType
         await tx.CommitAsync();
         return results;
     }
-    private async Task<List<ReleasedDocument>> ReleaseDocumentsInTransactionAsync(MySqlConnection db, MySqlTransaction tx, int clientId, RecruitmentRosterReleaseSelection request, AuthUser user)
+    private async Task<List<ReleasedDocument>> ReleaseDocumentsInTransactionAsync(MySqlConnection db, MySqlTransaction tx, int clientId, RecruitmentRosterReleaseSelection request, AuthUser user, bool persist = true)
     {
         IssueAccess(user, clientId); ValidateIds(request.Ids);
         var allowed = await RecruitmentAccessScope.WorkLocationsAsync(db, user, clientId, tx);
         var rows = (await db.QueryAsync<RecruitmentDocumentRosterRow>("""
 SELECT r.*,CAST(r.ValuesJson AS CHAR) ValuesJson,c.CandidateCode,TRIM(CONCAT(c.FirstName,' ',c.LastName)) CandidateName,c.Email,c.Phone,COALESCE(r.EmployeeId,c.EmployeeId) EmployeeId
 FROM recruitment_document_roster r JOIN recruitment_candidates c ON c.Id=r.CandidateId AND c.ClientId=r.ClientId AND c.ProfileStatus<>'Archived'
-WHERE r.ClientId=@ClientId AND r.Id IN @Ids ORDER BY r.Id FOR UPDATE
-""", new { ClientId = clientId, request.Ids }, tx)).ToList();
+WHERE r.ClientId=@ClientId AND r.Id IN @Ids ORDER BY r.Id
+""" + (persist ? " FOR UPDATE" : ""), new { ClientId = clientId, request.Ids }, tx)).ToList();
         await RecruitmentEmployeeMasterSync.ApplyAsync(db, rows, tx);
         if (rows.Count != request.Ids.Count || rows.Any(row => !CanSeeLocation(user, row.WorkLocationId, allowed))) throw new UnauthorizedAccessException("One or more selected employee rows are unavailable in your permitted locations.");
         if (rows.Any(row => row.WorkLocationId is null or <= 0)) throw new InvalidOperationException("Link an existing work location for every selected employee before releasing offer letters. Unlinked rows may still be downloaded as unsigned drafts.");
         var client = await db.QuerySingleAsync<Client>("SELECT * FROM clients WHERE Id=@ClientId AND IsActive=TRUE", new { ClientId = clientId }, tx);
         var organization = await db.QueryFirstOrDefaultAsync<Organization>("SELECT * FROM organizations ORDER BY Id LIMIT 1", transaction: tx);
         byte[]? logo = LogoBytes(organization?.LogoDataUrl);
-        var asset = request.ApplySignature ? await db.QuerySingleOrDefaultAsync<SigningStored>("SELECT ImageBytes Bytes,Sha256 FROM recruitment_document_signing_assets WHERE ClientId=@ClientId FOR UPDATE", new { ClientId = clientId }, tx) : null;
+        var asset = request.ApplySignature ? await db.QuerySingleOrDefaultAsync<SigningStored>("SELECT ImageBytes Bytes,Sha256 FROM recruitment_document_signing_assets WHERE ClientId=@ClientId" + (persist ? " FOR UPDATE" : ""), new { ClientId = clientId }, tx) : null;
         if (request.ApplySignature && asset is null) throw new InvalidOperationException("Upload this client's signature and stamp image before applying it, or turn Apply signature off.");
         if (asset is not null) DocumentSigningImage.Validate(asset.Bytes);
         var results = new List<ReleasedDocument>(); long size = 0;
+        var savedSetups = new HashSet<string>(StringComparer.Ordinal);
         var now = DateTime.UtcNow; var india = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(new DateTimeOffset(now, TimeSpan.Zero), OperatingSystem.IsWindows() ? "India Standard Time" : "Asia/Kolkata");
         foreach (var row in rows)
         {
@@ -212,24 +220,48 @@ WHERE r.ClientId=@ClientId AND r.Id IN @Ids ORDER BY r.Id FOR UPDATE
             var inputsHash = Hash(SerializeValues(values)); var templateHash = Hash(template.BodyTemplate);
             var locationHash = Hash(JsonSerializer.Serialize(location, Json)); var signatureHash = asset?.Sha256 ?? "";
             var revisionKey = Hash(string.Join("|", inputsHash, templateHash, locationHash, signatureHash, logo is null ? "" : BytesHash(logo)));
-            var receipt = await db.QuerySingleOrDefaultAsync<ReleaseStored>("SELECT PdfBytes Bytes,FileName FROM recruitment_document_roster_releases WHERE RosterId=@Id AND ClientId=@ClientId AND RevisionKey=@RevisionKey", new { row.Id, ClientId = clientId, RevisionKey = revisionKey }, tx);
-            if (receipt is null)
+            var setupHash = OfferRenderSetupHash(template.BodyTemplate, logo, asset?.Bytes);
+            var latest = persist ? await db.QuerySingleOrDefaultAsync<ReleaseStored>("""
+SELECT r.Id,r.PdfBytes Bytes,r.PdfHash,r.FileName,r.RevisionKey,r.InputsHash,r.LocationHash,input.SetupHash
+FROM recruitment_document_roster_releases r LEFT JOIN recruitment_document_offer_render_inputs input ON input.ReleaseId=r.Id AND input.ClientId=r.ClientId
+WHERE r.RosterId=@Id AND r.ClientId=@ClientId ORDER BY r.ReleasedAt DESC,r.Id DESC LIMIT 1
+""", new { row.Id, ClientId = clientId }, tx) : null;
+            byte[] bytes;
+            string fileName;
+            if (latest is not null && (latest.RevisionKey == revisionKey || latest.SetupHash == setupHash && latest.InputsHash == inputsHash && latest.LocationHash == locationHash))
+            {
+                bytes = await MaterializeOfferPdfAsync(db, latest.Id, clientId, latest.Bytes, latest.PdfHash, tx);
+                fileName = latest.FileName;
+            }
+            else
             {
                 values["offerDate"] = india.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
                 var rendered = pdf.Create(template.BodyTemplate, values, logo, draft: false, signatureAndStamp: asset?.Bytes);
                 if (rendered.Bytes is null)
                     throw new InvalidOperationException($"Offer letter for profile {row.CandidateCode} could not be generated with template '{template.TemplateName}'. {rendered.Error} No new letters from this attempt were released. Correct the reported field or template, then retry the same selection.");
                 if (rendered.Bytes.Length > 10 * 1024 * 1024) throw new InvalidOperationException("The released PDF exceeds 10 MB. Reduce the signature image size.");
-                receipt = new() { Bytes = rendered.Bytes, FileName = SafeFileName(client.Name + "-" + row.CandidateCode + "-" + row.CandidateName + "-offer.pdf") };
-                await db.ExecuteAsync("""
+                bytes = rendered.Bytes;
+                fileName = SafeFileName(client.Name + "-" + row.CandidateCode + "-" + row.CandidateName + "-offer.pdf");
+                if (persist)
+                {
+                    // Returning to an earlier set of inputs still creates a current version.
+                    if (latest is not null) revisionKey = Hash(revisionKey + "|" + latest.Id);
+                    if (savedSetups.Add(setupHash)) await db.ExecuteAsync("""
+INSERT INTO recruitment_document_offer_render_setups(ClientId,SetupHash,TemplateBody,LogoBytes,SignatureBytes)
+VALUES(@ClientId,@SetupHash,@TemplateBody,@LogoBytes,@SignatureBytes) ON DUPLICATE KEY UPDATE SetupHash=VALUES(SetupHash)
+""", new { ClientId = clientId, SetupHash = setupHash, TemplateBody = template.BodyTemplate, LogoBytes = logo, SignatureBytes = asset?.Bytes }, tx);
+                    var renderValues = SerializeValues(values);
+                    var releaseId = await db.ExecuteScalarAsync<long>("""
 INSERT INTO recruitment_document_roster_releases(RosterId,ClientId,OfferNumber,RevisionKey,TemplateHash,InputsHash,LocationHash,SignatureHash,HasSignature,PdfHash,PdfBytes,FileName,ReleasedByUserId,ReleasedAt)
-VALUES(@Id,@ClientId,@OfferNumber,@RevisionKey,@TemplateHash,@InputsHash,@LocationHash,@SignatureHash,@HasSignature,@PdfHash,@Bytes,@FileName,@UserId,@Now)
-""", new { row.Id, ClientId = clientId, OfferNumber = offerNumber, RevisionKey = revisionKey, TemplateHash = templateHash, InputsHash = inputsHash, LocationHash = locationHash, SignatureHash = signatureHash, HasSignature = asset is not null, PdfHash = BytesHash(receipt.Bytes), receipt.Bytes, receipt.FileName, UserId = user.Id, Now = now }, tx);
-                await db.ExecuteAsync("UPDATE recruitment_document_roster SET OfferNumber=@OfferNumber WHERE Id=@Id AND ClientId=@ClientId AND OfferNumber=''", new { OfferNumber = offerNumber, row.Id, ClientId = clientId }, tx);
-                await db.ExecuteAsync("INSERT INTO recruitment_document_roster_audit(RosterId,ClientId,Action,NewValuesJson,ActorUserId) VALUES(@Id,@ClientId,'Offer released',@Receipt,@UserId)", new { row.Id, ClientId = clientId, Receipt = JsonSerializer.Serialize(new { OfferNumber = offerNumber, RevisionKey = revisionKey, PdfHash = BytesHash(receipt.Bytes), SignatureHash = signatureHash, ReleasedAt = now }, Json), UserId = user.Id }, tx);
+VALUES(@Id,@ClientId,@OfferNumber,@RevisionKey,@TemplateHash,@InputsHash,@LocationHash,@SignatureHash,@HasSignature,@PdfHash,X'',@FileName,@UserId,@Now);SELECT LAST_INSERT_ID();
+""", new { row.Id, ClientId = clientId, OfferNumber = offerNumber, RevisionKey = revisionKey, TemplateHash = templateHash, InputsHash = inputsHash, LocationHash = locationHash, SignatureHash = signatureHash, HasSignature = asset is not null, PdfHash = Hash(setupHash + "|" + renderValues), FileName = fileName, UserId = user.Id, Now = now }, tx);
+                    await db.ExecuteAsync("INSERT INTO recruitment_document_offer_render_inputs(ReleaseId,ClientId,SetupHash,ValuesJson) VALUES(@ReleaseId,@ClientId,@SetupHash,@ValuesJson)", new { ReleaseId = releaseId, ClientId = clientId, SetupHash = setupHash, ValuesJson = renderValues }, tx);
+                    await db.ExecuteAsync("UPDATE recruitment_document_roster SET OfferNumber=@OfferNumber WHERE Id=@Id AND ClientId=@ClientId AND OfferNumber=''", new { OfferNumber = offerNumber, row.Id, ClientId = clientId }, tx);
+                    await db.ExecuteAsync("INSERT INTO recruitment_document_roster_audit(RosterId,ClientId,Action,NewValuesJson,ActorUserId) VALUES(@Id,@ClientId,'Offer released',@Receipt,@UserId)", new { row.Id, ClientId = clientId, Receipt = JsonSerializer.Serialize(new { OfferNumber = offerNumber, RevisionKey = revisionKey, ReleaseId = releaseId, SignatureHash = signatureHash, ReleasedAt = now }, Json), UserId = user.Id }, tx);
+                }
             }
-            size += receipt.Bytes.Length; if (size > 32 * 1024 * 1024) throw new InvalidOperationException("Release fewer letters at a time (32 MB limit).");
-            results.Add(new(row.Id, receipt.Bytes, receipt.FileName, client.Name));
+            size += bytes.Length; if (size > 32 * 1024 * 1024) throw new InvalidOperationException("Select fewer letters at a time (32 MB limit).");
+            results.Add(new(row.Id, bytes, fileName, client.Name));
         }
         return results;
     }
@@ -246,6 +278,16 @@ VALUES(@Id,@ClientId,@OfferNumber,@RevisionKey,@TemplateHash,@InputsHash,@Locati
         return null;
     }
     private sealed class SigningStored { public byte[] Bytes { get; set; } = []; public string Sha256 { get; set; } = ""; }
-    private sealed class ReleaseStored { public byte[] Bytes { get; set; } = []; public string FileName { get; set; } = ""; }
+    private sealed class ReleaseStored
+    {
+        public long Id { get; set; }
+        public byte[] Bytes { get; set; } = [];
+        public string FileName { get; set; } = "";
+        public string PdfHash { get; set; } = "";
+        public string RevisionKey { get; set; } = "";
+        public string InputsHash { get; set; } = "";
+        public string LocationHash { get; set; } = "";
+        public string? SetupHash { get; set; }
+    }
     private sealed record ReleasedDocument(long RowId, byte[] Bytes, string FileName, string ClientName);
 }

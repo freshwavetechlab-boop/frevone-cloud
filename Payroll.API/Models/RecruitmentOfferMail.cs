@@ -9,6 +9,7 @@ public sealed class RecruitmentOfferMailRequest
     public List<RecruitmentRequestedDocument>? DocumentRequests { get; set; }
     public RecruitmentOfferMailCompose? Compose { get; set; }
     public bool ReleaseBeforeSend { get; set; }
+    public bool SendUpdated { get; set; }
     public bool ApplySignature { get; set; } = true;
     public Dictionary<string,string>? Revisions { get; set; }
 }

@@ -48,8 +48,9 @@ WHERE d.ClientId=@ClientId AND d.DeliveryKey IN @Keys ORDER BY d.Id DESC
                 var sent=previous.SentAt??previous.LastSentAt;
                 row.OfferMailSentAtUtc=sent.HasValue?DateTime.SpecifyKind(sent.Value,DateTimeKind.Utc):null;
                 row.OfferMailStatus=previous.DeliveryReport=="Bounced"?"Failed":"Sent";
-                row.OfferMailMessage=previous.DeliveryReport=="Bounced"?"The email bounced. Review the recipient address before sending a corrected letter."
-                    :row.HasUnreleasedChanges?"Already emailed. Use Release only to review and explicitly release a corrected version before emailing it again.":"This offer has already been emailed. It will not be sent again.";
+                row.OfferMailMessage=previous.DeliveryReport=="Bounced"?"The email bounced. Review the recipient address."
+                    :row.HasUnreleasedChanges?"An earlier version was emailed. Use Email updated offer on this row to send the correction."
+                    :"This offer has already been emailed.";
                 return;
             }
             if(IsOfferPending(previous.Status))
@@ -66,7 +67,7 @@ WHERE d.ClientId=@ClientId AND d.DeliveryKey IN @Keys ORDER BY d.Id DESC
         {
             row.CanEmailOffer=true;
             row.OfferMailMessage=previous is not null?"The previous attempt failed. Email selected will retry it."
-                :row.ReleasedAt.HasValue&&!row.HasUnreleasedChanges?"Ready to email the released offer.":"Email selected will release this offer and email it together with the document upload link.";
+                :"Ready to email with the document upload link.";
         }
     }
 

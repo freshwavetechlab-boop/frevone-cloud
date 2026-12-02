@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Modal, Space, Tag } from 'antd'
-import { DownloadOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons'
+import { ReloadOutlined, UploadOutlined } from '@ant-design/icons'
 import { loadEmployeeSalaryInputsContext } from '../services/employeeSalaryInputsService'
 import { buildEmployeeSalaryComponentsWorkbook, employeeSalaryComponentsModel, prepareEmployeeSalaryComponentsUpload, type EmployeeSalaryComponentsContext } from '../utils/employeeSalaryComponentsWorkbook'
 import { downloadXlsx } from '../utils/xlsx'
+import EmployeeSalaryColumnPicker from './EmployeeSalaryColumnPicker'
 import FileDropZone from './FileDropZone'
 
 export default function EmployeeBulkSalaryComponents({ clientId, clientName, onClose, onPrepared }: {
@@ -56,9 +57,10 @@ export default function EmployeeBulkSalaryComponents({ clientId, clientName, onC
     </Space>}>
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <p>Download existing employees, fill their salary amounts and upload the same Excel. Only zero-default inputs are included; template and location formulas calculate automatically.</p>
-      {model && <Space wrap><Tag>{model.employees.length} employees</Tag><Tag color="purple">{model.columns.length} salary input columns</Tag></Space>}
-      <Button icon={<DownloadOutlined />} loading={busy} disabled={!model?.columns.length || !model.employees.length}
-        onClick={() => void run(current => downloadXlsx('employee-salary-components.xlsx', buildEmployeeSalaryComponentsWorkbook(current)))}>Download salary components</Button>
+      {model && <Tag>{model.employees.length} employees</Tag>}
+      {model?.columns.length ? <EmployeeSalaryColumnPicker scope={`${clientId}:components`} columns={model.columns} busy={busy}
+        disabled={!model.employees.length} downloadLabel="Download salary components"
+        onDownload={ids => void run(current => downloadXlsx('employee-salary-components.xlsx', buildEmployeeSalaryComponentsWorkbook(current, ids)))} /> : null}
       {!!missing && <Alert type="warning" showIcon message={`${missing} employees do not have an active salary template. Their salary cells stay blank; assign a template before filling their amounts.`} />}
       {model && !model.columns.length && <Alert type="info" showIcon message="No zero-default salary inputs found in assigned templates. Formula components do not need employee amounts." />}
       <div inert={busy}><FileDropZone accept=".xlsx" title="Upload completed salary components" hint="Use the downloaded Excel. Blank keeps current amount; 0 sets it to zero." fileName={file?.name}

@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using Dapper;
 using MimeKit;
@@ -20,12 +19,13 @@ public partial class NotificationRepository
         var copiedPdfs=(await db.QueryAsync<(long ReleaseId,long SourceQueueId)>("SELECT ReleaseId,SourceQueueId FROM communication_mailbox_queue_releases WHERE QueueId=@Id ORDER BY ReleaseId",new{row.Id})).ToArray();
         if(!expectedPdfs.SequenceEqual(copiedPdfs))throw new InvalidOperationException("The original forwarded PDF attachment list changed after send. Delivery stopped.");
         if(expectedPdfs.Length==0)return;
-        var releases=(await db.QueryAsync<MailboxPdfCopy>("SELECT r.PdfBytes,r.PdfHash,r.FileName,c.PdfHash SavedHash FROM communication_mailbox_queue_releases c JOIN recruitment_document_roster_releases r ON r.Id=c.ReleaseId WHERE c.QueueId=@Id ORDER BY c.ReleaseId",new{row.Id})).ToArray();
+        var releases=(await db.QueryAsync<MailboxPdfCopy>("SELECT r.Id,r.ClientId,r.PdfBytes,r.PdfHash,r.FileName,c.PdfHash SavedHash FROM communication_mailbox_queue_releases c JOIN recruitment_document_roster_releases r ON r.Id=c.ReleaseId WHERE c.QueueId=@Id ORDER BY c.ReleaseId",new{row.Id})).ToArray();
         if(releases.Length!=expectedPdfs.Length)throw new InvalidOperationException("An original forwarded PDF is unavailable. Delivery stopped.");
         foreach(var release in releases)
         {
-            if(release.PdfBytes.Length<8||!release.PdfBytes.AsSpan(0,5).SequenceEqual("%PDF-"u8)||release.PdfHash!=release.SavedHash||Convert.ToHexString(SHA256.HashData(release.PdfBytes)).ToLowerInvariant()!=release.PdfHash)throw new InvalidOperationException("An original forwarded PDF failed its integrity check. Delivery stopped.");
-            builder.Attachments.Add(RecruitmentDocumentRepository.SafeFileName(release.FileName),release.PdfBytes,new ContentType("application","pdf"));
+            if(release.PdfHash!=release.SavedHash)throw new InvalidOperationException("An original forwarded PDF failed its integrity check. Delivery stopped.");
+            var bytes = await RecruitmentDocumentRepository.MaterializeOfferPdfAsync(db, release.Id, release.ClientId, release.PdfBytes, release.PdfHash);
+            builder.Attachments.Add(RecruitmentDocumentRepository.SafeFileName(release.FileName),bytes,new ContentType("application","pdf"));
         }
     }
     private static bool MailboxAddressesMatch(string expected,string actual)=>CommunicationRepository.MailAddressJson(expected).SequenceEqual(CommunicationRepository.MailAddressJson(actual),StringComparer.OrdinalIgnoreCase);
@@ -46,7 +46,7 @@ public partial class NotificationRepository
         message.InReplyTo=original.Trim('<','>');foreach(var value in references.Append(original).Distinct(StringComparer.Ordinal))if(value.Length<=998&&value.IndexOfAny(['\r','\n'])<0)message.References.Add(value.Trim('<','>'));return true;
     }
     private sealed class MailboxEnvelope{public long Id{get;set;}public string Subject{get;set;}="";public string BodyHtml{get;set;}="";public string ToJson{get;set;}="[]";public string CcJson{get;set;}="[]";public string BccJson{get;set;}="[]";}
-    private sealed class MailboxPdfCopy{public byte[] PdfBytes{get;set;}=[];public string PdfHash{get;set;}="";public string SavedHash{get;set;}="";public string FileName{get;set;}="";}
+    private sealed class MailboxPdfCopy{public long Id{get;set;}public int ClientId{get;set;}public byte[] PdfBytes{get;set;}=[];public string PdfHash{get;set;}="";public string SavedHash{get;set;}="";public string FileName{get;set;}="";}
     private sealed class MailboxSource{public string Mode{get;set;}="";public string? SourceKind{get;set;}public long? SourceId{get;set;}}
     private sealed class MailboxReplySource{public string MessageId{get;set;}="";public string? ReferencesJson{get;set;}}
 }

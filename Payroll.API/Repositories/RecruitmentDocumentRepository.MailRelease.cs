@@ -39,7 +39,7 @@ WHERE d.ClientId=@ClientId AND d.DeliveryKey=@Key ORDER BY d.Id DESC LIMIT 1
             var row=check.Items.Single(result=>result.RosterId==item.RosterId);
             item.Revision=row.Revision;
             if(row.Ready&&check.Issues.Count==0)
-            {item.Status="Ready";item.NeedsRelease=true;item.Message="The offer will be released and attached to this email.";}
+            {item.Status="Ready";item.NeedsRelease=true;item.Message="The PDF will be generated from these details and attached to the email.";}
             else
             {item.Status="Needs details";item.Message=string.Join(" ",check.Issues.Concat(row.Issues));}
         }

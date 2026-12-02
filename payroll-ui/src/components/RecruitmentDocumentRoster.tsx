@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Alert, Button, Drawer, Dropdown, Form, Input, InputNumber, Select, Space, Spin, Switch, Tabs, Tag } from 'antd'
+import { Alert, Button, Drawer, Dropdown, Form, Input, InputNumber, Select, Space, Spin, Tabs, Tag } from 'antd'
 import { DownloadOutlined, FileTextOutlined, MessageOutlined, ReloadOutlined, RobotOutlined, UploadOutlined } from '@ant-design/icons'
 import DataTable, { type Column } from './DataTable'
 import FileDropZone from './FileDropZone'
 import { PageHeaderPortal } from './layout/AppPageHeader'
-import { createRosterJobDescription, createRosterJobDescriptions, downloadRosterDrafts, editDocumentRoster, getDocumentRoster, getDocumentTemplates, getRosterJobDescription, getRosterJobDescriptions, getRosterSigningAsset, getRosterWorkLocations, linkRosterWorkLocation, prepareDocumentTemplates, preflightRosterLetters, releaseRosterLetters, removeRosterSigningAsset, uploadDocumentRoster, uploadRosterSigningAsset, type DocumentRosterRow, type DocumentTemplate, type RosterImportResult, type RosterImportSettings, type RosterJobDescription, type RosterJobDescriptionLink, type RosterPreview, type RosterSheet, type RosterSigningAsset, type RosterReleasePreflight } from '../services/recruitmentDocumentService'
-import { filterRosterRows, mergeRosterSelection, rosterLocationName, rosterMasterLocationField, rosterEmployeeManagedField, rosterPermissions, rosterReleaseReady, selectedRosterRows, signingAssetFileError } from '../utils/recruitmentRosterOperations'
+import { createRosterJobDescription, createRosterJobDescriptions, downloadRosterDrafts, editDocumentRoster, getDocumentRoster, getDocumentTemplates, getRosterJobDescription, getRosterJobDescriptions, getRosterSigningAsset, getRosterWorkLocations, linkRosterWorkLocation, prepareDocumentTemplates, removeRosterSigningAsset, rosterOfferPreviewPath, uploadDocumentRoster, uploadRosterSigningAsset, type DocumentRosterRow, type DocumentTemplate, type RosterImportResult, type RosterImportSettings, type RosterJobDescription, type RosterJobDescriptionLink, type RosterPreview, type RosterSheet, type RosterSigningAsset } from '../services/recruitmentDocumentService'
+import { filterRosterRows, mergeRosterSelection, rosterLocationName, rosterMasterLocationField, rosterEmployeeManagedField, rosterPermissions, selectedRosterRows, signingAssetFileError } from '../utils/recruitmentRosterOperations'
 import { canEmailRosterRow, filterRosterMail, rosterMailCounts, rosterMailStatus, type RosterMailTab } from '../utils/recruitmentRosterMail'
 import { useAuthSession } from './AuthGate'
 import { useSessionPreference } from '../hooks/useRecruitmentPreferences'
@@ -14,6 +14,7 @@ import type { WorkLocation } from '../types/payroll'
 import './RecruitmentDocumentRoster.css'
 import RecruitmentOfferMail, { OfferMailProgress } from './RecruitmentOfferMail'
 import RecruitmentMailConversation from './RecruitmentMailConversation'
+import OfferLetterPreview from './OfferLetterPreview'
 import { useRecruitmentOfferMail } from '../hooks/useRecruitmentOfferMail'
 import { downloadRosterImportTemplate, isRosterImportTemplate, templateRosterMapping } from '../utils/recruitmentRosterTemplate'
 import RecruitmentRosterExchangeDrawer from './RecruitmentRosterExchangeDrawer'
@@ -122,8 +123,8 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
   const canCorrectMaster = session?.user.permissions.some(p => ['employees.manage', 'settings.manage'].includes(p)) || false
   const [locations, setLocations] = useState<WorkLocation[]>([]), [locationError, setLocationError] = useState('')
   const [linkOpen, setLinkOpen] = useState(false), [linkLocationId, setLinkLocationId] = useState<number | undefined>()
-  const [releaseIds, setReleaseIds] = useState<number[] | null>(null)
-  const [mailRequest, setMailRequest] = useState<{ ids: number[]; retryFailed: boolean } | null>(null)
+  const [signatureOpen, setSignatureOpen] = useState(false)
+  const [mailRequest, setMailRequest] = useState<{ ids: number[]; retryFailed: boolean; sendUpdated?: boolean } | null>(null)
   const [conversationRowId, setConversationRowId] = useState<number | null>(null)
   const [mobileFilters, setMobileFilters] = useState(false)
   const mail = useRecruitmentOfferMail(clientId, canRelease, JSON.stringify([session?.user.id, session?.user.clientAccessMode, session?.user.assignedClientIds, session?.user.recruitmentScopeMode, session?.user.recruitmentLocationIds]))
@@ -160,11 +161,11 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
   }, [clientId, edit, busy, importOpen, correcting])
   useEffect(() => {
     if (!canRelease) return
-    const tick = () => { if (!document.hidden && !edit && !busy && !importOpen && !correcting && !mailRequest && !releaseIds) void load() }
+    const tick = () => { if (!document.hidden && !edit && !busy && !importOpen && !correcting && !mailRequest && !signatureOpen) void load() }
     const timer = window.setInterval(tick, 30000)
     window.addEventListener('hrms:actions-changed', tick)
     return () => { window.clearInterval(timer); window.removeEventListener('hrms:actions-changed', tick) }
-  }, [clientId, canRelease, edit, busy, importOpen, correcting, mailRequest, releaseIds])
+  }, [clientId, canRelease, edit, busy, importOpen, correcting, mailRequest, signatureOpen])
   const selectionContext = useRef(`${mailTab}:${group}:${workLocationFilter}`)
   useEffect(() => { const next = `${mailTab}:${group}:${workLocationFilter}`; if (selectionContext.current !== next) { selectionContext.current = next; setSelected([]) } }, [mailTab, group, workLocationFilter])
   useEffect(() => {
@@ -189,7 +190,6 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
   const selectedRows = selectedRosterRows(visible, selected)
   const selectedEmailReady = selectedRows.filter(canEmailRosterRow)
   const selectedReady = selectedRosterRows(visible, selected, true).map(row => row.id)
-  const selectedReleaseReady = selectedRows.filter(rosterReleaseReady).map(row => row.id)
   const selectedJdRows = selectedRows.filter(row => row.values.positionTitle?.trim() && !jdLinks.some(link => link.rosterId === row.id))
   useEffect(() => {
     if (!loaded || !initialAssistant || initialAssistant === handledAssistant.current) return
@@ -202,7 +202,7 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
     handledBulk.current = bulkRequest.request
     if (bulkRequest.mode === 'Insert' && canImport) setImportOpen(true)
     else if (bulkRequest.mode === 'Update' && canCorrectMaster) setCorrecting(true)
-    else if (bulkRequest.mode === 'Release' && canRelease) { setSelected([]); setNotice('Select the offer rows to review. Email selected releases valid letters and queues the PDF and document upload link together after confirmation. Release only saves letters without emailing.') }
+    else if (bulkRequest.mode === 'Release' && canRelease) { setSelected([]); setNotice('Select who should receive an offer. Preview the current letter from its row, then use Email selected.') }
   }, [loaded, bulkRequest, canImport, canCorrectMaster, canRelease])
   async function createJd(row: DocumentRosterRow) {
     const positionTitle = (row.values.positionTitle || positionNames[String(row.id)] || '').trim()
@@ -248,8 +248,7 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
     } },
     { key: 'joiningDate', label: 'Date of joining', value: row => row.values.joiningDate || 'Not supplied' }, { key: 'tenure', label: 'Contract end', value: row => row.values.contractEndDate || 'Not supplied' },
     { key: 'basic', label: 'Monthly basic', value: row => row.values.monthlyBasic || '' }, { key: 'gross', label: 'Monthly gross', value: row => row.values.monthlyGross || '' }, { key: 'readiness', label: 'Draft readiness', value: row => row.documentIssues.length ? row.documentIssues.join('; ') : 'Ready for draft', width: 250 },
-    { key: 'released', label: 'Released offer', width: 180, value: row => row.releasedAt ? `${row.offerNumber || 'Released'}${row.hasUnreleasedChanges ? ' · Release again' : ''}` : 'Not released', render: row => <div>{row.releasedAt ? row.offerNumber || 'Released' : 'Not released'}{row.hasUnreleasedChanges && <div><Tag color="orange">Release again</Tag></div>}</div> },
-    { key: 'employeeMaster', label: 'Employee Master', width: 180, value: row => row.employeeId ? row.employeeCode || `Employee ${row.employeeId}` : row.releasedAt ? 'Pending acceptance / import' : 'Awaiting release' },
+    { key: 'employeeMaster', label: 'Employee Master', width: 180, value: row => row.employeeId ? row.employeeCode || `Employee ${row.employeeId}` : 'Not linked' },
   ], [locations, jdLinks, canCreateJd, positionNames, busy, jdLoadingId, canRelease])
   const linkLocation = async () => {
     if (!canManageOffers || !linkLocationId || busy || !selectedRows.length) return
@@ -276,14 +275,14 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
       if (!template) throw new Error('Document template is unavailable. Refresh the employee list before editing.')
       const r = await editDocumentRoster(clientId, edit, editValues, template.fields)
       if (!r.ok) throw new Error(r.error)
-      setEdit(null); await load(); setNotice('Offer details saved. Employee Master details sync automatically; release the updated letter before emailing it.')
+      setEdit(null); await load(); setNotice('Offer details saved. Preview or email the updated letter.')
     }
     catch (e) { setError(e instanceof Error ? e.message : 'Unable to save document details.') }
     finally { if (alive.current) setBusy(false) }
   }
   const assistantVisible = assistantEntry || assistantIds !== null
   const assistantScopeRows = tableView?.source === baseVisible ? visible : baseVisible
-  return <><Drawer open={!importOpen && !correcting && !releaseIds && !mailRequest} title="Employee lists & offer letters" className="recruitment-document-roster" width="min(1380px, 98vw)" onClose={() => { if (!busy && !releaseIds && !assistantBusy) assistantVisible ? (setAssistantEntry(false), setAssistantIds(null)) : onClose() }} closable={!busy && !releaseIds && !assistantBusy} maskClosable={!busy && !releaseIds && !assistantBusy} footer={assistantVisible ? null : <Button disabled={busy || !!releaseIds} onClick={onClose}>Close</Button>}>
+  return <><Drawer open={!importOpen && !correcting && !signatureOpen && !mailRequest} title="Employee lists & offer letters" className="recruitment-document-roster" width="min(1380px, 98vw)" onClose={() => { if (!busy && !signatureOpen && !assistantBusy) assistantVisible ? (setAssistantEntry(false), setAssistantIds(null)) : onClose() }} closable={!busy && !signatureOpen && !assistantBusy} maskClosable={!busy && !signatureOpen && !assistantBusy} footer={assistantVisible ? null : <Button disabled={busy || !!signatureOpen} onClick={onClose}>Close</Button>}>
     {assistantEntry ? <AgenticAssistant title="Hiring setup assistant" questions={[{ id: 'profiles', title: 'Which profiles would you like to set up?', fields: [{ id: 'answer', label: 'Profile selection', kind: 'choice', suggestedValue: selectedRows.length ? 'Selected' : assistantScopeRows.length ? 'Visible' : 'Import', choices: [
       ...(selectedRows.length ? [{ value: 'Selected', label: `Selected profiles (${selectedRows.length})`, recommended: true }] : []),
       ...(assistantScopeRows.length ? [{ value: 'Visible', label: `${tableView?.source === baseVisible ? 'Current filtered list' : 'Client list'} (${Math.min(assistantScopeRows.length, 200)}${assistantScopeRows.length > 200 ? ' — first 200' : ''})` }] : []),
@@ -303,15 +302,13 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
         {canCreateJd && <Button icon={<FileTextOutlined />} disabled={busy || !selectedJdRows.length} title="Create a simple JD for each selected position name and reuse matching roles." onClick={() => void createSelectedJds()}>Create selected JDs ({selectedJdRows.length})</Button>}
         {(canImport || canManageOffers) && <Button icon={<RobotOutlined />} disabled={busy || loading} onClick={() => selectedRows.length ? setAssistantIds(selectedRows.map(row => row.id)) : setAssistantEntry(true)}>Agentic mode</Button>}
         {canManageOffers && <Button disabled={busy || !selectedRows.length || !locations.length} onClick={() => { setLinkLocationId(undefined); setLinkOpen(true) }}>Set work location ({selectedRows.length})</Button>}
-        {canManageOffers && <Button disabled={busy} onClick={() => setReleaseIds([])}>Signature &amp; stamp</Button>}
+        {canManageOffers && <Button disabled={busy} onClick={() => setSignatureOpen(true)}>Signature &amp; stamp</Button>}
         <Button icon={<DownloadOutlined />} disabled={busy || !selectedReady.length} loading={busy && !edit && !linkOpen} onClick={() => void generate(selectedReady)}>Download selected drafts ({selectedReady.length})</Button>
-        {canRelease && <Button disabled={busy || loading || !selectedReleaseReady.length} onClick={() => setReleaseIds(selectedReleaseReady)}>Release only ({selectedReleaseReady.length})</Button>}
-        {canRelease && <Button type="primary" disabled={busy || loading || !selectedEmailReady.length || selectedEmailReady.length > 200} title="Release valid unsent offers and email them with the document upload link. Sent and queued offers are excluded." onClick={() => setMailRequest({ ids: selectedEmailReady.map(row => row.id), retryFailed: true })}>Email selected ({selectedEmailReady.length})</Button>}
+        {canRelease && <Button type="primary" disabled={busy || loading || !selectedEmailReady.length || selectedEmailReady.length > 200} title="Email the current offer letter and document upload link." onClick={() => setMailRequest({ ids: selectedEmailReady.map(row => row.id), retryFailed: true })}>Email selected ({selectedEmailReady.length})</Button>}
       </Space><Space wrap className="document-roster-mobile-actions">
         <Button onClick={() => setMobileFilters(value => !value)}>Filters ({Number(!!group) + Number(!!workLocationFilter) + Number(!!search.trim())})</Button>
         <Button disabled={busy || !visible.length} onClick={() => setSelected(current => [...new Set([...current, ...visible.slice(0, 200).map(row => row.id)])].slice(0, 200))}>{visible.length > 200 ? 'Select first 200' : `Select all (${visible.length})`}</Button>
         {canRelease && <Button type="primary" disabled={busy || loading || !selectedEmailReady.length || selectedEmailReady.length > 200} onClick={() => setMailRequest({ ids: selectedEmailReady.map(row => row.id), retryFailed: true })}>Email selected ({selectedEmailReady.length})</Button>}
-        {canRelease && <Button disabled={busy || loading || !selectedReleaseReady.length} onClick={() => setReleaseIds(selectedReleaseReady)}>Release only ({selectedReleaseReady.length})</Button>}
         <Dropdown trigger={['click']} menu={{ items: [
           { key: 'refresh', label: 'Refresh', onClick: () => void load() },
           ...(canImport ? [{ key: 'import', label: 'Import employee list', onClick: () => setImportOpen(true) }] : []),
@@ -321,111 +318,80 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
           { key: 'drafts', label: `Download selected drafts (${selectedReady.length})`, disabled: !selectedReady.length, onClick: () => void generate(selectedReady) },
           ...(canCreateJd ? [{ key: 'jds', label: `Create selected JDs (${selectedJdRows.length})`, disabled: !selectedJdRows.length, onClick: () => void createSelectedJds() }] : []),
           ...((canImport || canManageOffers) ? [{ key: 'agentic', label: 'Agentic mode', onClick: () => selectedRows.length ? setAssistantIds(selectedRows.map(row => row.id)) : setAssistantEntry(true) }] : []),
-          ...(canManageOffers ? [{ key: 'location', label: 'Set work location', disabled: !selectedRows.length, onClick: () => { setLinkLocationId(undefined); setLinkOpen(true) } }, { key: 'sign', label: 'Signature & stamp', onClick: () => setReleaseIds([]) }] : []),
+          ...(canManageOffers ? [{ key: 'location', label: 'Set work location', disabled: !selectedRows.length, onClick: () => { setLinkLocationId(undefined); setLinkOpen(true) } }, { key: 'sign', label: 'Signature & stamp', onClick: () => setSignatureOpen(true) }] : []),
         ] }}><Button disabled={busy}>More</Button></Dropdown>
       </Space></div>
     {canRelease && <Tabs className="document-roster-mail-tabs" activeKey={mailTab} onChange={key => setMailTab(key as RosterMailTab)} items={(['Not sent', 'Queued', 'Sent', 'Failed', 'All', ...(emailCounts.Unknown > 0 ? ['Unknown'] : [])] as RosterMailTab[]).map(tab => ({ key: tab, label: `${tab === 'Unknown' ? 'Check delivery' : tab} (${emailCounts[tab]})` }))} />}
-    <Alert type="info" showIcon message={canRelease ? `${selectedRows.length} selected in this view · ${selectedEmailReady.length} ready to email` : 'Review employee details and prepare offer letters'} description="Email selected releases valid offers and sends the PDF and document upload link together. Already sent/queued offers are excluded. Release only saves/downloads letters without emailing." />
+    <Alert type="info" showIcon message={canRelease ? `${selectedRows.length} selected in this view · ${selectedEmailReady.length} ready to email` : 'Review employee details and prepare offer letters'} description="Preview the current letter from its row. Email selected sends the offer PDF and document upload link together." />
     {locationError && <Alert type="warning" showIcon message={locationError} />}
     {jdError && <Alert type="warning" showIcon message={jdError} />}
     {canRelease && <OfferMailProgress jobs={mail.jobs} loading={mail.loading} error={mail.error} onRefresh={mail.refresh} onRetry={ids => setMailRequest({ ids, retryFailed: true })} />}
     {canRelease && selectedRows.some(row => !row.workLocationId) && <Alert type="warning" showIcon message="Link a work location before releasing the selected unlinked profiles." />}
     {error && <Alert closable type="error" showIcon message={error} onClose={() => setError('')} />}{notice && <Alert closable type={noticeState.type} showIcon message={notice} onClose={() => setNotice('')} />}
-    <div className="document-roster-table"><DataTable key={`${mailTab}:${group}:${workLocationFilter}`} fillHeight hideSearch rowLabel="employees in this tab" rows={baseVisible} columns={rosterColumns} onVisibleRowsChange={onVisibleRowsChange} loading={loading} getRowId={row => row.id} title={`Employee list · ${canRelease ? mailTab : 'All'}`} exportFileName="employee-list-offer-letters" emptyText="No employee lists match these filters." rowSelection={{ selectedRowKeys: selected.filter(id => rows.some(row => row.id === id)), onChange: keys => setSelected(current => mergeRosterSelection(current, keys.map(Number), visible.map(row => row.id), rows.map(row => row.id))), getCheckboxProps: () => ({ disabled: busy }) }} actionsWidth={canHardDelete ? 410 : canRelease ? 290 : 190} actions={row => <Space><Button size="small" disabled={busy} onClick={() => { setEdit(row); setEditValues({ ...row.values }) }}>Details / Edit</Button><Button size="small" disabled={busy || !!row.documentIssues.length} onClick={() => void generate([row.id])}>Draft PDF</Button>{canRelease && <Button size="small" disabled={busy || !rosterReleaseReady(row)} title={!row.workLocationId ? 'Link a work location before release' : row.documentIssues.length ? 'Complete document details before release' : undefined} onClick={() => setReleaseIds([row.id])}>{row.hasUnreleasedChanges ? 'Release again' : 'Release'}</Button>}{canRelease && row.releasedAt && <Button size="small" icon={<MessageOutlined />} disabled={busy} aria-label={`Email conversation for ${row.candidateCode}`} title="Email conversation" onClick={() => setConversationRowId(row.id)} />}<RecruitmentOfferDeleteAction target={{ sourceType: 'Roster', sourceId: row.id, clientId }} name={row.candidateName} reference={row.candidateCode} disabled={busy} onBusyChange={setBusy} onDeleted={async () => { await load(); mail.refresh(); await onChanged() }} /></Space>} /></div>
+    <div className="document-roster-table"><DataTable key={`${mailTab}:${group}:${workLocationFilter}`} fillHeight hideSearch rowLabel="employees in this tab" rows={baseVisible} columns={rosterColumns} onVisibleRowsChange={onVisibleRowsChange} loading={loading} getRowId={row => row.id} title={`Employee list · ${canRelease ? mailTab : 'All'}`} exportFileName="employee-list-offer-letters" emptyText="No employee lists match these filters." rowSelection={{ selectedRowKeys: selected.filter(id => rows.some(row => row.id === id)), onChange: keys => setSelected(current => mergeRosterSelection(current, keys.map(Number), visible.map(row => row.id), rows.map(row => row.id))), getCheckboxProps: () => ({ disabled: busy }) }} actionsWidth={canHardDelete ? 410 : canRelease ? 290 : 190} actions={row => <Space wrap>
+      <Button size="small" disabled={busy} onClick={() => { setEdit(row); setEditValues({ ...row.values }) }}>Details / Edit</Button>
+      <OfferLetterPreview rosterPreviewPath={rosterOfferPreviewPath(clientId, row.id, canRelease && !!row.workLocationId)} title={"Offer preview · " + row.candidateName} label="Preview offer" disabled={busy || !!row.documentIssues.length} />
+      {canRelease && row.offerMailSentAtUtc && row.hasUnreleasedChanges && row.workLocationId && !row.documentIssues.length && <Button size="small" disabled={busy} onClick={() => setMailRequest({ ids: [row.id], retryFailed: true, sendUpdated: true })}>Email updated offer</Button>}
+      {canRelease && (row.offerMailSentAtUtc || ['Sent', 'Queued', 'Failed', 'Unknown'].includes(rosterMailStatus(row))) && <Button size="small" icon={<MessageOutlined />} disabled={busy} aria-label={`Email conversation for ${row.candidateCode}`} title="Email conversation" onClick={() => setConversationRowId(row.id)} />}
+      <RecruitmentOfferDeleteAction target={{ sourceType: 'Roster', sourceId: row.id, clientId }} name={row.candidateName} reference={row.candidateCode} disabled={busy} onBusyChange={setBusy} onDeleted={async () => { await load(); mail.refresh(); await onChanged() }} />
+    </Space>} /></div>
     </>}
   </Drawer>
   <Drawer open={!!jdDetails} title={jdDetails ? jdDetails.title : 'Job description'} className="document-roster-jd-details" width="min(760px, 96vw)" onClose={() => setJdDetails(null)} footer={<Button onClick={() => setJdDetails(null)}>Close</Button>}>
     {jdDetails && <><Tag color={jdDetails.source === 'Simple' ? 'green' : 'blue'}>{jdDetails.source === 'Simple' ? 'Simple JD' : 'Existing JD'}</Tag><p>{jdDetails.summary}</p>{jdDetails.rolePurpose && <><h3>Role purpose</h3><p>{jdDetails.rolePurpose}</p></>}{[{ title: 'Responsibilities', items: jdDetails.responsibilities }, { title: 'Skills', items: jdDetails.skills }, { title: 'Qualifications', items: jdDetails.qualifications }, { title: 'Certifications', items: jdDetails.certifications }, { title: 'Languages', items: jdDetails.languages }, { title: 'Benefits', items: jdDetails.benefits }].filter(section => section.items?.length).map(section => <section key={section.title}><h3>{section.title}</h3><ul>{section.items!.map((text, index) => <li key={index}>{text}</li>)}</ul></section>)}</>}
   </Drawer>
-  {(importOpen || correcting) && <RecruitmentRosterExchangeDrawer key={`${clientId}:${correcting ? 'Update' : 'Insert'}`} clientId={clientId} templates={templates} existingRows={rows} initialGroup={group} mode={correcting ? 'Update' : 'Insert'} onClose={() => { setImportOpen(false); setCorrecting(false); if (bulkRequest) onBulkCancel?.() }} onDone={async result => { const mode = correcting ? 'Update' : 'Insert'; setImportOpen(false); setCorrecting(false); if (bulkRequest) onBulkComplete?.(mode, result); await load(); await onChanged(); setNotice(`${result.updated} updated, ${result.inserted} inserted, ${result.unchanged} unchanged, ${result.skipped} skipped. Corrected letters can be reviewed and released separately.`) }} />}
-  {mailRequest && <RecruitmentOfferMail key={`${clientId}:${mailRequest.ids.join(',')}:${mailRequest.retryFailed}`} clientId={clientId} ids={mailRequest.ids} retryFailed={mailRequest.retryFailed} onClose={() => setMailRequest(null)} onQueued={job => { setMailRequest(null); mail.refresh(); void load(); setSelected(current => current.filter(id => !job.items.some(item => item.rosterId === id && ['Queued', 'Sent', 'Skipped'].includes(item.status)))); setNotice(Number(job.totalEmails) > 0 ? `${job.totalEmails} offer email(s) queued. Each includes the offer PDF and document upload link.` : 'No new emails were queued. The selected offers are already sent or queued; check their status tabs.', Number(job.totalEmails) > 0 ? 'success' : 'info'); if (bulkRequest?.mode === 'Release' && Number(job.totalEmails) > 0 && job.items.length > 0 && job.items.every(item => ['Queued', 'Sent', 'Skipped'].includes(item.status))) onBulkReleaseComplete?.(`${job.totalEmails} offer emails queued or tracked. Delivery progress remains available in Notifications.`) }} />}
+  {(importOpen || correcting) && <RecruitmentRosterExchangeDrawer key={`${clientId}:${correcting ? 'Update' : 'Insert'}`} clientId={clientId} templates={templates} existingRows={rows} initialGroup={group} mode={correcting ? 'Update' : 'Insert'} onClose={() => { setImportOpen(false); setCorrecting(false); if (bulkRequest) onBulkCancel?.() }} onDone={async result => { const mode = correcting ? 'Update' : 'Insert'; setImportOpen(false); setCorrecting(false); if (bulkRequest) onBulkComplete?.(mode, result); await load(); await onChanged(); setNotice(`${result.updated} updated, ${result.inserted} inserted, ${result.unchanged} unchanged, ${result.skipped} skipped. Open Preview offer to see the updated details.`) }} />}
+  {mailRequest && <RecruitmentOfferMail key={`${clientId}:${mailRequest.ids.join(',')}:${mailRequest.retryFailed}`} clientId={clientId} ids={mailRequest.ids} retryFailed={mailRequest.retryFailed} sendUpdated={mailRequest.sendUpdated} onClose={() => setMailRequest(null)} onQueued={job => { setMailRequest(null); mail.refresh(); void load(); setSelected(current => current.filter(id => !job.items.some(item => item.rosterId === id && ['Queued', 'Sent', 'Skipped'].includes(item.status)))); setNotice(Number(job.totalEmails) > 0 ? `${job.totalEmails} offer email(s) queued. Each includes the offer PDF and document upload link.` : 'No new emails were queued. The selected offers are already sent or queued; check their status tabs.', Number(job.totalEmails) > 0 ? 'success' : 'info'); if (bulkRequest?.mode === 'Release' && Number(job.totalEmails) > 0 && job.items.length > 0 && job.items.every(item => ['Queued', 'Sent', 'Skipped'].includes(item.status))) onBulkReleaseComplete?.(`${job.totalEmails} offer emails queued or tracked. Delivery progress remains available in Notifications.`) }} />}
   {conversationRowId !== null && <RecruitmentMailConversation key={`${clientId}:${conversationRowId}`} clientId={clientId} sourceId={conversationRowId} onClose={() => setConversationRowId(null)} />}
   <Drawer open={linkOpen} title="Set work location / institute" width="min(540px, 96vw)" onClose={() => { if (!busy) setLinkOpen(false) }} closable={!busy} maskClosable={!busy} footer={<Space><Button disabled={busy} onClick={() => setLinkOpen(false)}>Cancel</Button><Button type="primary" loading={busy} disabled={!linkLocationId || !selectedRows.length} onClick={() => void linkLocation()}>Link {selectedRows.length} profiles</Button></Space>}>
     {error && <Alert type="error" showIcon message={error} />}
     <p>Choose an existing work location for the selected profiles.</p><Form layout="vertical"><Form.Item label="Work location / institute" required><Select aria-label="Link roster work location" value={linkLocationId} showSearch optionFilterProp="label" placeholder="Choose a work location" disabled={busy} options={locations.map(location => ({ value: location.id, label: location.name }))} onChange={setLinkLocationId} /></Form.Item></Form><p className="document-roster-selected-summary">{selectedRows.map(row => row.candidateName).join(', ')}</p>
   </Drawer>
-  {releaseIds && <RosterReleaseDrawer clientId={clientId} ids={releaseIds} revisions={Object.fromEntries(rows.filter(row => releaseIds.includes(row.id)).map(row => [String(row.id), row.revision]))} canManageAsset={canManageOffers} canRelease={canRelease} onClose={() => setReleaseIds(null)} onReleased={async count => { setReleaseIds(null); if (bulkRequest?.mode === 'Release' && count > 0) onBulkReleaseComplete?.(`${count} offer letter${count > 1 ? 's' : ''} released and downloaded.`); await load(); await onChanged(); setNotice(`${count} offer letter${count > 1 ? 's' : ''} released and downloaded.`) }} />}
+  {signatureOpen && <RosterSignatureDrawer clientId={clientId} onClose={() => setSignatureOpen(false)} />}
   <Drawer open={!!edit} title={edit ? `Document details · ${edit.candidateName}` : 'Document details'} width="min(850px, 96vw)" onClose={() => { if (!busy) setEdit(null) }} closable={!busy} maskClosable={!busy} footer={<Space><Button disabled={busy} onClick={() => setEdit(null)}>Cancel</Button><Button type="primary" loading={busy} disabled={!canImport && !canManageOffers} onClick={() => void saveEdit()}>Save details</Button></Space>}>
     {error && <Alert type="error" showIcon message={error} />}
-    {edit && <><Alert type={edit.documentIssues.length ? 'warning' : 'success'} showIcon message={edit.documentIssues.length ? edit.documentIssues.join('; ') : 'Ready for unsigned draft'} description={`Source: ${edit.sourceFileName} · ${edit.sourceSheetName} · Row ${edit.sourceRow}`} /><Alert type="info" showIcon message={edit.syncedEmployeeId ? 'Employee Master details sync automatically' : 'Complete the offer details'} description={edit.syncedEmployeeId ? 'Edit synced fields in Employee Master. Release the corrected letter, then use Email selected to send the new version. Earlier letters and delivery history remain available.' : 'Complete missing offer fields, then release and email the letter.'} /><Form layout="vertical" className="document-roster-fields">{templates.find(t => t.id === edit.templateId)?.fields.map(f => <Form.Item key={f.key} label={f.label} required={f.required} extra={rosterEmployeeManagedField(edit, f.key) ? 'Synced from Employee Master' : edit.workLocationId && rosterMasterLocationField(f.key) ? 'Managed by Work Location' : f.type === 'percent' ? 'Enter 30% or 0.30 for thirty percent.' : undefined}><Input aria-label={`Document ${f.key}`} type={f.type === 'date' ? 'date' : 'text'} inputMode={['money', 'number', 'percent'].includes(f.type) ? 'decimal' : undefined} maxLength={4000} disabled={rosterEmployeeManagedField(edit, f.key) || ['candidateName', 'candidateEmail', 'candidatePhone', 'candidateCode'].includes(f.key) || !!edit.workLocationId && rosterMasterLocationField(f.key) || !canImport && !canManageOffers} value={editValues[f.key] || ''} onChange={e => setEditValues(v => ({ ...v, [f.key]: e.target.value }))} /></Form.Item>)}</Form></>}
+    {edit && <><Alert type={edit.documentIssues.length ? 'warning' : 'success'} showIcon message={edit.documentIssues.length ? edit.documentIssues.join('; ') : 'Ready for unsigned draft'} description={`Source: ${edit.sourceFileName} · ${edit.sourceSheetName} · Row ${edit.sourceRow}`} /><Alert type="info" showIcon message={edit.syncedEmployeeId ? 'Employee Master details sync automatically' : 'Complete the offer details'} description={edit.syncedEmployeeId ? 'Edit synced fields in Employee Master, then preview or email the corrected letter.' : 'Complete missing offer fields, then preview or email the letter.'} /><Form layout="vertical" className="document-roster-fields">{templates.find(t => t.id === edit.templateId)?.fields.map(f => <Form.Item key={f.key} label={f.label} required={f.required} extra={rosterEmployeeManagedField(edit, f.key) ? 'Synced from Employee Master' : edit.workLocationId && rosterMasterLocationField(f.key) ? 'Managed by Work Location' : f.type === 'percent' ? 'Enter 30% or 0.30 for thirty percent.' : undefined}><Input aria-label={`Document ${f.key}`} type={f.type === 'date' ? 'date' : 'text'} inputMode={['money', 'number', 'percent'].includes(f.type) ? 'decimal' : undefined} maxLength={4000} disabled={rosterEmployeeManagedField(edit, f.key) || ['candidateName', 'candidateEmail', 'candidatePhone', 'candidateCode'].includes(f.key) || !!edit.workLocationId && rosterMasterLocationField(f.key) || !canImport && !canManageOffers} value={editValues[f.key] || ''} onChange={e => setEditValues(v => ({ ...v, [f.key]: e.target.value }))} /></Form.Item>)}</Form></>}
   </Drawer></>
 }
 
-function RosterReleaseDrawer({ clientId, ids, revisions, canManageAsset, canRelease, onClose, onReleased }: { clientId: number; ids: number[]; revisions: Record<string, string>; canManageAsset: boolean; canRelease: boolean; onClose: () => void; onReleased: (count: number) => Promise<void> }) {
-  const [asset, setAsset] = useState<RosterSigningAsset | null>(null), [applySignature, setApplySignature] = useState(false)
+function RosterSignatureDrawer({ clientId, onClose }: { clientId: number; onClose: () => void }) {
+  const [asset, setAsset] = useState<RosterSigningAsset | null>(null)
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const alive = useRef(true)
-  const releaseInFlight = useRef(false)
-  const [check, setCheck] = useState<{ key: string; loading: boolean; result: RosterReleasePreflight | null; error: string }>({ key: '', loading: false, result: null, error: '' })
-  const [checkAttempt, setCheckAttempt] = useState(0)
-  const checkKey = JSON.stringify([clientId, ids, revisions, applySignature, asset?.sha256 || '', checkAttempt])
-  useEffect(() => {
-    if (loading || busy || !canRelease || !ids.length || !asset || applySignature && !asset.available) return
-    const controller = new AbortController()
-    let current = true
-    setCheck({ key: checkKey, loading: true, result: null, error: '' })
-    void preflightRosterLetters(clientId, ids, applySignature, revisions, controller.signal).then(result => {
-      if (!current) return
-      setCheck({ key: checkKey, loading: false, result: result.ok ? result.data : null, error: result.ok && result.data ? '' : result.error || 'Unable to check the selected letters. Check again before release.' })
-    }).catch(cause => {
-      if (current) setCheck({ key: checkKey, loading: false, result: null, error: cause instanceof Error ? cause.message : 'Unable to check the selected letters. Check again before release.' })
-    })
-    return () => { current = false; controller.abort() }
-    // checkKey represents the exact selected rows, revisions and signing choice.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [checkKey, loading, busy, canRelease, asset?.available])
-  const checkCurrent = check.key === checkKey
-  const releaseReady = !loading && !busy && !!asset && (!applySignature || asset.available) && checkCurrent && !check.loading && !check.error && check.result?.canRelease === true && check.result.items.length === ids.length && ids.every(id => check.result!.items.some(item => item.rosterId === id && item.ready && item.revision === revisions[String(id)]))
   useEffect(() => {
     alive.current = true
     void getRosterSigningAsset(clientId).then(result => {
       if (!alive.current) return
       if (!result.ok) { setError(result.error || 'Unable to load the saved signature and stamp.'); return }
-      setAsset(result.data); setApplySignature(result.data.available)
+      setAsset(result.data)
     }).catch(e => { if (alive.current) setError(e instanceof Error ? e.message : 'Unable to load the saved signature and stamp.') }).finally(() => { if (alive.current) setLoading(false) })
     return () => { alive.current = false }
   }, [clientId])
   const upload = async (file: File) => {
-    if (busy || loading || !canManageAsset) return
+    if (busy || loading) return
     const invalid = signingAssetFileError(file)
     if (invalid) { setError(invalid); return }
     setBusy(true); setError('')
-    try { const saved = await uploadRosterSigningAsset(clientId, file); if (alive.current) { setAsset(saved); setApplySignature(saved.available) } }
+    try { const saved = await uploadRosterSigningAsset(clientId, file); if (alive.current) { setAsset(saved) } }
     catch (e) { if (alive.current) setError(e instanceof Error ? e.message : 'Unable to save the signature and stamp.') }
     finally { if (alive.current) setBusy(false) }
   }
   const remove = async () => {
-    if (busy || !canManageAsset || !asset?.available) return
+    if (busy || !asset?.available) return
     setBusy(true); setError('')
     try {
       const result = await removeRosterSigningAsset(clientId)
       if (!result.ok) throw new Error(result.error || 'Unable to remove the saved image.')
-      if (alive.current) { setAsset({ ...asset, available: false, fileName: '' }); setApplySignature(false) }
+      if (alive.current) { setAsset({ ...asset, available: false, fileName: '' }) }
     } catch (e) { if (alive.current) setError(e instanceof Error ? e.message : 'Unable to remove the saved image.') }
     finally { if (alive.current) setBusy(false) }
   }
-  const release = async () => {
-    if (releaseInFlight.current || !releaseReady || !canRelease || !ids.length) return
-    releaseInFlight.current = true
-    setBusy(true); setError(''); setCheck({ key: '', loading: false, result: null, error: '' })
-    try { await releaseRosterLetters(clientId, ids, applySignature, revisions); await onReleased(ids.length) }
-    catch (e) { if (alive.current) setError(e instanceof Error ? e.message : 'Unable to release offer letters.') }
-    finally { releaseInFlight.current = false; if (alive.current) setBusy(false) }
-  }
-  return <Drawer open title={ids.length ? `Release ${ids.length} offer letter${ids.length > 1 ? 's' : ''}` : 'Signature and stamp'} className="document-roster-release" width="min(640px, 96vw)" onClose={() => { if (!busy) onClose() }} closable={!busy} maskClosable={!busy} footer={<Space><Button disabled={busy} onClick={onClose}>{ids.length ? 'Cancel' : 'Close'}</Button>{canRelease && !!ids.length && <Button type="primary" icon={<DownloadOutlined />} loading={busy} disabled={!releaseReady} onClick={() => void release()}>Release &amp; download ({ids.length})</Button>}</Space>}>
-    <Alert type="info" showIcon message={ids.length ? 'Release all selected letters together' : 'Save a signature and stamp for this client'} description={ids.length ? 'Release and download the selected letters. After acceptance, use Employees → Import selected from Talent Acquisition to create or link Employee Master. Use the saved signature and stamp, or switch it off for plain letters. Email selected letters separately after release.' : 'Upload one combined image to use when releasing offer letters.'} />
+  return <Drawer open title="Signature and stamp" className="document-roster-release" width="min(640px, 96vw)" onClose={() => { if (!busy) onClose() }} closable={!busy} maskClosable={!busy} footer={<Button disabled={busy} onClick={onClose}>Close</Button>}>
     {error && <Alert type="error" showIcon message={error} />}
-    {canRelease && !!ids.length && !loading && !!asset && (!applySignature || asset.available) && <section aria-label="Offer letter validation" aria-live="polite">
-      {!checkCurrent || check.loading ? <Alert type="info" showIcon icon={<Spin size="small" />} message="Checking selected letters…" description="Checking current details, template layout and signature before release." /> : check.error ? <Alert type="error" showIcon message="Letter check could not finish" description={check.error} /> : check.result && <Alert type={check.result.canRelease ? 'success' : 'error'} showIcon message={check.result.canRelease ? `${check.result.items.length} letters checked — ready to release` : 'Correct these issues before release'} description={<>{check.result.issues.map((issue, index) => <p key={`group-${index}`}>{issue}</p>)}{check.result.items.filter(item => !item.ready).map(item => <div key={item.rosterId}><strong>{item.profileCode} · {item.templateName}</strong><ul>{item.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></div>)}</>} />}
-      {checkCurrent && !check.loading && <Button size="small" disabled={busy} icon={<ReloadOutlined />} onClick={() => setCheckAttempt(value => value + 1)}>Check again</Button>}
-    </section>}
     <section className="document-roster-signature-section" aria-busy={loading || busy}>
-      <h3>Signature and stamp</h3>
-      <p>{canManageAsset ? 'Upload one combined PNG or JPEG image, up to 2 MB. It will be saved for this client.' : 'The saved signature and stamp belongs to this client.'}</p>
-      {canManageAsset && <div className={busy || loading ? 'document-roster-upload-disabled' : undefined}><FileDropZone accept="image/png,image/jpeg,.png,.jpg,.jpeg" title="Upload signature and stamp" hint="PNG or JPEG · up to 2 MB" fileName={asset?.available ? asset.fileName : ''} onFile={file => void upload(file)} /></div>}
-      {asset?.available && <Space wrap className="document-roster-asset-status"><Tag color="green">Saved for this client · {asset.fileName}</Tag>{canManageAsset && <Button size="small" disabled={busy} onClick={() => void remove()}>Remove saved image</Button>}</Space>}
-      <div className="document-roster-signature-toggle"><Switch aria-label="Apply signature and stamp" checked={applySignature} loading={loading} disabled={busy || loading || !asset?.available} onChange={setApplySignature} /><span>Apply signature and stamp</span></div>
-      {!loading && !asset?.available && <p>{canManageAsset ? 'No image saved. You can release plain letters or upload an image above.' : 'No image saved. An offer manager can upload one; you can release plain letters.'}</p>}
+      <p>Upload a combined signature and stamp for this client. You can apply it when emailing an offer.</p>
+      <div className={busy || loading ? 'document-roster-upload-disabled' : undefined}><FileDropZone accept="image/png,image/jpeg,.png,.jpg,.jpeg" title="Upload signature and stamp" hint="PNG or JPEG · up to 2 MB" fileName={asset?.available ? asset.fileName : ''} onFile={file => void upload(file)} /></div>
+      {asset?.available && <Space wrap className="document-roster-asset-status"><Tag color="green">Saved for this client · {asset.fileName}</Tag><Button size="small" disabled={busy} onClick={() => void remove()}>Remove saved image</Button></Space>}
     </section>
   </Drawer>
 }

@@ -2,20 +2,23 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Drawer, Space, Spin } from 'antd'
 import { ExportOutlined, FilePdfOutlined } from '@ant-design/icons'
 import { apiRequest, apiUrl } from '../services/apiClient'
+import { readHttpErrorText } from '../utils/httpErrorMessage'
 import PdfCanvasPreview from './PdfCanvasPreview'
 
 type Props = {
   publicId?: string
   documentUrl?: string
+  rosterPreviewPath?: `/api/recruitment/document-roster/rows/${number}/${'preview-pdf' | 'released-pdf' | 'draft'}?${string}`
   title?: string
   label?: string
+  disabled?: boolean
   inline?: boolean
   onReady?: (publicId: string, ready: boolean) => void
 }
 
 // Both the admin portal and candidate action link use the existing secured
 // attachment reads. No public asset URL, new permission, or stored copy.
-export default function OfferLetterPreview({ publicId, documentUrl, title = 'Offer letter', label = 'View offer', inline = false, onReady }: Props) {
+export default function OfferLetterPreview({ publicId, documentUrl, rosterPreviewPath, title = 'Offer letter', label = 'View offer', disabled = false, inline = false, onReady }: Props) {
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState<{ url: string; blob: Blob } | null>(null)
   const [error, setError] = useState('')
@@ -36,6 +39,9 @@ export default function OfferLetterPreview({ publicId, documentUrl, title = 'Off
         let response: Response
         if (publicId) {
           response = await apiRequest(`/api/attachments/${encodeURIComponent(publicId)}/content?download=false`, { signal: controller.signal, loader: false })
+        } else if (rosterPreviewPath) {
+          response = await apiRequest(rosterPreviewPath, { method: rosterPreviewPath.includes('/draft?') ? 'POST' : 'GET', signal: controller.signal, loader: false, toast: false })
+          if (!response.ok) throw new Error(readHttpErrorText(await response.text(), response.status, false, 'Unable to generate the current offer preview.'))
         } else if (documentUrl) {
           // The candidate already holds a narrowly scoped, expiring access ticket.
           // Never send administrator credentials to a document URL.
@@ -59,7 +65,7 @@ export default function OfferLetterPreview({ publicId, documentUrl, title = 'Off
       window.clearTimeout(timeout)
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [open, inline, publicId, documentUrl, attempt])
+  }, [open, inline, publicId, documentUrl, rosterPreviewPath, attempt])
 
   const exportPdf = () => {
     if (!preview) return
@@ -82,7 +88,7 @@ export default function OfferLetterPreview({ publicId, documentUrl, title = 'Off
     const link = document.createElement('a'); link.href = preview.url; link.download = `${title.replace(/[<>:"/\\|?*]/g, '-')}.pdf`; link.click()
   }}>Download PDF</Button></div>{content}</section>
   return <>
-    <Button size="small" icon={<FilePdfOutlined />} onClick={() => setOpen(true)}>{label}</Button>
+    <Button size="small" icon={<FilePdfOutlined />} disabled={disabled} onClick={() => setOpen(true)}>{label}</Button>
     <Drawer title={title} open={open} width="min(1050px, 98vw)" onClose={() => setOpen(false)}
       bodyStyle={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}
       extra={<Button type="primary" icon={<ExportOutlined />} disabled={!preview} onClick={exportPdf}>Export PDF</Button>}>

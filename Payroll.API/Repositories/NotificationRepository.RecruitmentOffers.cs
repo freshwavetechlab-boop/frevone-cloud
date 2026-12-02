@@ -54,20 +54,24 @@ WHERE d.Id=@Id AND d.QueueId=@QueueId AND d.ClientId=@ClientId
         var actualAttachments=(await db.QueryAsync<long>("SELECT EntityAttachmentId FROM notification_queue_attachments WHERE QueueId=@Id ORDER BY EntityAttachmentId",new{row.Id})).ToArray();
         var expectedAttachments=string.IsNullOrWhiteSpace(stored.AttachmentIdsJson)?[]:JsonSerializer.Deserialize<long[]>(stored.AttachmentIdsJson)??[];
         if(!actualAttachments.SequenceEqual(expectedAttachments.Order()))throw new InvalidOperationException("The queued offer attachment list failed its integrity check.");
-        AttachVerifiedReleasedOffer(builder,row,stored);
+        var generated = stored.PdfBytes.Length == 0
+            ? await RecruitmentDocumentRepository.MaterializeOfferPdfAsync(db, stored.ReleaseId, stored.ReleaseClientId, stored.PdfBytes, stored.ReleasePdfHash)
+            : null;
+        AttachVerifiedReleasedOffer(builder,row,stored,generated);
     }
 
-    internal static void AttachVerifiedReleasedOffer(BodyBuilder builder,NotificationQueueItem row,ReleasedOfferAttachment stored)
+    internal static void AttachVerifiedReleasedOffer(BodyBuilder builder,NotificationQueueItem row,ReleasedOfferAttachment stored, byte[]? generated = null)
     {
         var recipients=ReadEmailArray(row.ToJson);
+        var bytes = generated ?? stored.PdfBytes;
         if(row.EventCode!=RosterOfferEvent || row.ResourceType!="RecruitmentRosterOffer" || row.ResourceId!=stored.Id.ToString()
             || stored.QueueId!=row.Id || stored.ClientId!=row.ClientId || stored.ReleaseClientId!=stored.ClientId || stored.ReleaseRosterId!=stored.RosterId
             || recipients.Count!=1 || !recipients[0].Equals(stored.Recipient,StringComparison.OrdinalIgnoreCase)
             || !ExcelPayslipRepository.TryEmail(stored.Recipient,out _) || !SameOfferAddresses(row.CcJson,stored.CcJson) || !SameOfferAddresses(row.BccJson,stored.BccJson)
-            || stored.PdfBytes.Length is <8 or >10*1024*1024 || !stored.PdfBytes.AsSpan(0,5).SequenceEqual("%PDF-"u8)
-            || stored.PdfHash!=stored.ReleasePdfHash || Convert.ToHexString(SHA256.HashData(stored.PdfBytes)).ToLowerInvariant()!=stored.PdfHash)
+            || bytes.Length is <8 or >10*1024*1024 || !bytes.AsSpan(0,5).SequenceEqual("%PDF-"u8)
+            || stored.PdfHash!=stored.ReleasePdfHash || generated is null && Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()!=stored.PdfHash)
             throw new InvalidOperationException("The queued offer recipient or released PDF failed its integrity check.");
-        builder.Attachments.Add(RecruitmentDocumentRepository.SafeFileName(stored.FileName),stored.PdfBytes,new ContentType("application","pdf"));
+        builder.Attachments.Add(RecruitmentDocumentRepository.SafeFileName(stored.FileName),bytes,new ContentType("application","pdf"));
         EmbedExcelPayslipImages(builder);
     }
 

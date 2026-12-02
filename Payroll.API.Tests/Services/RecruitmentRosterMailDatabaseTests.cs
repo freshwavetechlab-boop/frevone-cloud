@@ -14,6 +14,7 @@ using MySqlConnector;
 using Payroll.API.Models;
 using Payroll.API.Repositories;
 using Payroll.API.Services;
+using PdfSharp.Pdf.IO;
 
 namespace Payroll.API.Tests.Services;
 
@@ -22,6 +23,13 @@ public sealed class RecruitmentRosterMailDatabaseTests
     private sealed class IsolatedFactAttribute : FactAttribute
     {
         public IsolatedFactAttribute(){if(Environment.GetEnvironmentVariable("FREVO_ROSTER_TEST_DB") is null)Skip="Explicit isolated localhost roster test database required.";}
+    }
+
+    private static string OfferPageContent(byte[] bytes)
+    {
+        using var document = PdfReader.Open(new MemoryStream(bytes), PdfDocumentOpenMode.Import);
+        return string.Join('\n', document.Pages.Cast<PdfSharp.Pdf.PdfPage>()
+            .Select(page => Encoding.Latin1.GetString(page.Contents.CreateSingleContent().Stream.UnfilteredValue)));
     }
 
     [IsolatedFact]
@@ -60,7 +68,7 @@ public sealed class RecruitmentRosterMailDatabaseTests
         var releasedRows=await repository.RowsAsync(client,user);var row=Assert.Single(releasedRows);Assert.True(row.EmployeeId>0);Assert.Equal(row.CandidateCode,row.EmployeeCode);
         Assert.Equal(0,await db.ExecuteScalarAsync<decimal>("SELECT AnnualCtc FROM employees WHERE Id=@Id",new{Id=row.EmployeeId}));
         Assert.Equal("2026-11-02",await db.ExecuteScalarAsync<string>("SELECT DateOfJoining FROM employees WHERE Id=@Id",new{Id=row.EmployeeId}));
-        Assert.Equal(release.Bytes,(await repository.ReleaseAsync(client,rowId,true,user)).Bytes);
+        Assert.Equal(OfferPageContent(release.Bytes),OfferPageContent((await repository.ReleaseAsync(client,rowId,true,user)).Bytes));
         Assert.Equal(1,await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM employees WHERE ClientId=@Client",new{Client=client}));
         // A second release does not hire; explicit accepted import reuses the same master.
         var duplicate=await AddRow("Synthetic Person","one@example.invalid",2);await repository.ReleaseAsync(client,duplicate,true,user);
@@ -88,9 +96,9 @@ public sealed class RecruitmentRosterMailDatabaseTests
         Assert.Equal("[\"audit@example.invalid\"]",await db.ExecuteScalarAsync<string>("SELECT CAST(BccJson AS CHAR) FROM notification_queue WHERE Id=@Id",new{Id=job.Items.Single(item=>item.QueueId.HasValue).QueueId}));
         Assert.Contains("https://careers.example.invalid/candidate-documents/",message.HtmlBody);
         Assert.Contains("Dear Synthetic Person, your Researcher offer",message.HtmlBody);Assert.DoesNotContain("{{",message.HtmlBody);
-        var attachment=Assert.IsType<MimePart>(Assert.Single(message.Attachments));using var decoded=new MemoryStream();attachment.Content.DecodeTo(decoded);Assert.Equal(release.Bytes,decoded.ToArray());Assert.Equal("one@example.invalid",Assert.Single(message.To.Mailboxes).Address);
+        var attachment=Assert.IsType<MimePart>(Assert.Single(message.Attachments));using var decoded=new MemoryStream();attachment.Content.DecodeTo(decoded);Assert.Equal(OfferPageContent(release.Bytes),OfferPageContent(decoded.ToArray()));Assert.Equal("one@example.invalid",Assert.Single(message.To.Mailboxes).Address);
         var completed=Assert.Single(await repository.OwnOfferMailJobsAsync(user,client));Assert.Equal(1,completed.Sent);Assert.Equal(1,completed.AcceptedEmails);Assert.True(completed.IsComplete);Assert.Equal(1,completed.SentCopyUnverifiedEmails);
-        Assert.Equal(release.Bytes,(await repository.ReleasedOfferPdfAsync(client,rowId,selection.ReleaseIds[rowId.ToString()],user)).Bytes);
+        Assert.Equal(OfferPageContent(release.Bytes),OfferPageContent((await repository.ReleasedOfferPdfAsync(client,rowId,selection.ReleaseIds[rowId.ToString()],user)).Bytes));
         // Migrating an old durable receipt creates only history, with the actual original queue/timestamps.
         var originalQueue=job.Items.Single(item=>item.QueueId.HasValue).QueueId!.Value;
         await db.ExecuteAsync("DELETE FROM employee_communication_messages WHERE ConversationId=@Id;DELETE FROM employee_communication_conversations WHERE Id=@Id",new{Id=conversation.Id});

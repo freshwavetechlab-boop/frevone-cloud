@@ -1,6 +1,6 @@
 import type { Employee, WorkLocation } from '../types/payroll'
 import { assignedEmployeeSalaryTemplate, employeeSalaryTemplates } from './employeeSalaryTemplate'
-import { employeeSavedSalaryInput, employeeZeroSalaryInputColumns, type EmployeeSalaryComponentsContext } from './employeeSalaryComponentsWorkbook'
+import { employeeSavedSalaryInput, employeeZeroSalaryInputColumns, selectEmployeeSalaryInputColumns, type EmployeeSalaryComponentsContext, type EmployeeSalaryInputColumn } from './employeeSalaryComponentsWorkbook'
 import { normalizeEmployeeSalaryAmount, parseEmployeeSalaryInputUnits, parseSalaryUnits, resolveEmployeeCtc } from './employeeCtc'
 import { parseImportPreviewSheets } from './importPreview'
 import { filterEmployeeSummaryRows, type BulkImportOperation } from './smartBulkImport'
@@ -9,6 +9,7 @@ import { buildXlsxBlob, type XlsxSheet } from './xlsx'
 export type EmployeePayrollDataOptions = EmployeeSalaryComponentsContext & {
   templateId: string; operation: BulkImportOperation; locations: WorkLocation[]
 }
+type EmployeePayrollTemplateContext = Pick<EmployeeSalaryComponentsContext, 'clientId' | 'setup' | 'locationRules'>
 const coreHeaders = ['Employee Code', 'Emp Name', 'Email', 'Mobile', 'Location', 'Monthly CTC']
 const key = (value: string) => value.trim().replace(/[\s_.-]+/g, '').toUpperCase()
 const identityKey = (value: string) => value.trim().toUpperCase()
@@ -18,10 +19,9 @@ const coreAliases: Record<string, string[]> = {
   mobile: ['Mobile', 'Mobile Number'], location: ['Location', 'Work Location'], ctc: ['Monthly CTC', 'CTC Month'],
 }
 
-function payrollModel(options: EmployeePayrollDataOptions) {
-  const { clientId, setup, locationRules } = options
+function payrollTemplateColumns({ clientId, setup, locationRules }: EmployeePayrollTemplateContext, templateId: string) {
   if (clientId <= 0 || locationRules.clientId !== clientId) throw Error('Select this client and reload its salary rules.')
-  const template = employeeSalaryTemplates(setup.salaryStructures, clientId).find(value => String(value.id) === options.templateId)
+  const template = employeeSalaryTemplates(setup.salaryStructures, clientId).find(value => String(value.id) === templateId)
   if (!template) throw Error('Choose a saved salary template for this client.')
   const columns = employeeZeroSalaryInputColumns(template, setup.salaryComponents, locationRules)
   const names = new Set(Object.values(coreAliases).flat().map(key))
@@ -29,6 +29,16 @@ function payrollModel(options: EmployeePayrollDataOptions) {
     if (names.has(key(column.name))) throw Error(`Component name "${column.name}" is ambiguous. Give it a distinct name before downloading.`)
     names.add(key(column.name))
   }
+  return { template, columns }
+}
+
+export function employeePayrollDataColumns(context: EmployeePayrollTemplateContext, templateId: string): EmployeeSalaryInputColumn[] {
+  return payrollTemplateColumns(context, templateId).columns
+}
+
+function payrollModel(options: EmployeePayrollDataOptions) {
+  const { clientId, setup, locationRules, templateId } = options
+  const { template, columns } = payrollTemplateColumns(options, templateId)
   const employees = options.employees.filter(employee => employee.clientId === clientId)
   const components = new Map(setup.salaryComponents.map(component => [String(component.id), component]))
   const inputsFor = (employee: Employee | undefined) => {
@@ -39,15 +49,16 @@ function payrollModel(options: EmployeePayrollDataOptions) {
 }
 
 /** A single plain sheet. No calculated columns, technical headings or instruction pages. */
-export function buildEmployeePayrollDataWorkbook(options: EmployeePayrollDataOptions): XlsxSheet[] {
+export function buildEmployeePayrollDataWorkbook(options: EmployeePayrollDataOptions, selectedColumnIds?: readonly string[]): XlsxSheet[] {
   const model = payrollModel(options)
-  const headers = [...coreHeaders, ...model.columns.map(column => column.name)]
+  const columns = selectEmployeeSalaryInputColumns(model.columns, selectedColumnIds)
+  const headers = [...coreHeaders, ...columns.map(column => column.name)]
   const rows = options.operation === 'update' ? model.employees.map(employee => {
     const { assigned, inputs } = model.inputsFor(employee)
     const ctc = assigned ? resolveEmployeeCtc(String(employee.annualCtc ?? 0), '').monthly : ''
     return [employee.employeeCode, `${employee.firstName} ${employee.lastName}`.trim(), employee.workEmail || '', employee.personalDetails?.mobile || '',
       options.locations.find(location => location.clientId === options.clientId && location.id === employee.workLocationId)?.name || '', ctc,
-      ...model.columns.map(column => inputs.get(column.id)?.header === column.header ? employeeSavedSalaryInput(employee, model.components.get(column.id)!, '') : '')]
+      ...columns.map(column => inputs.get(column.id)?.header === column.header ? employeeSavedSalaryInput(employee, model.components.get(column.id)!, '') : '')]
   }) : []
   return [{ name: 'Employees', rows: [headers, ...rows] }]
 }

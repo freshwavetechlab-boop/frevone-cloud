@@ -9,7 +9,7 @@ export type OfferMailConversationMessage = EmployeeConversationMessage & { fromA
 export type OfferMailConversation = Omit<EmployeeConversationDetail, 'employeeId' | 'messages'> & { employeeId: number | null; candidateId?: number | null; rosterId?: number | null; offerId?: number | null; messages: OfferMailConversationMessage[] }
 
 export type OfferMailItem = { rosterId: number; workLocationId: number | null; candidateCode: string; candidateName: string; email: string; releaseId: number | null; queueId: number | null; conversationId?: number | null; status: string; message: string; sentCopyStatus: string; deliveryStatus: string; revision?: string; needsRelease?: boolean }
-export type OfferMailReleaseOptions = { releaseBeforeSend: boolean; applySignature: boolean }
+export type OfferMailReleaseOptions = { releaseBeforeSend: boolean; applySignature: boolean; sendUpdated?: boolean }
 export type OfferMailJob = BulkMailJob & { clientId: number; clientName: string; createdBy: string; dismissedAtUtc: string | null; items: OfferMailItem[] }
 export type OfferDocumentRequestField = { fieldConfigurationId: number; label: string; isRequired: boolean; defaultRequired?: boolean }
 export type OfferDocumentRequestSelection = { fieldConfigurationId: number; required: boolean }

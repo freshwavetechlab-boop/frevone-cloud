@@ -31,7 +31,7 @@ export const recruitmentAgenticTasks = [
   { id: 'bulk-candidate-return', title: 'Bulk candidate return', description: 'Return selected rejected applications to the Talent Pool.', route: 'applications', permissions: [] },
   { id: 'bulk-offer-import', title: 'Bulk employee-list upload', description: 'Upload and review employee-list offer records.', route: 'offers-and-pre-onboarding', permissions: ['recruitment.candidate.manage'] },
   { id: 'bulk-offer-update', title: 'Bulk employee-list update', description: 'Review corrections to existing employee-list records.', route: 'offers-and-pre-onboarding', permissions: ['employees.manage'] },
-  { id: 'bulk-offer-release', title: 'Bulk offer-letter release', description: 'Review selected employee-list letters and send through the existing release flow.', route: 'offers-and-pre-onboarding', permissions: ['recruitment.offer.issue'] },
+  { id: 'bulk-offer-release', title: 'Email bulk offer letters', description: 'Review current offer details and email the selected employees.', route: 'offers-and-pre-onboarding', permissions: ['recruitment.offer.issue'] },
   { id: 'profile-batches', title: 'Bulk client profiles', description: 'Create, review, approve or forward a candidate submission batch.', route: 'work-orders-and-sla', permissions: ['recruitment.hiring-case.manage'] },
   { id: 'application', title: 'Create application', description: 'Match an existing candidate with an open position.', route: 'applications', permissions: ['recruitment.candidate.manage'] },
   { id: 'screening', title: 'ATS screening', description: 'Run the current ATS engine and review its result.', route: 'applications', permissions: ['recruitment.candidate.manage'] },
