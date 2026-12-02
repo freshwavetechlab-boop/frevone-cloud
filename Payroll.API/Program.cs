@@ -110,7 +110,7 @@ builder.Services.AddCors(options =>
     options.AddDefaultPolicy(policy =>
     {
         policy
-            .SetIsOriginAllowed(_ => true)
+            .SetIsOriginAllowed(origin => PortalCorsPolicy.IsAllowedOrigin(origin, builder.Configuration, builder.Environment.IsDevelopment()))
             .AllowAnyHeader()
             .AllowAnyMethod()
             .WithExposedHeaders("X-Request-ID")
