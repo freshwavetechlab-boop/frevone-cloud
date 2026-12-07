@@ -1,3 +1,4 @@
+import { talentAcquisitionSettings, talentAcquisitionSettingsPath } from './talentAcquisitionSettings'
 import { appSettingsMenus, leaveAttendanceMenus, securityMenus, settingsMenus, workflowMenus } from '../data/payrollDefaults'
 
 export type NavigationVisibilityNode = { id: string; label: string; children?: NavigationVisibilityNode[] }
@@ -35,6 +36,7 @@ export const navigationVisibilityModules: NavigationVisibilityNode[] = [
   group('module:Settings', 'Settings', [
     ...settingsMenus.filter(item => !payrollSetup.includes(item) && !integrations.includes(item)).map(item => leaf(`/settings/${slug(item)}`, item)),
     group('group:settings:payroll-setup', 'Payroll setup', payrollSetup.map(item => leaf(`/settings/${slug(item)}`, item))),
+    group('group:settings:talent-acquisition', 'Talent Acquisition', talentAcquisitionSettings.map(item => leaf(talentAcquisitionSettingsPath(item.key), item.label))),
     group('group:settings:leave-attendance', 'Leave & attendance', leaveAttendanceMenus.map(item => leaf(`/settings/leave-attendance/${slug(item)}`, item))),
   ]),
   group('module:Employees', 'Employees', [leaf('/employees/master', 'Employee Master'), leaf('/employees/communications', 'Employee Communication'), leaf('/employees/org-structure', 'Org Structure')]),
@@ -42,9 +44,8 @@ export const navigationVisibilityModules: NavigationVisibilityNode[] = [
   group('module:Payroll', 'Payroll', [leaf('/payroll/adjustments', 'Adjustments'), group('group:payroll:pay-run', 'Pay Run', [leaf('/payroll/regular', 'Regular Run'), leaf('/payroll/off-cycle', 'Off-cycle Run')]), leaf('/payroll/tax-profile', 'Employee Tax Profile'), leaf('/payroll/travel-advances', 'Travel Advances'), leaf('/pay-runs/history', 'Pay History')]),
   group('module:TalentAcquisition', 'Talent Acquisition', [
     group('group:recruitment:recruitment-workspaces', 'Talent Acquisition', [
-      leaf('/recruitment/dashboard', 'Overview'), leaf('/recruitment/work-orders-and-sla', 'Work Orders'), leaf('/recruitment/hiring-pipeline', 'Pipeline'),
-      group('group:recruitment:hiring-requests', 'Hiring Requests', [leaf('/recruitment/requisitions', 'Requests'), leaf('/recruitment/requisitions?status=pending', 'Pending for approval'), leaf('/recruitment/open-positions', 'Open positions')]),
-      leaf('/recruitment/job-postings', 'Jobs'),
+      leaf('/recruitment/dashboard', 'Overview'), leaf('/recruitment/work-orders-and-sla', 'Work Orders'), leaf('/recruitment/hiring-pipeline', 'Hiring Pipeline'),
+      group('group:recruitment:hiring-requests', 'Hiring', [leaf('/recruitment/requisitions', 'Hiring Requests'), leaf('/recruitment/requisitions?status=pending', 'Pending for approval'), leaf('/recruitment/open-positions', 'Vacancies'), leaf('/recruitment/job-postings', 'Job Postings')]),
       group('group:recruitment:candidates', 'Candidates', [leaf('/recruitment/applications', 'Applications'), group('group:recruitment:talent-pool', 'Talent Pool', [group('group:recruitment:global-talent-pool', 'Global Talent Pool', [leaf('/recruitment/talent-pool', 'Resume Bank'), leaf('/recruitment/talent-pool?pool=matches', 'ATS Matches'), leaf('/recruitment/talent-pool?pool=selected', 'Selected')]), leaf('/recruitment/talent-pool?pool=client', 'Client candidate profiles')])]),
       group('group:recruitment:interviews-offers', 'Interviews & Offers', [leaf('/recruitment/interview-queue', 'Schedule Interviews'), leaf('/recruitment/interviews', 'Interview Tracker'), group('group:recruitment:mom-negotiation', 'MoM & Negotiation', [leaf('/recruitment/mom-and-negotiation?section=negotiation', 'Negotiation & approvals'), leaf('/recruitment/mom-and-negotiation', 'MoM & stage documents')]), leaf('/recruitment/offers-and-pre-onboarding', 'Offers & Pre-boarding')]),
     ]),

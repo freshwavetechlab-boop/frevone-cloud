@@ -1,3 +1,4 @@
+import RecruitmentDeleteConfirm from './RecruitmentDeleteConfirm'
 import { clientChoice, clientSelectProps } from './ClientOption'
 import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import { apiUtcDate, apiUtcDateTimeInput, localDateTimeToApiUtc } from '../utils/apiDateTime'
@@ -11,7 +12,7 @@ import RecruitmentWorkOrderFields from './RecruitmentWorkOrderFields'
 import RecruitmentBatchCandidateEditor from './RecruitmentBatchCandidateEditor'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { currentRecruitmentHiringCases } from '../services/recruitmentJobVersions'
-import { Alert, Button, Card, Divider, Drawer, Empty, Form, Input, Modal, Popconfirm, Select, Space, Tabs, Tag, Timeline, Tooltip, message } from 'antd'
+import { Alert, Button, Card, Divider, Drawer, Empty, Form, Input, Modal, Select, Space, Tabs, Tag, Timeline, Tooltip, message } from 'antd'
 import { ArrowLeftOutlined, ArrowRightOutlined, ClockCircleOutlined, DeleteOutlined, FileProtectOutlined, HistoryOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useAuthSession } from './AuthGate'
@@ -186,7 +187,7 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
   }
   const removeWorkOrder = async (row: RecruitmentWorkOrder) => {
     const response = await deleteRecruitmentWorkOrder(row.id)
-    if (!response.ok) return
+    if (!response.ok) throw new Error(response.error)
     if (selectedWorkOrder?.id === row.id) setSelectedWorkOrder(null)
     await load()
   }
@@ -247,7 +248,7 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
   }, [cases, requestedHiringCaseId, requestedStageLog, requestedWorkOrderId, workOrders])
   const removeHiringCase = async (row: RecruitmentHiringCase) => {
     const response = await deleteRecruitmentHiringCase(row.id)
-    if (!response.ok) return
+    if (!response.ok) throw new Error(response.error)
     if (selectedCase?.id === row.id) setSelectedCase(null)
     await load()
   }
@@ -439,7 +440,7 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
     {!clientScopeManaged && <Select allowClear value={clientId || undefined} placeholder="All accessible clients" {...clientSelectProps(clients.map(clientChoice))} onChange={value => setClientId(value || 0)} />}
     <Tabs className="work-order-list-tabs" items={[
       { key: 'orders', label: 'Work orders', children: <RecruitmentRecordList<RecruitmentWorkOrder> view={displayMode === 'table' ? 'Table' : 'Cards'} title={row => row.workOrderNumber} subtitle={row => row.subject || row.clientName}
-        actions={row =>  <Space size={4} wrap><Button size="small" onClick={() => void viewWorkOrder(row)}>View</Button><Button size="small" onClick={() => void openEdit(row)}>Edit</Button>{canDelete && <Popconfirm title="Delete this work order?" description="Delete its live cumulative pipeline cases first. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => void removeWorkOrder(row)}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></Popconfirm>}</Space>}
+        actions={row =>  <Space size={4} wrap><Button size="small" onClick={() => void viewWorkOrder(row)}>View</Button><Button size="small" onClick={() => void openEdit(row)}>Edit</Button>{canDelete && <RecruitmentDeleteConfirm kind="work-orders" recordId={row.id} title="Delete this work order?" description="Delete its live cumulative pipeline cases first. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => removeWorkOrder(row)}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm>}</Space>}
         filters={[{ key: 'status', label: 'Status', value: row => row.status }, { key: 'client', label: 'Client', value: row => row.clientName || '' }]}
         quickFilters={[{ key: 'active', label: 'Active', tone: 'green', matches: row => row.status === 'Active' }, { key: 'completed', label: 'Completed', tone: 'purple', matches: row => row.status === 'Completed' }]}
         rows={workOrders}
@@ -454,7 +455,7 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
 
         ]} /> },
       { key: 'progress', label: 'Position-wise hiring progress', children: <RecruitmentRecordList<RecruitmentHiringCase> view={displayMode === 'table' ? 'Table' : 'Cards'} title={row => row.positionName} subtitle={row => row.workOrderNumber}
-        actions={row =>  <Space size={4} wrap><Button size="small" onClick={() => void viewCase(row)}>Open</Button>{canDelete && <Popconfirm title="Delete this hiring journey?" description="Only empty test journeys can be deleted safely." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => void removeHiringCase(row)}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></Popconfirm>}</Space>}
+        actions={row =>  <Space size={4} wrap><Button size="small" onClick={() => void viewCase(row)}>Open</Button>{canDelete && <RecruitmentDeleteConfirm kind="hiring-cases" recordId={row.id} title="Delete this hiring journey?" description="Only empty test journeys can be deleted safely." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => removeHiringCase(row)}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm>}</Space>}
         filters={[{ key: 'status', label: 'Status', value: row => row.status }, { key: 'stage', label: 'Hiring stage', value: row => row.currentStageName || 'Completed' }, { key: 'order', label: 'Work order', value: row => row.workOrderNumber }]}
         quickFilters={[{ key: 'active', label: 'Active', tone: 'green', matches: row => row.status === 'Active' }, { key: 'completed', label: 'Completed', tone: 'purple', matches: row => row.status === 'Completed' }, { key: 'overdue', label: 'Overdue', tone: 'red', matches: row => row.status === 'Active' && Boolean(row.overallDueAtUtc && new Date(row.overallDueAtUtc).getTime() < clockNow) }]}
         rows={currentCases}
@@ -504,7 +505,7 @@ export default function RecruitmentWorkOrderWorkspace({ initialClientId = 0, cli
       </>}
     </Drawer>
 
-    <Drawer rootClassName="hiring-journey-drawer" width="min(1180px, 96vw)" title={selectedCase ? `${selectedCase.positionName} · ${selectedCase.workOrderNumber}` : 'Hiring journey'} open={!!selectedCase} onClose={() => { setSelectedCase(null); setStageLogOpen(false); setProcessDocuments([]); setProfileBatches([]); setCandidateApplications([]); setSelectedApplicationIds([]); setCaseActionError(''); setCaseActionDialog(null); setCaseDialogError(''); agenticJourney.cancel(); profileBatchTask.cancel() }} extra={selectedCase && <Space wrap><Button data-testid="hiring-case-time-log" icon={<HistoryOutlined />} onClick={() => setStageLogOpen(true)}>Stage time log</Button>{(selectedCase.status === 'Active' || canDelete) && <>{activeStage?.isPaused ? <Button data-testid="hiring-case-resume" loading={caseActionBusy} icon={<PlayCircleOutlined />} onClick={() => void resume()}>Resume SLA</Button> : <Tooltip title={pauseBlockedReason}><span><Button data-testid="hiring-case-pause" loading={caseActionBusy} disabled={Boolean(pauseBlockedReason)} icon={<PauseCircleOutlined />} onClick={pause}>Pause SLA</Button></span></Tooltip>}<Tooltip title={moveBlockedReason}><span><Button data-testid="hiring-case-move" type="primary" loading={caseActionBusy} disabled={Boolean(moveBlockedReason)} onClick={advance}>{selectedCase.advanceStatus === 'Pending Approval' ? 'Approval pending' : activeStage?.isTerminal ? 'Complete journey' : <><ArrowLeftOutlined /> Move <ArrowRightOutlined /></>}</Button></span></Tooltip></>}{canDelete && <Popconfirm title="Delete this hiring case?" description="Its SLA history and generated process records will be removed. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => void removeHiringCase(selectedCase)}><Button danger icon={<DeleteOutlined />}>Delete</Button></Popconfirm>}</Space>}>
+    <Drawer rootClassName="hiring-journey-drawer" width="min(1180px, 96vw)" title={selectedCase ? `${selectedCase.positionName} · ${selectedCase.workOrderNumber}` : 'Hiring journey'} open={!!selectedCase} onClose={() => { setSelectedCase(null); setStageLogOpen(false); setProcessDocuments([]); setProfileBatches([]); setCandidateApplications([]); setSelectedApplicationIds([]); setCaseActionError(''); setCaseActionDialog(null); setCaseDialogError(''); agenticJourney.cancel(); profileBatchTask.cancel() }} extra={selectedCase && <Space wrap><Button data-testid="hiring-case-time-log" icon={<HistoryOutlined />} onClick={() => setStageLogOpen(true)}>Stage time log</Button>{(selectedCase.status === 'Active' || canDelete) && <>{activeStage?.isPaused ? <Button data-testid="hiring-case-resume" loading={caseActionBusy} icon={<PlayCircleOutlined />} onClick={() => void resume()}>Resume SLA</Button> : <Tooltip title={pauseBlockedReason}><span><Button data-testid="hiring-case-pause" loading={caseActionBusy} disabled={Boolean(pauseBlockedReason)} icon={<PauseCircleOutlined />} onClick={pause}>Pause SLA</Button></span></Tooltip>}<Tooltip title={moveBlockedReason}><span><Button data-testid="hiring-case-move" type="primary" loading={caseActionBusy} disabled={Boolean(moveBlockedReason)} onClick={advance}>{selectedCase.advanceStatus === 'Pending Approval' ? 'Approval pending' : activeStage?.isTerminal ? 'Complete journey' : <><ArrowLeftOutlined /> Move <ArrowRightOutlined /></>}</Button></span></Tooltip></>}{canDelete && <RecruitmentDeleteConfirm kind="hiring-cases" recordId={selectedCase.id} title="Delete this hiring case?" description="Its SLA history and generated process records will be removed. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => removeHiringCase(selectedCase)}><Button danger icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm>}</Space>}>
       {selectedCase && <><div className="case-hero"><div><span>{selectedCase.pipelineName}</span><h2>{selectedCase.currentStageName || 'Pipeline complete'}</h2><p>SLA anchored at {dateTimeText(selectedCase.slaAnchorAtUtc)} · overall due {dateTimeText(selectedCase.overallDueAtUtc)}</p></div><Tag color={statusColor(selectedCase.status)}>{selectedCase.status}</Tag></div>
         {caseActionError && <Alert data-testid="hiring-case-action-error" showIcon closable type="error" message="Action could not be completed" description={caseActionError} onClose={() => setCaseActionError('')} />}
         {moveBlockedReason && selectedCase.advanceStatus !== 'Pending Approval' && <Alert data-testid="hiring-case-action-guidance" showIcon type="warning" message="Next action needed" description={moveBlockedReason} />}

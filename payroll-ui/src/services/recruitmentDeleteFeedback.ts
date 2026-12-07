@@ -8,7 +8,7 @@ type DependencyRoute = {
 const dependencyRoutes: DependencyRoute[] = [
   {
     matches: [/open position/i, /position\/posting record/i],
-    action: { label: 'Open positions', href: '/recruitment/open-positions' },
+    action: { label: 'Vacancies', href: '/recruitment/open-positions' },
   },
   {
     matches: [/job[- ]description/i, /ATS scoring evidence/i],

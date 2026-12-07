@@ -126,6 +126,15 @@ ORDER BY r.UpdatedAt DESC LIMIT 500";
         return null;
     }
 
+    public async Task<RecruitmentRequisitionEditImpact?> GetEditImpactAsync(long id, AuthUser user)
+    {
+        var row = await GetAsync(id, user);
+        if (row is null || !RecruitmentPermissions.CanEditRequisition(user, row)) return null;
+        await using var db = Db();
+        await db.OpenAsync();
+        return await RecruitmentRequisitionEditPolicy.GetImpactAsync(db, id);
+    }
+
     public async Task<(RecruitmentRequisition? Row, string Error)> SaveDraftAsync(SaveRecruitmentRequisition request, AuthUser user)
     {
         var textErrors = RecruitmentRequisitionTextLimits.Validate(request);
@@ -144,8 +153,8 @@ ORDER BY r.UpdatedAt DESC LIMIT 500";
             if (existing is null || !RecruitmentPermissions.CanEditRequisition(user, existing)
                 || !await RecruitmentAccessScope.CanAccessLocationAsync(db, user, existing.ClientId, existing.JobLocation))
                 return (null, "The hiring request is outside your edit permissions or client/location scope.");
-            var canEditApproved = existing.Status == "Approved" && user.Permissions.Contains("settings.manage", StringComparer.OrdinalIgnoreCase);
-            if (existing.Status is not ("Draft" or "Sent Back") && !canEditApproved) return (null, "Only draft or sent back requisitions can be edited. Administrators can also edit approved requests.");
+            var canEditApproved = existing.Status == "Approved";
+            if (existing.Status is not ("Draft" or "Sent Back") && !canEditApproved) return (null, "Only draft, sent back, or approved requests can be edited. Approved requests require the creator or a settings administrator.");
             if (request.ClientId is > 0 && request.ClientId.Value != existing.ClientId)
                 return (null, "A requisition's client cannot be changed after creation.");
             if (request.RequestedByEmployeeId is > 0 && request.RequestedByEmployeeId.Value != existing.RequestedByEmployeeId)
@@ -180,8 +189,8 @@ FROM recruitment_open_positions WHERE RequisitionId=@Id", new { request.Id });
             return (null, "Select the user who must approve this hiring budget.");
         if (request.BudgetAvailable && request.BudgetApproverUserId is > 0)
         {
-            var validApprover = await db.ExecuteScalarAsync<bool>("SELECT COUNT(*)>0 FROM authusers WHERE Id=@Id AND IsActive=TRUE AND (ClientId=@ClientId OR ClientId IS NULL)", new { Id = request.BudgetApproverUserId, ClientId = clientId });
-            if (!validApprover) return (null, "Select an active budget approver from this client or central administration.");
+            var validApprover = await db.ExecuteScalarAsync<bool>("SELECT COUNT(*)>0 FROM authusers u WHERE u.Id=@Id AND " + BudgetApproverClientPredicate, new { Id = request.BudgetApproverUserId, ClientId = clientId });
+            if (!validApprover) return (null, "Select an active budget approver assigned to this client.");
         }
         if (!await RecruitmentAccessScope.CanAccessLocationAsync(db, user, clientId, request.JobLocation)) return (null, "The selected job location is outside your recruitment visibility scope.");
         var enabled = canManage || await IsRequesterAllowedAsync(user);
@@ -256,7 +265,19 @@ WHERE ClientId=@ClientId AND Status IN ('Draft','Active') ORDER BY ReceivedAtUtc
         }
         await using var transaction = await db.BeginTransactionAsync();
         if (existing is not null)
-            await db.ExecuteScalarAsync<long>("SELECT Id FROM recruitment_requisitions WHERE Id=@Id FOR UPDATE", new { existing.Id }, transaction);
+        {
+            var locked = await db.QuerySingleAsync<RecruitmentRequisition>("SELECT * FROM recruitment_requisitions WHERE Id=@Id FOR UPDATE", new { existing.Id }, transaction);
+            if (locked.Status != existing.Status || locked.UpdatedAt != existing.UpdatedAt
+                || !RecruitmentPermissions.CanEditRequisition(user, locked))
+                return (null, "This hiring request changed while saving. Reopen it and review the latest details.");
+            await db.QueryAsync<long>("SELECT Id FROM recruitment_open_positions WHERE RequisitionId=@Id FOR UPDATE", new { existing.Id }, transaction);
+            var consumed = await db.ExecuteScalarAsync<int?>("SELECT FilledPositions+CancelledPositions+OnHoldPositions FROM recruitment_open_positions WHERE RequisitionId=@Id", new { existing.Id }, transaction);
+            if (consumed.HasValue && request.NumberOfOpenings < consumed.Value)
+                return (null, $"Openings cannot be less than {consumed.Value}; that many positions are already filled, cancelled, or on hold.");
+            var impact = await RecruitmentRequisitionEditPolicy.GetImpactAsync(db, existing.Id, transaction);
+            var confirmationError = RecruitmentRequisitionEditPolicy.ValidateConfirmation(impact, request.ConfirmPublishedChanges);
+            if (confirmationError.Length > 0) return (null, confirmationError);
+        }
         if (reviewedWorkOrder is not null)
         {
             if (reviewedWorkOrder.WorkOrderNumber.Length == 0)
@@ -484,6 +505,14 @@ PositionName=@PositionName,NumberOfPositions=@NumberOfPositions,Location=@Locati
     {
         await using var db = Db();
         await db.OpenAsync();
+        var draft = await db.QuerySingleOrDefaultAsync<RecruitmentRequisition>(
+            "SELECT * FROM recruitment_requisitions WHERE Id=@Id AND RequestedByUserId=@UserId AND Status='Draft'", new { Id = id, UserId = user.Id });
+        if (draft is null || !SelectedClientAccess.Allows(user, draft.ClientId)
+            || !await RecruitmentAccessScope.CanAccessLocationAsync(db, user, draft.ClientId, draft.JobLocation))
+            return (false, "Only your own draft requisitions in your permitted scope can be deleted.");
+        var review = await RecruitmentDeletionReview.ReadDependenciesAsync("requisitions", id, draft.ClientId,
+            sql => db.ExecuteScalarAsync<int>(sql, new { Id = id }));
+        if (!review.CanDelete) return (false, review.Error);
         var affected = await db.ExecuteAsync("DELETE FROM recruitment_requisitions WHERE Id=@Id AND RequestedByUserId=@UserId AND Status='Draft'", new { Id = id, UserId = user.Id });
         if (affected == 0) return (false, "Only your own draft requisitions can be deleted.");
         await AuditAsync(db, id, "Delete Draft", user.Id, new { id });
@@ -1220,13 +1249,21 @@ WHERE Id=@Id AND BudgetApprovalWorkflowInstanceId=@InstanceId AND BudgetApproval
             new { Id = requisitionId, InstanceId = workflowInstanceId, Status = status });
     }
 
+    // Selected-client accounts belong only to their explicit assignments; an unlinked
+    // central account must never appear merely because its ClientId is NULL.
+    private const string BudgetApproverClientPredicate = @"u.IsActive=TRUE AND (
+        (COALESCE(u.ClientAccessMode,'Legacy')='Selected' AND EXISTS (
+            SELECT 1 FROM authuser_clients uc WHERE uc.UserId=u.Id AND uc.ClientId=@ClientId))
+        OR (COALESCE(u.ClientAccessMode,'Legacy')<>'Selected' AND u.ClientId=@ClientId))";
+
     public async Task<IEnumerable<WorkflowApprover>> GetBudgetApproversAsync(int clientId, AuthUser user)
     {
-        var scope = user.ClientId ?? clientId;
-        if (scope <= 0) return [];
+        if (!RecruitmentPermissions.CanCreateRequisitions(user) || !SelectedClientAccess.Allows(user, clientId)
+            || user.ClientId is > 0 && user.ClientId != clientId)
+            throw new UnauthorizedAccessException("The client is outside your hiring request scope.");
         await using var db = Db(); await db.OpenAsync();
-        return await db.QueryAsync<WorkflowApprover>(@"SELECT Id,DisplayName,Email FROM authusers
-WHERE IsActive=TRUE AND (ClientId=@ClientId OR ClientId IS NULL) ORDER BY DisplayName,Id", new { ClientId = scope });
+        return await db.QueryAsync<WorkflowApprover>("SELECT u.Id,u.DisplayName,u.Email FROM authusers u WHERE "
+            + BudgetApproverClientPredicate + " ORDER BY u.DisplayName,u.Id", new { ClientId = clientId });
     }
 
     private static object Payload(SaveRecruitmentRequisition request, AuthUser user, RequesterRow employee, int clientId, string number, long id, DateTime requestDate) => new

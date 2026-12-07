@@ -440,12 +440,12 @@ WHERE PipelineStageId=@PipelineStageId AND TriggerEvent=@TriggerEvent AND IsActi
                 }) > 0;
                 if (candidateLinkRequired && openSession is null)
                     throw new InvalidOperationException("Generate the current candidate action link before sending this notification.");
-                var configuredPortalBaseUrl = await db.ExecuteScalarAsync<string?>(@"SELECT PublicPortalBaseUrl
-FROM recruitment_settings WHERE ClientId=@ClientId AND RecruitmentEnabled=TRUE AND EnableCandidatePortal=TRUE AND IsActive=TRUE LIMIT 1",
+                var portalEnabled = await db.ExecuteScalarAsync<bool>(@"SELECT EXISTS(SELECT 1
+FROM recruitment_settings WHERE ClientId=@ClientId AND RecruitmentEnabled=TRUE AND EnableCandidatePortal=TRUE AND IsActive=TRUE)",
                     new { context.ClientId });
-                var portalBaseUrl = publicPortalUrls.ResolveBaseUrl(configuredPortalBaseUrl);
+                var portalBaseUrl = portalEnabled ? await publicPortalUrls.ResolveClientBaseUrlAsync(context.ClientId, db) : "";
                 if (openSession is not null && portalBaseUrl.Length == 0)
-                    throw new InvalidOperationException("Configure and enable the public candidate portal URL before sending a candidate action notification.");
+                    throw new InvalidOperationException("Configure the client's subdomain and enable candidate portal links before sending a candidate action notification.");
                 var candidateActionUrl = openSession is null || string.IsNullOrWhiteSpace(openSession.ActionToken) || portalBaseUrl.Length == 0
                     ? ""
                     : $"{portalBaseUrl}/candidate-action/{Uri.EscapeDataString(openSession.ActionToken)}";

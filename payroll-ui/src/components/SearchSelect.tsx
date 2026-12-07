@@ -5,11 +5,12 @@ import { clientSelectProps, type ClientChoice } from './ClientOption'
 export type SearchOption = ClientChoice
 export type SearchSelectAddAction = { label: string; onClick: () => void; disabled?: boolean; disabledReason?: string; testId?: string }
 
-export default function SearchSelect({ value, options, onChange, placeholder = 'Select', disabled = false, allowClear = false, addAction, testId }: { value?: string | number; options: SearchOption[]; onChange?: (value: string) => void; placeholder?: string; disabled?: boolean; allowClear?: boolean; addAction?: SearchSelectAddAction; testId?: string }) {
+export default function SearchSelect({ id, value, options, onChange, placeholder = 'Select', disabled = false, allowClear = false, addAction, testId }: { id?: string; value?: string | number; options: SearchOption[]; onChange?: (value: string) => void; placeholder?: string; disabled?: boolean; allowClear?: boolean; addAction?: SearchSelectAddAction; testId?: string }) {
   const normalizedOptions = options.map(item => ({ ...item, value: String(item.value) }))
   const selectedValue = resolveSelectedValue(value, normalizedOptions)
   const clientOptions = normalizedOptions.some(item => item.kind === 'client' || item.code || item.logoDataUrl)
   return <Select<string>
+    id={id}
     className="app-search-select"
     popupClassName="app-search-select-dropdown"
     allowClear={allowClear}

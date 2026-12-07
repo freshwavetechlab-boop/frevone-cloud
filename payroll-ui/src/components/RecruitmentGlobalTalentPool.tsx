@@ -1,3 +1,4 @@
+import RecruitmentDeleteConfirm from './RecruitmentDeleteConfirm'
 import RecruitmentEligibilityBadge from './RecruitmentEligibilityBadge'
 import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import { PageHeaderPortal } from './layout/AppPageHeader'
@@ -5,14 +6,14 @@ import RecruitmentRecordList from './RecruitmentRecordList'
 import { useRecruitmentView, useRecruitmentPreference } from '../hooks/useRecruitmentPreferences'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Card, Descriptions, Drawer, Empty, Modal, Select, Space, Spin, Tabs, Tag, Typography } from 'antd'
-import { CheckCircleOutlined, EyeOutlined, FileSearchOutlined, FolderOpenOutlined, RocketOutlined, ThunderboltOutlined, UserSwitchOutlined } from '@ant-design/icons'
+import { DeleteOutlined, CheckCircleOutlined, EyeOutlined, FileSearchOutlined, FolderOpenOutlined, RocketOutlined, ThunderboltOutlined, UserSwitchOutlined } from '@ant-design/icons'
 import { type Column } from './DataTable'
 import RecruitmentResumeIntake, { type RecruitmentResumeIntakeMode } from './RecruitmentResumeIntake'
 import { downloadAttachmentBlob } from '../services/attachmentService'
 import { toast } from './ToastProvider'
 import { getRecruitmentOpenPositions } from '../services/recruitmentService'
 import {
-  directSelectTalentPoolCandidate, getCandidate, getGlobalTalentPoolCandidates, getTalentPoolMatches,
+  deleteApplication, deleteCandidate, directSelectTalentPoolCandidate, getCandidate, getGlobalTalentPoolCandidates, getTalentPoolMatches,
   promoteTalentPoolMatch, runTalentPoolMatch, setTalentPoolMatchSelection,
 } from '../services/recruitmentTalentService'
 import type {
@@ -274,6 +275,11 @@ export default function RecruitmentGlobalTalentPool({ onViewCandidate, onChanged
     emptyText={positionId || tab === 'selected' ? 'No candidates in this bucket.' : 'Select an approved job role to view ATS matches.'}
     actions={row => <Space wrap>
       <Button size="small" onClick={() => void onViewCandidate(row.candidateId)}>View profile</Button>
+      {session?.user.permissions.includes('settings.manage') && <RecruitmentDeleteConfirm kind="applications" recordId={row.id} reference={row.candidateName} title="Delete this matched application?" onConfirm={async () => {
+        const response = await deleteApplication(row.id)
+        if (!response.ok) throw new Error(response.error)
+        await loadMatches(); await onChanged?.()
+      }}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm>}
       {row.currentStatus === 'Selected'
         ? <Button size="small" onClick={() => void toggleSelection(row, false)}>Remove</Button>
         : <Button size="small" type="primary" onClick={() => void toggleSelection(row, true)}>Select</Button>}
@@ -319,6 +325,7 @@ export default function RecruitmentGlobalTalentPool({ onViewCandidate, onChanged
         actions={row => <Space wrap>
           <Button data-testid={`talent-pool-review-${row.id}`} size="small" type="primary" icon={<EyeOutlined />} onClick={() => void openResumeAction(row)}>Preview & action</Button>
           <Button size="small" onClick={() => void onViewCandidate(row.id)}>360° profile</Button>
+          {session?.user.permissions.includes('settings.manage') && <RecruitmentDeleteConfirm kind="candidates" recordId={row.id} reference={row.candidateName} title="Delete this candidate?" onConfirm={async () => { const response = await deleteCandidate(row.id); if (!response.ok) throw new Error(response.error); await loadResumes(); await onChanged?.() }}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm>}
         </Space>}
         columns={[
           { key: 'candidateCode', label: 'Candidate', render: row => <div className="resume-result-person"><b>{row.candidateName}</b><span>{row.candidateCode} · {row.email || row.phone}</span></div>, value: row => row.candidateName },

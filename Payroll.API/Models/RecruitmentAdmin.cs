@@ -2,6 +2,7 @@ namespace Payroll.API.Models;
 
 public class RecruitmentAdminSetup
 {
+    public string PublicPortalBaseUrl { get; set; } = "";
     public IEnumerable<RecruitmentSetting> Settings { get; set; } = [];
     public IEnumerable<RecruitmentMasterValue> Masters { get; set; } = [];
     public IEnumerable<RecruitmentPartner> Consultants { get; set; } = [];

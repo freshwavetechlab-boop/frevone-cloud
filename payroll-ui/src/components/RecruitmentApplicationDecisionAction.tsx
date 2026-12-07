@@ -1,3 +1,4 @@
+import RecruitmentManualAtsApprovalButton from './RecruitmentManualAtsApprovalButton'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Input, Modal, Select } from 'antd'
 import { BranchesOutlined } from '@ant-design/icons'
@@ -20,6 +21,7 @@ export default function RecruitmentApplicationDecisionAction({ application, enab
   if (!enabled || application.joinedEmployeeId || /^(Rejected|Withdrawn|Joined)$/.test(application.currentStage) || application.currentStage.startsWith('Offer')) return null
   const option = options.find(row => row.value === selected)
   return <>
+    {application.atsScore == null && <RecruitmentManualAtsApprovalButton applicationId={application.id} approved={application.manualAtsApproved} onChanged={onSaved} />}
     <Button size="small" icon={<BranchesOutlined />} onClick={() => setOpen(true)}>Review decision</Button>
     <Modal open={open} title={`${application.candidateName} · Application decision`} onCancel={() => { if (!busy) setOpen(false) }} confirmLoading={busy} okText="Save reviewed decision" okButtonProps={{ disabled: !option || busy || Boolean(option.requiresReason && !reason.trim()) }} onOk={async () => {
       if (!option || busy || option.requiresReason && !reason.trim()) return

@@ -64,3 +64,16 @@ test('internal-stage link is omitted and MoM navigation reuses signing workspace
   assert.match(editor, /recordingDecision \|\|/)
   assert.match(editor, /interview.result === 'Pending' \? 'Selected' : interview.result/)
 })
+
+
+test('manual ATS approval allows scheduling without a score but preserves stage and duplicate checks', () => {
+  const manual = { ...ready, atsScore: null, eligibilityStatus: 'NeedsReview', manualAtsApproved: true }
+  assert.equal(hasInterviewEligibility(manual), true)
+  assert.equal(interviewReady(manual, []), true)
+  assert.equal(interviewReady({ ...manual, isInterviewReady: false }, []), false)
+  assert.equal(interviewReady(manual, [{ applicationId: 77, status: 'Scheduled' }]), false)
+  assert.equal(hasInterviewEligibility({ ...manual, manualAtsApproved: false }), false)
+  assert.equal(hasInterviewEligibility({ ...manual, atsScore: 99 }), false)
+  assert.equal(hasInterviewEligibility({ ...manual, eligibilityStatus: 'Eligible', atsScore: 40 }), false)
+  assert.equal(eligibilityContext.exports.recruitmentEligibility(manual).label, 'Manually approved - ATS unavailable')
+})

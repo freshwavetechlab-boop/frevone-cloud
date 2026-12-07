@@ -98,8 +98,9 @@
 .pipeline-table-actions .ant-select { flex: 1 1 125px; min-width: 125px!important; max-width: 170px; }
 .pipeline-card { min-width: 0; height: max-content; margin: 0; overflow: hidden; border: 1px solid #e2e5ee; border-radius: 13px; box-shadow: 0 5px 15px rgba(33,42,72,.055); }
 .pipeline-card .ant-card-body { min-width: 0; padding: 13px; }
-.pipeline-card-name { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 8px; }
-.pipeline-card-name.has-selection { grid-template-columns: auto minmax(0,1fr) auto; }
+.pipeline-card-name { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: 8px; }
+.pipeline-card-name.has-selection { grid-template-columns: auto minmax(0,1fr); }
+.pipeline-card-name > .recruitment-eligibility { grid-column: 1 / -1; justify-self: start; }
 .pipeline-card-name strong { min-width: 0; overflow-wrap: anywhere; color: #202b43; line-height: 1.35; }
 .pipeline-recovery-toolbar { position: sticky; z-index: 2; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px -2px 0; padding: 9px 10px; border: 1px solid #f1d0cd; border-radius: 10px; background: #fff7f6; box-shadow: 0 5px 12px rgba(180,35,24,.06); }
 .pipeline-recovery-toolbar .ant-btn { color: #8f1e18; border-color: #e9aaa5; background: #fff; }

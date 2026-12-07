@@ -359,7 +359,7 @@ async function jd(ctx: InlineWorkflowContext, approval = false, configuration?: 
     draft = cloneDescription(draft)
   }
   let file: File | null = null
-  if (!configuration && await ctx.ask<string>({ kind: 'choice', title: 'Would you like to prefill the JD from a document?', choices: yesNo, initialValue: 'yes' }) === 'yes') {
+  if (!configuration && await ctx.ask<string>({ kind: 'choice', title: 'Would you like optional ATS suggestions from a document?', choices: yesNo, initialValue: 'no' }) === 'yes') {
     file = await ctx.ask<File>({ kind: 'file', title: 'Upload the JD document.', accept: '.pdf,.docx,.txt', maxBytes: 10 * 1024 * 1024 })
     const parsed = await inlineRequest(ctx, 'Parsing the JD using the existing parser…', () => parseRecruitmentRequestDocument(file!, ctx.clientId), true)
     if (parsed) {
@@ -369,8 +369,8 @@ async function jd(ctx: InlineWorkflowContext, approval = false, configuration?: 
       draft = mergeDescriptionSuggestions(draft, suggestions.values); ctx.say(`${suggestions.fields.length} JD fields prefilled. ${parsed.warnings.join(' ')}`)
     }
   }
-  const fields: Field[] = [{ key: 'title', label: 'What is the JD title?', required: true, maxLength: jdTextLimits.title.limit }, { key: 'summary', label: 'What is the candidate-facing role summary?', required: true, maxLength: jdTextLimits.summary.limit }, { key: 'rolePurpose', label: 'What is the purpose of this role?', maxLength: jdTextLimits.rolePurpose.limit }]
-  for (const field of fields) if (!draft[field.key as 'title' | 'summary' | 'rolePurpose']) await askField(ctx, draft as unknown as Record<string, unknown>, field)
+  const fields: Field[] = [{ key: 'title', label: 'What is the role title?', required: true, maxLength: jdTextLimits.title.limit }, { key: 'summary', label: 'What is the candidate-facing role summary?', maxLength: jdTextLimits.summary.limit }, { key: 'rolePurpose', label: 'What is the purpose of this role?', maxLength: jdTextLimits.rolePurpose.limit }]
+  for (const field of fields) if (field.required && !draft[field.key as 'title' | 'summary' | 'rolePurpose']) await askField(ctx, draft as unknown as Record<string, unknown>, field)
   const collections = ['responsibilities', 'skills', 'qualifications', 'certifications', 'languages', 'benefits'] as const
   const editCollection = async (key: (typeof collections)[number]) => {
     const labelKey = { responsibilities: 'responsibilityText', skills: 'skillName', qualifications: 'qualificationName', certifications: 'certificationName', languages: 'languageName', benefits: 'benefitName' }[key]
@@ -404,7 +404,6 @@ async function jd(ctx: InlineWorkflowContext, approval = false, configuration?: 
       again = await ctx.ask<string>({ kind: 'choice', title: `Edit another ${key} row?`, choices: yesNo, initialValue: 'no' }) === 'yes'
     }
   }
-  if (!draft.responsibilities.some(row => row.responsibilityText.trim())) await editCollection('responsibilities')
   if (!draft.skills.length) await editCollection('skills')
   for (;;) {
     const readableRows = [

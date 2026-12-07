@@ -15,8 +15,13 @@ public static class RecruitmentEligibility
     public static bool CanEnterPipeline(string eligibilityStatus, decimal? score, decimal cutoff = 60) =>
         eligibilityStatus == "Eligible" && score.HasValue && score >= (cutoff > 0 ? cutoff : 60);
 
+    public static bool CanProceed(RecruitmentCandidateApplication application) =>
+        (application.ManualAtsApproved && !application.AtsScore.HasValue)
+        || CanEnterPipeline(application.EligibilityStatus, application.AtsScore, application.AtsShortlistThreshold);
+
     public static string InterviewSchedulingBlockReason(RecruitmentCandidateApplication application)
     {
+        if (application.ManualAtsApproved && !application.AtsScore.HasValue) return "";
         if (application.EligibilityStatus != "Eligible")
             return "Interview scheduling requires verified eligibility. " + (application.EligibilityReasons.Count > 0
                 ? string.Join(" ", application.EligibilityReasons) : "Review the JD requirements and candidate evidence first.");

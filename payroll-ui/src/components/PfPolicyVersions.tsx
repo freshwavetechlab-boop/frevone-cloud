@@ -1,7 +1,8 @@
+import ViewMenu from './ViewMenu'
 import { clientChoice, clientSelectProps } from './ClientOption'
 import { useEffect, useState } from 'react'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Alert, Button, Checkbox, Col, Descriptions, Divider, Drawer, Form, Input, InputNumber, Row, Segmented, Select, Space, Tag } from 'antd'
+import { Alert, Button, Checkbox, Col, Descriptions, Divider, Drawer, Form, Input, InputNumber, Row, Select, Space, Tag } from 'antd'
 import { useSearchParams } from 'react-router-dom'
 import type { Client, Component, Structure } from '../types/payroll'
 import { getPfPolicyVersions, publishPfPolicyVersion, savePfPolicyVersion, type PfContributionRule, type PfPolicyInput, type PfPolicyVersion } from '../services/pfPolicyService'
@@ -115,7 +116,7 @@ export default function PfPolicyVersions({ clients, components, templates, onMes
     <PageHeaderPortal slot="statutory-settings-client-controls">
       {fixedClientId ? showFixedClientChip && <span className="scoped-client-chip">{client?.name || `Client #${fixedClientId}`}</span> : <Select aria-label="PF policy client" value={clientId || undefined} disabled={saving} placeholder="Select client" style={{ width: 240, maxWidth: '100%' }} {...clientSelectProps(permittedClients.map(clientChoice))} onChange={setPreferredClientId} />}
     </PageHeaderPortal>
-    <PageHeaderPortal slot="statutory-settings-view-controls"><Segmented aria-label="PF history view" options={['Table', 'Cards']} value={view} onChange={value => setView(value as 'Table' | 'Cards')} /></PageHeaderPortal>
+    <PageHeaderPortal slot="statutory-settings-view-controls"><ViewMenu aria-label="PF history view" options={['Table', 'Cards']} value={view} onChange={value => setView(value as 'Table' | 'Cards')} /></PageHeaderPortal>
     <PageHeaderPortal slot="statutory-settings-page-controls"><Space wrap><Button icon={<ReloadOutlined />} disabled={loading || saving || !clientId} onClick={() => setReload(value => value + 1)}>Refresh</Button>{canManage && <Button type="primary" icon={<PlusOutlined />} disabled={!clientId || loading || !!loadError || loadedClientId !== clientId} onClick={() => beginVersion()}>New PF version</Button>}</Space></PageHeaderPortal>
     {loadError && <Alert type="error" showIcon message={loadError} action={<Button size="small" onClick={() => setReload(value => value + 1)}>Retry</Button>} />}
     {!clientId && <Alert type="info" showIcon message="Select a client to view PF policy versions." />}

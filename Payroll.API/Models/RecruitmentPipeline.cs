@@ -646,6 +646,8 @@ public class RecruitmentPipelineBoardCard
     public string CandidateEmail { get; set; } = "";
     public string RejectedFromStageName { get; set; } = "";
     public DateTime? RejectedAtUtc { get; set; }
+    public bool ManualAtsApproved { get; set; }
+    public string ManualAtsApprovalReason { get; set; } = "";
     public decimal? AtsScore { get; set; }
     public decimal AtsShortlistThreshold { get; set; } = 60;
     public string EligibilityStatus { get; set; } = "";

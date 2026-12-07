@@ -74,9 +74,13 @@ public partial class RecruitmentAdminRepository(IConfiguration configuration)
     public async Task<RecruitmentSetting> SaveSettingAsync(RecruitmentSetting row, int userId)
     {
         await using var db = Connection(); await db.OpenAsync(); await EnsureTablesAsync(db);
-        row.PublicPortalBaseUrl = NormalizePublicPortalBaseUrl(row.PublicPortalBaseUrl);
-        if (row.EnableCandidatePortal && row.PublicPortalBaseUrl.Length == 0)
-            throw new InvalidOperationException("Public candidate portal base URL is required when the candidate portal is enabled.");
+        // Ignore incoming/legacy arbitrary URLs; only a managed client subdomain is supported.
+        var subdomain = await db.ExecuteScalarAsync<string?>("SELECT Subdomain FROM clients WHERE Id=@Id AND IsActive=TRUE LIMIT 1", new { Id = row.ClientId });
+        var generatedBaseUrl = Payroll.API.Services.PublicPortalUrlResolver.BuildClientBaseUrl(subdomain, configuration["TenantDomains:RootDomain"]);
+        if (row.EnableCandidatePortal && generatedBaseUrl.Length == 0)
+            throw new InvalidOperationException("Configure this client's subdomain in Settings > Clients before enabling candidate portal links.");
+        // The address is derived, never saved as an environment-specific override.
+        row.PublicPortalBaseUrl = "";
         var id = await db.ExecuteScalarAsync<int>(@"INSERT INTO recruitment_settings (Id,ClientId,RecruitmentEnabled,AllowEmployeeRfrCreation,AllowReplacementHiring,AllowMultipleHiringManagers,AllowMultipleRecruiters,AutoGeneratePositionCode,AutoGenerateRfrNumber,EnableVendorHiring,EnableConsultantHiring,EnableInternalHiring,EnableReferralHiring,EnableCampusHiring,EnableWalkInHiring,EnableOfferApproval,EnablePreOfferProcess,EnableBackgroundVerification,EnableDocumentVerification,EnableCandidatePortal,PublicPortalBaseUrl,EnableVendorPortal,EnableJobPortalIntegration,EnableTalentPool,EnableResumeParsing,EnableAtsScoring,RequireResumeForApplication,AllowManualScoreOverride,AllowDuplicateCandidate,AutoCreateApplicationFromReferral,DefaultAtsScoringProfileId,CandidateRetentionMonths,IsActive)
 VALUES (@Id,@ClientId,@RecruitmentEnabled,@AllowEmployeeRfrCreation,@AllowReplacementHiring,@AllowMultipleHiringManagers,@AllowMultipleRecruiters,@AutoGeneratePositionCode,@AutoGenerateRfrNumber,@EnableVendorHiring,@EnableConsultantHiring,@EnableInternalHiring,@EnableReferralHiring,@EnableCampusHiring,@EnableWalkInHiring,@EnableOfferApproval,@EnablePreOfferProcess,@EnableBackgroundVerification,@EnableDocumentVerification,@EnableCandidatePortal,@PublicPortalBaseUrl,@EnableVendorPortal,@EnableJobPortalIntegration,@EnableTalentPool,@EnableResumeParsing,@EnableAtsScoring,@RequireResumeForApplication,@AllowManualScoreOverride,@AllowDuplicateCandidate,@AutoCreateApplicationFromReferral,@DefaultAtsScoringProfileId,@CandidateRetentionMonths,@IsActive)
 ON DUPLICATE KEY UPDATE Id=LAST_INSERT_ID(Id),RecruitmentEnabled=VALUES(RecruitmentEnabled),AllowEmployeeRfrCreation=VALUES(AllowEmployeeRfrCreation),AllowReplacementHiring=VALUES(AllowReplacementHiring),AllowMultipleHiringManagers=VALUES(AllowMultipleHiringManagers),AllowMultipleRecruiters=VALUES(AllowMultipleRecruiters),AutoGeneratePositionCode=VALUES(AutoGeneratePositionCode),AutoGenerateRfrNumber=VALUES(AutoGenerateRfrNumber),EnableVendorHiring=VALUES(EnableVendorHiring),EnableConsultantHiring=VALUES(EnableConsultantHiring),EnableInternalHiring=VALUES(EnableInternalHiring),EnableReferralHiring=VALUES(EnableReferralHiring),EnableCampusHiring=VALUES(EnableCampusHiring),EnableWalkInHiring=VALUES(EnableWalkInHiring),EnableOfferApproval=VALUES(EnableOfferApproval),EnablePreOfferProcess=VALUES(EnablePreOfferProcess),EnableBackgroundVerification=VALUES(EnableBackgroundVerification),EnableDocumentVerification=VALUES(EnableDocumentVerification),EnableCandidatePortal=VALUES(EnableCandidatePortal),PublicPortalBaseUrl=VALUES(PublicPortalBaseUrl),EnableVendorPortal=VALUES(EnableVendorPortal),EnableJobPortalIntegration=VALUES(EnableJobPortalIntegration),EnableTalentPool=VALUES(EnableTalentPool),EnableResumeParsing=VALUES(EnableResumeParsing),EnableAtsScoring=VALUES(EnableAtsScoring),RequireResumeForApplication=VALUES(RequireResumeForApplication),AllowManualScoreOverride=VALUES(AllowManualScoreOverride),AllowDuplicateCandidate=VALUES(AllowDuplicateCandidate),AutoCreateApplicationFromReferral=VALUES(AutoCreateApplicationFromReferral),DefaultAtsScoringProfileId=VALUES(DefaultAtsScoringProfileId),CandidateRetentionMonths=VALUES(CandidateRetentionMonths),IsActive=VALUES(IsActive),UpdatedAt=CURRENT_TIMESTAMP;
@@ -192,16 +196,6 @@ CREATE TABLE IF NOT EXISTS recruitment_approval_mappings (Id INT PRIMARY KEY AUT
 CREATE TABLE IF NOT EXISTS recruitment_templates (Id INT PRIMARY KEY AUTO_INCREMENT,ClientId INT NOT NULL,TemplateType VARCHAR(80) NOT NULL,TemplateCode VARCHAR(80) NOT NULL,TemplateName VARCHAR(180) NOT NULL,SubjectTemplate VARCHAR(300) NOT NULL DEFAULT '',BodyTemplate TEXT NULL,IsHtml BOOLEAN NOT NULL DEFAULT TRUE,IsActive BOOLEAN NOT NULL DEFAULT TRUE,CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,UpdatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,UNIQUE KEY UX_recruitment_template (ClientId,TemplateCode));
 CREATE TABLE IF NOT EXISTS recruitment_admin_audit (Id BIGINT PRIMARY KEY AUTO_INCREMENT,EntityType VARCHAR(80) NOT NULL,EntityId INT NOT NULL,Action VARCHAR(80) NOT NULL,OldValueJson JSON NULL,NewValueJson JSON NULL,ChangedByUserId INT NULL,ChangedOn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,INDEX IX_recruitment_audit (EntityType,EntityId,ChangedOn));");
         await EnsureColumnAsync(db, "recruitment_settings", "PublicPortalBaseUrl", "VARCHAR(500) NOT NULL DEFAULT '' AFTER EnableCandidatePortal");
-    }
-
-    private static string NormalizePublicPortalBaseUrl(string value)
-    {
-        var normalized = (value ?? "").Trim().TrimEnd('/');
-        if (normalized.Length == 0) return "";
-        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            throw new InvalidOperationException("Candidate portal base URL must be an absolute HTTP or HTTPS URL.");
-        return normalized;
     }
 
     private static async Task EnsureColumnAsync(MySqlConnection db, string table, string column, string definition)

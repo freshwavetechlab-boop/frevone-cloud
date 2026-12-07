@@ -1,3 +1,4 @@
+import RecruitmentDeleteConfirm, { RecruitmentDeleteUnavailable } from '../components/RecruitmentDeleteConfirm'
 import { clientChoice } from '../components/ClientOption'
 import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import { RecruitmentViewContext, useSessionPreference, type RecruitmentView } from '../hooks/useRecruitmentPreferences'
@@ -5,10 +6,10 @@ import { PageHeaderPortal } from '../components/layout/AppPageHeader'
 import '../RecruitmentViewport.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BranchesOutlined, DeleteOutlined, FormOutlined, PlusOutlined, RocketOutlined } from '@ant-design/icons'
-import { Button, Card, Drawer, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Space, Tabs, Tag, message } from 'antd'
+import { Button, Card, Drawer, Input, InputNumber, Modal, Select, Space, Tabs, Tag, message } from 'antd'
 import { useLocation, useNavigate } from 'react-router-dom'
 import RecruitmentRecordList from '../components/RecruitmentRecordList'
-import { recruitmentPipelineDisplayOptions, type RecruitmentPipelineDisplayMode } from '../types/recruitmentPipelineView'
+import { type RecruitmentPipelineDisplayMode } from '../types/recruitmentPipelineView'
 import RecruitmentDashboardOverview from '../components/RecruitmentDashboardOverview'
 import RecruitmentFormBuilder from '../components/RecruitmentFormBuilder'
 import RecruitmentJobPostingManager from '../components/RecruitmentJobPostingManager'
@@ -53,9 +54,9 @@ const workspaceCopy: Record<RecruitmentWorkspace, { group: string; title: string
   overview: { group: 'Talent acquisition', title: 'Overview', description: 'Hiring demand, approvals, open roles and joining targets in one concise view.' },
   orders: { group: 'Client hiring intake', title: 'Work Orders', description: 'Register the client order once, then create role-wise Hiring Requests. SLA is applied automatically from the published pipeline.' },
   requests: { group: 'Plan hiring', title: 'Hiring Requests', description: 'Raise a request and follow the same demand through approval into an approved vacancy.' },
-  jobs: { group: 'Attract talent', title: 'Jobs', description: 'Prepare the governed role profile, then publish its approved job and public application link.' },
+  jobs: { group: 'Attract talent', title: 'Job Postings', description: 'Publish jobs and manage application links.' },
   candidates: { group: 'Find talent', title: 'Candidates', description: 'Manage reusable talent profiles, job applications and ATS screening from one workspace.' },
-  pipeline: { group: 'One hiring journey', title: 'Pipeline', description: 'Follow each client demand through hiring and candidate selection.' },
+  pipeline: { group: 'One hiring journey', title: 'Hiring Pipeline', description: 'Follow each client demand through hiring and candidate selection.' },
   selection: { group: 'Close hiring', title: 'Interviews & Offers', description: 'Schedule interviews, email candidates and panel members, then manage offers and joining readiness.' },
 }
 
@@ -207,15 +208,19 @@ export default function RecruitmentPage({ view = 'Dashboard', onRequestNavigatio
     message.success(ok)
   }
 
-  const copy = workspaceCopy[workspace]
+  const copy = view === 'Open Positions'
+    ? { group: 'Hiring', title: 'Vacancies', description: 'Track approved seats and remaining openings.' }
+    : view === 'Requisitions'
+      ? { group: 'Hiring', title: 'Hiring Requests', description: 'Raise and approve hiring needs.' }
+      : workspaceCopy[workspace]
   const openPositionsTable = <RecruitmentRecordList rows={positions} title={row => row.positionTitle} subtitle={row => [row.positionCode, row.rfrNumber].filter(Boolean).join(' · ')} hiddenCardColumns={['positionCode']} cardSummaryColumns={['vacancies', 'pipelineStageName', 'status']}
     filters={[{ key: 'department', label: 'Department', value: row => row.department }, { key: 'status', label: 'Status', value: row => row.status }, { key: 'stage', label: 'Current stage', value: row => row.pipelineStageName || 'Pipeline not started' }, { key: 'jd', label: 'JD status', value: row => row.jobDescriptionStatus || 'Not Started' }]}
-    quickFilters={[{ key: 'open', label: 'Open', tone: 'green', matches: row => row.remainingPositions > 0 }, { key: 'filled', label: 'Filled', tone: 'purple', matches: row => row.remainingPositions === 0 }, { key: 'hold', label: 'On hold', tone: 'orange', matches: row => row.status === 'On Hold' }]} exportFileName="recruitment-open-positions" actions={row => <Space size={6} wrap>
+    quickFilters={[{ key: 'open', label: 'Open', tone: 'green', matches: row => row.remainingPositions > 0 }, { key: 'filled', label: 'Filled', tone: 'purple', matches: row => row.remainingPositions === 0 }, { key: 'hold', label: 'On hold', tone: 'orange', matches: row => row.status === 'On Hold' }]} exportFileName="recruitment-open-positions" actionsWidth={300} actions={row => <Space size={6} wrap>
     <Button size="small" onClick={() => void openDetail(row)}>View</Button>
     {canDelete && <Button size="small" onClick={() => navigate(`/recruitment/requisitions?clientId=${row.clientId}&requisitionId=${row.requisitionId}`)}>Edit request</Button>}
     <Button size="small" type="primary" onClick={() => navigate(`/recruitment/requisitions?requisitionId=${row.requisitionId}&clientId=${row.clientId}`)}>{jobDescriptionActionLabel(row.jobDescriptionStatus)}</Button>
     {row.jobDescriptionStatus === 'Approved' && row.remainingPositions > 0 && <Button size="small" icon={<RocketOutlined />} onClick={() => navigate(`/recruitment/job-postings?clientId=${row.clientId}&positionId=${row.id}`)}>Publish job</Button>}
-    {canDelete && <Popconfirm title="Delete this open position?" description="Delete linked applications, postings and hiring cases first. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={async () => { const response = await deleteRecruitmentOpenPosition(row.id); if (response.ok) { if (detail?.position.id === row.id) setDetail(null); await load() } }}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></Popconfirm>}
+    {canDelete ? <RecruitmentDeleteConfirm kind="open-positions" recordId={row.id} title="Delete this open position?" description="Delete linked applications, postings and hiring cases first. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={async () => { const response = await deleteRecruitmentOpenPosition(row.id); if (!response.ok) throw new Error(response.error); if (response.ok) { if (detail?.position.id === row.id) setDetail(null); await load() } }}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm> : <RecruitmentDeleteUnavailable />}
   </Space>} columns={[
     { key: 'positionCode', label: 'Position', render: row => <><b>{row.positionCode}</b><small>{row.rfrNumber}</small></>, value: row => row.positionCode },
     { key: 'positionTitle', label: 'Title' },
@@ -263,7 +268,7 @@ export default function RecruitmentPage({ view = 'Dashboard', onRequestNavigatio
               destroyInactiveTabPane
               onChange={key => navigate(scopedPath(key === 'forms' ? '/recruitment/job-postings?tool=forms' : '/recruitment/job-postings'))}
               items={[
-                { key: 'jobs', label: <span><RocketOutlined /> Jobs & publishing</span>, children: <RecruitmentJobPostingManager key={`posting-${selectedClientId}-${routeQuery.get('positionId') || 0}`} initialClientId={selectedClientId} clientScopeManaged initialPositionId={Number(routeQuery.get('positionId') || 0)} onManageCandidateForms={() => navigate(scopedPath('/recruitment/job-postings?tool=forms'))} /> },
+                { key: 'jobs', label: <span><RocketOutlined /> Job Postings</span>, children: <RecruitmentJobPostingManager key={`posting-${selectedClientId}-${routeQuery.get('positionId') || 0}`} initialClientId={selectedClientId} clientScopeManaged initialPositionId={Number(routeQuery.get('positionId') || 0)} onManageCandidateForms={() => navigate(scopedPath('/recruitment/job-postings?tool=forms'))} /> },
                 { key: 'forms', label: <span><FormOutlined /> Candidate forms</span>, children: <RecruitmentFormBuilder key={`candidate-forms-${selectedClientId}`} initialClientId={selectedClientId} clientScopeManaged /> },
               ]}
             />
@@ -278,6 +283,7 @@ export default function RecruitmentPage({ view = 'Dashboard', onRequestNavigatio
                   clientScopeManaged
                   positionId={Number(routeQuery.get('positionId') || 0)}
                   initialView={pipelineView}
+                  onDisplayModeChange={setPipelineDisplay}
                   canChooseClient={false}
                   clientOptions={clientOptions}
                   onClientChange={changeClientScope}
@@ -293,20 +299,20 @@ export default function RecruitmentPage({ view = 'Dashboard', onRequestNavigatio
                   : <RecruitmentTalentWorkspace key={`interviews-${selectedClientId}`} mode="interviews" initialClientId={selectedClientId} />
 
   return <RecruitmentAgenticProvider clientId={selectedClientId} clients={permittedClients} permissions={session?.user.permissions || []} user={session?.user} allowGlobalTalent={session?.user.clientId == null} scope={JSON.stringify([session?.user.id, session?.originalUser?.id, session?.user.permissions])} historyScope={JSON.stringify([session?.user.id, session?.originalUser?.id])} onClientChange={changeClientScope}>
-    <RecruitmentViewContext.Provider value={{ view: workspace === 'pipeline' ? pipelineDisplay === 'table' ? 'Table' : 'Cards' : recordView, pipelineDisplay: workspace === 'pipeline' ? pipelineDisplay : undefined, scope: String(session?.user.id) + ':' + selectedClientId }}><section className={`recruitment-monitor-page recruitment-experience${workspace !== 'overview' ? ' recruitment-viewport' : ''}${workspace === 'pipeline' && pipelineDisplay === 'both' ? ' recruitment-pipeline-both' : ''}`} aria-label={copy.title}>
+    <RecruitmentViewContext.Provider value={{ view: workspace === 'pipeline' ? pipelineDisplay === 'table' ? 'Table' : 'Cards' : recordView, onViewChange: setRecordView, pipelineDisplay: workspace === 'pipeline' ? pipelineDisplay : undefined, scope: String(session?.user.id) + ':' + selectedClientId }}><section className={`recruitment-monitor-page recruitment-experience${workspace !== 'overview' ? ' recruitment-viewport' : ''}${workspace === 'pipeline' && pipelineDisplay === 'both' ? ' recruitment-pipeline-both' : ''}`} aria-label={copy.title}>
     <PageHeaderPortal slot="recruitment-client-controls">{canChooseClient && <RecruitmentOfferClientSelect includeSetup data-testid="recruitment-client-scope" aria-label="Recruitment client scope" value={selectedClientId || undefined} placeholder={clients.length ? 'All accessible clients' : 'Loading client...'} loading={!clients.length} options={clientOptions} onChange={changeClientScope} />}</PageHeaderPortal>
-    <PageHeaderPortal slot="recruitment-view-controls">{workspace === 'pipeline' ? <Segmented aria-label="Pipeline display view" options={recruitmentPipelineDisplayOptions.map(option => option.value === 'pipeline' ? { ...option, label: 'Card view' } : option)} value={pipelineDisplay} onChange={value => setPipelineDisplay(value as RecruitmentPipelineDisplayMode)} /> : <Segmented aria-label="Recruitment display view" options={[{ label: 'Card view', value: 'Cards' }, { label: 'Table view', value: 'Table' }]} value={recordView} onChange={value => setRecordView(value as RecruitmentView)} />}</PageHeaderPortal>
     <PageHeaderPortal slot="recruitment-page-controls"><Space wrap>
         {workspace === 'requests' && canDelete && !requisitionWorkflowEnabled && <Button onClick={() => setManageVacanciesOpen(true)}>Manage vacancies</Button>}
         {workspace === 'requests' && <Button data-testid="recruitment-new-hiring-request" type="primary" icon={<PlusOutlined />} onClick={() => navigate(scopedPath(`/recruitment/requisitions?new=1&draft=${crypto.randomUUID()}`))}>New hiring request</Button>}
     </Space></PageHeaderPortal>
     <div className="recruitment-workspace-surface">
       <div className="recruitment-workspace-content">
+        {['Requisitions', 'Open Positions', 'Job Postings'].includes(view) && <p className="recruitment-page-purpose">{copy.description}</p>}
         {workspaceContent}
       </div>
     </div>
     <Drawer title="Manage vacancies" open={canDelete && manageVacanciesOpen} width="min(1400px, 96vw)" onClose={() => setManageVacanciesOpen(false)} destroyOnClose>{openPositionsTable}</Drawer>
-    <Drawer className="recruitment-detail-drawer" open={!!detail} width="min(1120px, 96vw)" onClose={() => setDetail(null)} destroyOnClose title={detail?.position?.positionCode ? `${detail.position.positionCode} - ${detail.position.positionTitle}` : 'Open position'}>
+    <Drawer className="recruitment-detail-drawer" open={!!detail} width="min(1120px, 96vw)" onClose={() => setDetail(null)} destroyOnClose title={detail?.position?.positionCode ? `${detail.position.positionCode} - ${detail.position.positionTitle}` : 'Vacancy'}>
       {detail?.position && <section className="recruitment-position-detail">
         <div className="position-summary-panel">
           {[

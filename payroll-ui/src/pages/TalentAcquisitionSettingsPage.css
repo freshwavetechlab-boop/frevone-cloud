@@ -1,0 +1,8 @@
+.ta-settings-page{display:grid;gap:16px;min-width:0;padding-bottom:24px}
+.ta-settings-scope{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.ta-settings-scope p{margin:3px 0 0;color:#667085;font-size:12px}
+.ta-settings-scope>.ant-select{width:340px;max-width:100%}
+.ta-settings-switches{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0 18px}
+.ta-settings-switches .ant-form-item-label>label{height:auto;align-items:flex-start}
+.ta-settings-switches .ant-form-item-extra{font-size:12px;line-height:1.5;padding-top:6px;min-height:0}
+.ta-settings-page>div:last-child{min-width:0}

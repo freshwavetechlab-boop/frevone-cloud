@@ -1,7 +1,8 @@
+import ViewMenu from './ViewMenu'
 import { clientChoice, clientSelectProps } from './ClientOption'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Alert, Button, Card as AntCard, Checkbox as AntCheckbox, Input, Modal, Segmented, Select, Space, Tag } from 'antd'
+import { Alert, Button, Card as AntCard, Checkbox as AntCheckbox, Input, Modal, Select, Space, Tag } from 'antd'
 import { CopyOutlined, DownloadOutlined, ImportOutlined, KeyOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons'
 import BulkUploadPreviewModal, { emptyBulkUploadPreview, type BulkUploadPreviewState } from './BulkUploadPreviewModal'
 import BulkUploadProgressModal, { type BulkUploadState, type BulkUploadSummary } from './BulkUploadProgressModal'
@@ -908,7 +909,7 @@ export default function SecurityPanel({ initialTab = 'Users' }: { initialTab?: S
       { value: '', label: 'All clients', count: employees.filter(employee => employee.isActive).length },
       ...clients.map(client => ({ ...clientChoice(client), count: employees.filter(employee => employee.clientId === client.id && employee.isActive).length })),
     ]} /></div>}</PageHeaderPortal>
-    <PageHeaderPortal slot="security-view-controls">{initialTab !== 'Roles' && <Segmented aria-label="Security list view" options={[{ label: 'Card view', value: 'Cards' }, { label: 'Table view', value: 'Table' }]} value={directoryView} onChange={value => setDirectoryView(value as RecruitmentView)} />}</PageHeaderPortal>
+    <PageHeaderPortal slot="security-view-controls">{initialTab !== 'Roles' && <ViewMenu aria-label="Security list view" options={[{ label: 'Card view', value: 'Cards' }, { label: 'Table view', value: 'Table' }]} value={directoryView} onChange={value => setDirectoryView(value as RecruitmentView)} />}</PageHeaderPortal>
     <PageHeaderPortal slot="security-page-controls">{initialTab === 'Users' ? <Space className="security-header-actions" size={8} wrap>
       <Button className="settings-toolbar-secondary" icon={<DownloadOutlined />} disabled={!directoryClientId} title={directoryClientId ? 'Download client-wise template' : 'Select a client first'} onClick={downloadUserTemplate}>Template</Button>
       <label className={`settings-upload-action ${!userTemplateDownloaded || !directoryClientId ? 'disabled' : ''}`} title={!directoryClientId ? 'Select a client first' : userTemplateDownloaded ? 'Upload Excel or CSV' : 'Download template first'}><input type="file" disabled={!userTemplateDownloaded || !directoryClientId} accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={event => { void uploadUserImport(event.target.files?.[0] ?? null); event.currentTarget.value = '' }} /><UploadOutlined />Bulk upload</label>

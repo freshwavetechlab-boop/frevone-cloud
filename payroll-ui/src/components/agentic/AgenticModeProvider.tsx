@@ -1,3 +1,5 @@
+import { useClientAssistantPolicy } from '../../hooks/useClientAssistantPolicy'
+import { useAuthSession } from '../AuthGate'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Dropdown, Tooltip } from 'antd'
 import { RobotOutlined } from '@ant-design/icons'
@@ -37,9 +39,12 @@ export function useRegisterAgenticAction(action: AgenticAction | null) {
 }
 
 export function AgenticModeButton() {
+  const auth = useAuthSession()
+  const clientId = Number(auth?.user.clientId || new URLSearchParams(window.location.search).get('clientId') || 0)
+  const policy = useClientAssistantPolicy(clientId)
   const registry = useContext(Context)
   const actions = registry?.actions || []
-  if (!actions.length) return null
+  if (!actions.length || clientId > 0 && !policy.agenticModeEnabled) return null
   const primary = actions.find(action => action.primary && !action.disabled)
   const direct = primary || (actions.length === 1 ? actions[0] : undefined)
   const button = <Button className="agentic-mode-button" icon={<RobotOutlined />} aria-label="Agentic mode"

@@ -1,3 +1,5 @@
+import SettingInfo from './SettingInfo'
+import { atsSettingHelp } from '../utils/recruitmentSettingHelp'
 import { clientChoice } from './ClientOption'
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Card, Checkbox, Col, Form, Input, InputNumber, List, Popconfirm, Progress, Row, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd'
@@ -162,7 +164,7 @@ export default function RecruitmentAtsAdmin({ clients, dropdowns, onDropdownsCha
         <Card size="small" title="Scoring criteria" extra={<Space><Typography.Text strong>{activeWeight.toFixed(2)}%</Typography.Text><Progress type="circle" size={38} percent={Math.min(100, Math.max(0, activeWeight))} status={Math.abs(activeWeight - 100) <= 0.001 ? 'success' : 'exception'} format={() => ''} /></Space>}>
           <List dataSource={profile.criteria.slice().sort((a, b) => a.displayOrder - b.displayOrder)} renderItem={criterion => <List.Item key={criterion.criterionCode}>
             <Row gutter={16} align="middle" style={{ width: '100%' }}>
-              <Col xs={24} md={2}><Switch checked={criterion.isActive} onChange={isActive => patchCriterion(criterion.criterionCode, { isActive })} /></Col>
+              <Col xs={24} md={2}><SettingInfo help={atsSettingHelp.criterionActive} /><Switch aria-label="Include scoring criterion" checked={criterion.isActive} onChange={isActive => patchCriterion(criterion.criterionCode, { isActive })} /></Col>
               <Col xs={24} md={8}>
                 <Space><Typography.Text strong={criterion.isActive} type={!criterion.isActive ? 'secondary' : undefined}>{criterion.criterionLabel}</Typography.Text><Tooltip title={evaluationDescriptions[criterion.evaluationType]}><QuestionCircleOutlined /></Tooltip></Space>
                 <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{criterion.criterionCode}</Typography.Text></div>
@@ -175,13 +177,14 @@ export default function RecruitmentAtsAdmin({ clients, dropdowns, onDropdownsCha
           {Math.abs(activeWeight - 100) <= 0.001 && <Alert type="success" showIcon icon={<CheckCircleOutlined />} message="Scoring weights are balanced at 100%." />}
         </Card>
 
+        <p className="muted">Use the info icons for On/Off explanations. Changes apply after saving this profile.</p>
         <Form.Item style={{ marginTop: 16 }}><Space direction="vertical">
-          <Checkbox checked={profile.autoScoreOnResumeUpload} onChange={event => setProfile({ ...profile, autoScoreOnResumeUpload: event.target.checked })}>Parse and re-score active applications when the selected resume changes</Checkbox>
-          <Checkbox checked={profile.enableSemanticMatching} onChange={event => setProfile({ ...profile, enableSemanticMatching: event.target.checked })}>Enable private local semantic vector matching (no external API)</Checkbox>
-          <Checkbox checked={profile.enableAiScoring} onChange={event => setProfile({ ...profile, enableAiScoring: event.target.checked })}>Enable optional FrevoPilot analysis for this profile</Checkbox>
-          <Checkbox checked={profile.allowManualOverride} onChange={event => setProfile({ ...profile, allowManualOverride: event.target.checked })}>Allow reason-based manual score override</Checkbox>
-          <Checkbox checked={profile.isDefault} onChange={event => setProfile({ ...profile, isDefault: event.target.checked })}>Default profile for this client</Checkbox>
-          <Checkbox checked={profile.isActive} onChange={event => setProfile({ ...profile, isActive: event.target.checked })}>Active</Checkbox>
+          <Checkbox checked={profile.autoScoreOnResumeUpload} onChange={event => setProfile({ ...profile, autoScoreOnResumeUpload: event.target.checked })}><SettingInfo help={atsSettingHelp.autoScoreOnResumeUpload} /></Checkbox>
+          <Checkbox checked={profile.enableSemanticMatching} onChange={event => setProfile({ ...profile, enableSemanticMatching: event.target.checked })}><SettingInfo help={atsSettingHelp.enableSemanticMatching} /></Checkbox>
+          <Checkbox checked={profile.enableAiScoring} onChange={event => setProfile({ ...profile, enableAiScoring: event.target.checked })}><SettingInfo help={atsSettingHelp.enableAiScoring} /></Checkbox>
+          <Checkbox checked={profile.allowManualOverride} onChange={event => setProfile({ ...profile, allowManualOverride: event.target.checked })}><SettingInfo help={atsSettingHelp.allowManualOverride} /></Checkbox>
+          <Checkbox checked={profile.isDefault} onChange={event => setProfile({ ...profile, isDefault: event.target.checked })}><SettingInfo help={atsSettingHelp.isDefault} /></Checkbox>
+          <Checkbox checked={profile.isActive} onChange={event => setProfile({ ...profile, isActive: event.target.checked })}><SettingInfo help={atsSettingHelp.isActive} /></Checkbox>
         </Space></Form.Item>
         {profileError && <Alert type="error" showIcon message={profileError} />}
       </Form>}
@@ -197,7 +200,7 @@ export default function RecruitmentAtsAdmin({ clients, dropdowns, onDropdownsCha
         <Form.Item label="Code"><Input value={skill.skillCode} onChange={event => setSkill({ ...skill, skillCode: event.target.value.toUpperCase() })} /></Form.Item>
         <Form.Item label="Category"><Input value={skill.category} onChange={event => setSkill({ ...skill, category: event.target.value })} /></Form.Item>
         <Form.Item label="Aliases" extra="Type an alias and press Enter. Comma-separated paste is also supported."><Select mode="tags" tokenSeparators={[',']} value={skill.aliases ?? []} onChange={(aliases: string[]) => setSkill({ ...skill, aliases: aliases.map(value => value.trim()).filter(Boolean) })} /></Form.Item>
-        <Form.Item><Checkbox checked={skill.isActive} onChange={event => setSkill({ ...skill, isActive: event.target.checked })}>Active</Checkbox></Form.Item>
+        <Form.Item><Checkbox checked={skill.isActive} onChange={event => setSkill({ ...skill, isActive: event.target.checked })}><SettingInfo help={atsSettingHelp.skillActive} /></Checkbox></Form.Item>
       </Form>}
     </RecruitmentEditorDrawer>
   </section>

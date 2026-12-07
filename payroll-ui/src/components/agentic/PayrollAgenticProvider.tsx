@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Alert, Button, Drawer, Input, Tag } from 'antd'
 import { HistoryOutlined, PlusOutlined, RobotOutlined, SendOutlined } from '@ant-design/icons'
 import { useAuthSession } from '../AuthGate'
+import { useClientAssistantPolicy } from '../../hooks/useClientAssistantPolicy'
 import { useRegisterAgenticAction } from './AgenticModeProvider'
 import { useRecoverableAgenticPreference, type AgenticRecoveryStatus } from '../../hooks/useRecoverableAgenticPreference'
 import { getClientsResult } from '../../services/payrollService'
@@ -43,6 +44,7 @@ export function PayrollAgenticProvider({ enabled, children }: { enabled: boolean
   const [savedClientId, setClientId, clientReady, clientRecovery] = useRecoverableAgenticPreference(`payroll.agentic.client:${scope}`, 0,
     (value): value is number => Number.isSafeInteger(value) && Number(value) >= 0)
   const clientId = user?.clientId || savedClientId
+  const assistantPolicy = useClientAssistantPolicy(clientId)
   const register = useCallback((value: PayrollPageScope) => {
     const owner = Symbol(); pageOwner.current = owner; setPage(value)
     return () => { if (pageOwner.current === owner) { pageOwner.current = null; setPage(null) } }
@@ -60,10 +62,10 @@ export function PayrollAgenticProvider({ enabled, children }: { enabled: boolean
     return () => { live = false }
   }, [enabled, scope, reload])
   const available = availablePayrollTasks(user)
-  useRegisterAgenticAction(enabled && available.length ? { id: 'payroll-guided-journey', primary: true, title: 'Payroll · guided journey', description: 'Configure salary, policies, employees and attendance one question at a time.', run: () => setOpen(true) } : null)
+  useRegisterAgenticAction(enabled && (clientId <= 0 || assistantPolicy.agenticModeEnabled) && available.length ? { id: 'payroll-guided-journey', primary: true, title: 'Payroll · guided journey', description: 'Configure salary, policies, employees and attendance one question at a time.', run: () => setOpen(true) } : null)
   const changeClient = (id: number) => { if (!clientReady || !clients.some(row => row.id === id) || user?.clientId && user.clientId !== id) return; setClientId(id) }
   const visibleClients = clientsScope === scope ? clients : []
-  return <PayrollPageContext.Provider value={register}>{children}{enabled && user && <PayrollConversation key={scope} open={open} onClose={() => setOpen(false)} user={user} scope={scope} clients={visibleClients} clientsLoading={clientsLoading} clientId={visibleClients.some(row => row.id === clientId) ? clientId : 0} onClient={changeClient} page={page} error={error} onReload={() => setReload(value => value + 1)} clientReady={clientReady} clientRecovery={clientRecovery} />}</PayrollPageContext.Provider>
+  return <PayrollPageContext.Provider value={register}>{children}{enabled && user && (clientId <= 0 || assistantPolicy.agenticModeEnabled) && <PayrollConversation key={scope} open={open} onClose={() => setOpen(false)} user={user} scope={scope} clients={visibleClients} clientsLoading={clientsLoading} clientId={visibleClients.some(row => row.id === clientId) ? clientId : 0} onClient={changeClient} page={page} error={error} onReload={() => setReload(value => value + 1)} clientReady={clientReady} clientRecovery={clientRecovery} />}</PayrollPageContext.Provider>
 }
 function PayrollConversation({ open, onClose, user, scope, clients, clientsLoading, clientId, onClient, page, error, onReload, clientReady, clientRecovery }: {
   open: boolean; onClose: () => void; user: NonNullable<ReturnType<typeof useAuthSession>>['user']; scope: string; clients: Client[]; clientsLoading: boolean; clientId: number; onClient: (id: number) => void; page: PayrollPageScope | null; error: string; onReload: () => void; clientReady: boolean; clientRecovery: AgenticRecoveryStatus

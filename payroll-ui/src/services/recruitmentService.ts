@@ -57,3 +57,6 @@ export const assignVendor = (id: number, request: { partnerId: number; priority:
 export const assignConsultant = (id: number, request: { partnerId: number; priority: string; dueDate?: string; expectedProfiles: number; remarks: string }) => postPositionAction(id, 'consultants', request)
 export const publishPosition = (id: number, request: { channel: string; publishingDate?: string; expiryDate?: string; status: string; remarks: string }) => postPositionAction(id, 'publish', request)
 export const createReferralCampaign = (id: number, request: { campaignName: string; startDate: string; endDate: string; referralReward: number; visibilityDepartment: string; visibilityBusinessUnit: string; visibilityLocation: string; visibilityEmploymentType: string; status: string }) => postPositionAction(id, 'referral-campaigns', request)
+
+export const getRecruitmentRequisitionEditImpact = (id: number) =>
+  getJsonResult<import('../utils/requisitionEditConfirmation').RequisitionEditImpact | null>(`/api/recruitment/requisitions/${id}/edit-impact`, null, { toast: false, loader: false })

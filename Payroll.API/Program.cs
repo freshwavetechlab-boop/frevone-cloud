@@ -118,6 +118,7 @@ builder.Services.AddCors(options =>
     });
 });
 builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<ClientAssistantPolicyStore>();
 
 builder.Services.AddSingleton<OrganizationRepository>();
 builder.Services.AddSingleton<SettingsRepository>();
@@ -1579,8 +1580,11 @@ app.MapGet("/api/recruitment/requisitions", async (RecruitmentRepository reposit
     return Results.Ok(await repository.SearchAsync(new RecruitmentSearchRequest { ClientId = clientId, Status = status ?? "", Query = query ?? "", Department = department ?? "", HiringType = hiringType ?? "", EmploymentType = employmentType ?? "", Priority = priority ?? "", BusinessUnit = businessUnit ?? "", PositionCategory = positionCategory ?? "", Experience = experience ?? "", Location = location ?? "", Project = project ?? "", ReplacementHiring = replacementHiring, BudgetMin = budgetMin, BudgetMax = budgetMax, DateFrom = dateFrom, DateTo = dateTo, RecruiterUserId = recruiterUserId }, CurrentUser(context)));
 });
 app.MapGet("/api/recruitment/budget-approvers", async (RecruitmentRepository repository, int clientId, HttpContext context) =>
-    RecruitmentPermissions.CanCreateRequisitions(CurrentUser(context))
-        ? Results.Ok(await repository.GetBudgetApproversAsync(clientId,CurrentUser(context))) : Results.StatusCode(403));
+{
+    if (!RecruitmentPermissions.CanCreateRequisitions(CurrentUser(context))) return Results.StatusCode(403);
+    try { return Results.Ok(await repository.GetBudgetApproversAsync(clientId, CurrentUser(context))); }
+    catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
+});
 app.MapGet("/api/recruitment/requesters", async (RecruitmentRepository repository, int clientId, HttpContext context) =>
 {
     try { return Results.Ok(await repository.GetRequestersAsync(clientId, CurrentUser(context))); }
@@ -1598,6 +1602,11 @@ app.MapPost("/api/recruitment/clients/{clientId:int}/final-offer-settings", asyn
     var (row,error) = await repository.SaveFinalOfferSettingsAsync(clientId,request,CurrentUser(context));
     return row is null ? Results.BadRequest(new { error }) : Results.Ok(row);
 });
+app.MapGet("/api/recruitment/requisitions/{id:long}/edit-impact", async (RecruitmentRepository repository, long id, HttpContext context) =>
+{
+    var impact = await repository.GetEditImpactAsync(id, CurrentUser(context));
+    return impact is null ? Results.NotFound(new { error = "This request is outside your edit permissions or permitted scope." }) : Results.Ok(impact);
+});
 app.MapPost("/api/recruitment/requisitions", async (RecruitmentRepository repository, RecruitmentCaseRepository hiringCases, SaveRecruitmentRequisition request, HttpContext context) =>
 {
     if (!RecruitmentPermissions.CanCreateRequisitions(CurrentUser(context))) return Results.StatusCode(403);
@@ -1607,19 +1616,20 @@ app.MapPost("/api/recruitment/requisitions", async (RecruitmentRepository reposi
         var existing = await repository.GetAsync(request.Id, user);
         if (existing is null) return Results.NotFound(new { error = "The hiring request is outside your permitted scope or no longer exists." });
         if (!RecruitmentPermissions.CanEditRequisition(user, existing))
-            return Results.Json(new { error = "You do not have permission to edit this hiring request in its current status. Approved requests require Manage settings access." }, statusCode: StatusCodes.Status403Forbidden);
+            return Results.Json(new { error = "You do not have permission to edit this hiring request in its current status. Approved requests can be edited by their creator or a settings administrator." }, statusCode: StatusCodes.Status403Forbidden);
     }
     var (row, error) = await repository.SaveDraftAsync(request, user);
     if (row is null) return Results.BadRequest(new { error });
     await hiringCases.EnsureHiringCaseForRequisitionAsync(row.Id, user);
     return Results.Ok(await repository.GetAsync(row.Id, user) ?? row);
 });
+app.MapRecruitmentDeletionReview(CurrentUser);
 app.MapDelete("/api/recruitment/requisitions/{id:long}", async (RecruitmentRepository repository, long id, HttpContext context) =>
 {
     if (!HasPermission(context, "settings.manage")) return Results.StatusCode(403);
     var (ok, error) = await repository.DeleteRequisitionAsAdminAsync(id, CurrentUser(context));
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
-});
+}).WithRecruitmentDeletionReview("requisitions", CurrentUser);
 app.MapPost("/api/recruitment/requisitions/{id:long}/submit", async (RecruitmentRepository repository, RecruitmentPipelineRepository recruitmentPipeline, WorkflowRepository workflows, long id, HttpContext context) =>
 {
     if (!RecruitmentPermissions.CanCreateRequisitions(CurrentUser(context))) return Results.StatusCode(403);
@@ -1721,7 +1731,7 @@ app.MapDelete("/api/recruitment/work-orders/{id:long}", async (RecruitmentCaseRe
     if (!HasPermission(context, "settings.manage")) return Results.StatusCode(403);
     var (ok, error) = await repository.DeleteWorkOrderAsync(id, CurrentUser(context));
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
-});
+}).WithRecruitmentDeletionReview("work-orders", CurrentUser);
 app.MapGet("/api/recruitment/hiring-cases", async (RecruitmentCaseRepository repository, int? clientId, HttpContext context) =>
 {
     if (!HasPermission(context, "recruitment.hiring-case.view") && !HasPermission(context, "recruitment.hiring-case.manage") && !HasPermission(context, "recruitment.manage") && !HasPermission(context, "settings.manage")) return Results.StatusCode(403);
@@ -1750,7 +1760,7 @@ app.MapDelete("/api/recruitment/hiring-cases/{id:long}", async (RecruitmentCaseR
     var (ok, error) = await repository.DeleteHiringCaseAsync(id, CurrentUser(context),
         context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
-});
+}).WithRecruitmentDeletionReview("hiring-cases", CurrentUser);
 app.MapPost("/api/recruitment/hiring-cases/{id:long}/advance", async (RecruitmentCaseRepository repository, long id, MoveRecruitmentHiringCaseRequest request, HttpContext context) =>
 {
     if (!HasPermission(context, "recruitment.hiring-case.manage") && !HasPermission(context, "recruitment.manage") && !HasPermission(context, "settings.manage")) return Results.StatusCode(403);
@@ -1971,7 +1981,7 @@ app.MapDelete("/api/recruitment/open-positions/{id:long}", async (RecruitmentRep
     if (!HasPermission(context, "settings.manage")) return Results.StatusCode(403);
     var (ok, error) = await repository.DeleteOpenPositionAsync(id, CurrentUser(context));
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
-});
+}).WithRecruitmentDeletionReview("open-positions", CurrentUser);
 RecruitmentDocumentEndpoints.Map(app, CurrentUser);
 CommunicationMailboxEndpoints.Map(app, CurrentUser);
 RecruitmentDocumentCollectionEndpoints.Map(app);
@@ -1992,7 +2002,7 @@ app.MapDelete("/api/recruitment/candidates/{id:long}", async (RecruitmentTalentR
     if (!HasPermission(context, "settings.manage")) return Results.StatusCode(403);
     var (ok, error) = await repository.DeleteCandidateAsync(id, CurrentUser(context), context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
-});
+}).WithRecruitmentDeletionReview("candidates", CurrentUser);
 app.MapPut("/api/recruitment/candidates/{id:long}/profile-sections", async (RecruitmentTalentRepository repository, long id, SaveCandidateProfileSections request, HttpContext context) =>
 {
     if (!HasPermission(context, "recruitment.manage") && !HasPermission(context, "settings.manage")) return Results.StatusCode(403);
@@ -2112,9 +2122,21 @@ app.MapPost("/api/recruitment/applications", async (RecruitmentTalentRepository 
 app.MapDelete("/api/recruitment/applications/{id:long}", async (RecruitmentTalentRepository repository, long id, HttpContext context) =>
 {
     if (!HasPermission(context, "settings.manage")) return Results.StatusCode(403);
-    var (ok, error) = await repository.DeleteApplicationCompletelyAsync(id, CurrentUser(context),
-        context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString(), context.RequestAborted);
+    var (ok, error) = await repository.DeleteApplicationAsync(id, CurrentUser(context));
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
+}).WithRecruitmentDeletionReview("applications", CurrentUser);
+app.MapGet("/api/recruitment/applications/{id:long}/manual-ats-approval", async (RecruitmentTalentRepository repository, long id, HttpContext context) =>
+{
+    if (!RecruitmentPermissions.Has(CurrentUser(context), "recruitment.candidate.view", "recruitment.manage", "settings.manage")) return Results.StatusCode(403);
+    context.Response.Headers.CacheControl = "no-store";
+    var row = await repository.GetManualAtsApprovalAsync(id, CurrentUser(context));
+    return row is null ? Results.NotFound() : Results.Ok(row);
+});
+app.MapPost("/api/recruitment/applications/{id:long}/manual-ats-approval", async (RecruitmentTalentRepository repository, long id, SaveRecruitmentManualAtsApproval request, HttpContext context) =>
+{
+    if (!HasPermission(context, "recruitment.manage") && !HasPermission(context, "settings.manage")) return Results.StatusCode(403);
+    var (row, error) = await repository.SaveManualAtsApprovalAsync(id, request, CurrentUser(context), context.RequestAborted);
+    return row is null ? Results.BadRequest(new { error }) : Results.Ok(row);
 });
 app.MapGet("/api/recruitment/applications/{id:long}/eligibility-review", async (RecruitmentTalentRepository repository, long id, HttpContext context) =>
 {
@@ -2350,7 +2372,7 @@ app.MapDelete("/api/recruitment/interviews/{id:long}", async (RecruitmentTalentR
     var (ok, error) = await repository.DeleteInterviewAsync(id, CurrentUser(context),
         context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
-});
+}).WithRecruitmentDeletionReview("interviews", CurrentUser);
 app.MapGet("/api/recruitment/interviews/{id:long}/feedback", async (RecruitmentTalentRepository repository, long id, HttpContext context) =>
     CurrentUser(context).Id > 0 ? Results.Ok(await repository.GetInterviewFeedbackAsync(id, CurrentUser(context))) : Results.StatusCode(403));
 app.MapPost("/api/recruitment/interviews/{id:long}/feedback", async (RecruitmentTalentRepository repository, long id, SaveRecruitmentInterviewFeedback request, HttpContext context) =>
@@ -2374,7 +2396,7 @@ app.MapDelete("/api/recruitment/offers/{id:long}", async (RecruitmentTalentRepos
     var (ok, error) = await repository.DeleteOfferAsync(id, CurrentUser(context),
         context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
-});
+}).WithRecruitmentDeletionReview("offers", CurrentUser);
 app.MapPost("/api/recruitment/offers/{id:long}/generate-letter", async (RecruitmentTalentRepository repository, long id, HttpContext context) =>
 {
     if (!RecruitmentPermissions.Has(CurrentUser(context), "recruitment.offer.issue")) return Results.StatusCode(403);
@@ -2418,7 +2440,7 @@ app.MapPost("/api/recruitment/offers/{id:long}/final-letter", async (Recruitment
     var (row,error) = await repository.RequestFinalOfferAsync(id,CurrentUser(context),context.RequestAborted);
     return row is null ? Results.BadRequest(new { error }) : Results.Ok(row);
 });
-app.MapPost("/api/recruitment/offers/{id:long}/status", async (RecruitmentTalentRepository repository, RecruitmentPipelineRepository pipelines, RecruitmentCandidateActionRepository candidateActions, RecruitmentPipelineActionService pipelineActions, RecruitmentCaseRepository hiringCases, RecruitmentLifecycleNotificationService lifecycleNotifications, RecruitmentDocumentCollectionRepository documentCollections, long id, JsonElement request, HttpContext context) =>
+app.MapPost("/api/recruitment/offers/{id:long}/status", async (RecruitmentTalentRepository repository, RecruitmentPipelineRepository pipelines, RecruitmentCandidateActionRepository candidateActions, RecruitmentPipelineActionService pipelineActions, RecruitmentCaseRepository hiringCases, RecruitmentLifecycleNotificationService lifecycleNotifications, RecruitmentDocumentCollectionRepository documentCollections, PublicPortalUrlResolver publicPortalUrls, long id, JsonElement request, HttpContext context) =>
 {
     if (!RecruitmentPermissions.Has(CurrentUser(context), "recruitment.offer.manage", "recruitment.offer.issue", "recruitment.proposal.manage")) return Results.StatusCode(403);
     var user = CurrentUser(context);
@@ -2475,7 +2497,7 @@ app.MapPost("/api/recruitment/offers/{id:long}/status", async (RecruitmentTalent
                 if (offerCompose is not null) return Results.BadRequest(new { error = "Manual delivery must not include an email send request." });
                 remarks = $"{remarks}\nManual offer delivery selected; no email requested.".Trim();
             }
-            else _ = RecruitmentDocumentCollectionMail.BuildUploadUrl(app.Configuration, "configuration-check");
+            else _ = RecruitmentDocumentCollectionMail.BuildUploadUrl(await publicPortalUrls.ResolveClientBaseUrlAsync(currentOffer.ClientId), "configuration-check");
         }
         catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
         catch (JsonException) { return Results.BadRequest(new { error = "The requested document list is invalid." }); }
@@ -2645,7 +2667,7 @@ recruitmentOrchestration.MapDelete("/job-descriptions/{id:long}", async (Recruit
     if (!HasPermission(context, "settings.manage")) return Results.StatusCode(403);
     var (ok, error) = await repository.DeleteJobDescriptionVersionAsync(id, CurrentUser(context));
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
-});
+}).WithRecruitmentDeletionReview("job-descriptions", CurrentUser);
 recruitmentOrchestration.MapPost("/job-descriptions/{id:long}/submit", async (RecruitmentPipelineRepository repository, long id, long workflowId, HttpContext context) =>
 {
     if (!RecruitmentPermissions.CanCreateRequisitions(CurrentUser(context))) return Results.StatusCode(403);
@@ -2663,14 +2685,18 @@ recruitmentOrchestration.MapGet("/job-postings", async (RecruitmentPipelineRepos
 {
     if (!RecruitmentPermissions.CanViewJobPostings(CurrentUser(context))) return Results.StatusCode(403);
     var rows = (await repository.GetJobPostingsAsync(clientId, CurrentUser(context))).ToList();
-    foreach (var row in rows) row.PublicPortalBaseUrl = publicPortalUrls.ResolveBaseUrl(row.PublicPortalBaseUrl);
+    foreach (var clientRows in rows.GroupBy(row => row.ClientId))
+    {
+        var baseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(clientRows.Key);
+        foreach (var row in clientRows) row.PublicPortalBaseUrl = baseUrl;
+    }
     return Results.Ok(rows);
 });
 recruitmentOrchestration.MapGet("/job-postings/{id:long}", async (RecruitmentPipelineRepository repository, PublicPortalUrlResolver publicPortalUrls, long id, HttpContext context) =>
 {
     if (!RecruitmentPermissions.CanViewJobPostings(CurrentUser(context))) return Results.StatusCode(403);
     var row = await repository.GetJobPostingAsync(id, CurrentUser(context));
-    if (row is not null) row.PublicPortalBaseUrl = publicPortalUrls.ResolveBaseUrl(row.PublicPortalBaseUrl);
+    if (row is not null) row.PublicPortalBaseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(row.ClientId);
     return row is null ? Results.NotFound() : Results.Ok(row);
 });
 recruitmentOrchestration.MapPost("/job-postings/{id:long}/application-sessions", async (RecruitmentFormRepository repository, RecruitmentPipelineRepository postings, long id, StartPublicApplicationRequest request, HttpContext context) =>
@@ -2684,18 +2710,21 @@ recruitmentOrchestration.MapPost("/job-postings", async (RecruitmentPipelineRepo
 {
     if (!RecruitmentPermissions.CanPublishJobs(CurrentUser(context))) return Results.StatusCode(403);
     var (row, error) = await repository.SaveJobPostingAsync(request, CurrentUser(context));
-    if (row is not null) row.PublicPortalBaseUrl = publicPortalUrls.ResolveBaseUrl(row.PublicPortalBaseUrl);
+    if (row is not null) row.PublicPortalBaseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(row.ClientId);
     return row is null ? Results.BadRequest(new { error }) : Results.Ok(row);
 });
 recruitmentOrchestration.MapPost("/job-postings/{id:long}/publish", async (RecruitmentPipelineRepository repository, RecruitmentCaseRepository hiringCases, PublicPortalUrlResolver publicPortalUrls, long id, HttpContext context) =>
 {
     if (!RecruitmentPermissions.CanPublishJobs(CurrentUser(context))) return Results.StatusCode(403);
     var user = CurrentUser(context);
-    if (await repository.GetJobPostingAsync(id, user) is null) return Results.NotFound();
+    var posting = await repository.GetJobPostingAsync(id, user);
+    if (posting is null) return Results.NotFound();
+    if ((await publicPortalUrls.ResolveClientBaseUrlAsync(posting.ClientId)).Length == 0)
+        return Results.BadRequest(new { error = "Configure this client's subdomain in Settings > Clients before publishing a job." });
     var (_, launchError) = await hiringCases.EnsureHiringCaseForJobPostingAsync(id, user);
     if (launchError.Length > 0) return Results.Conflict(new { error = launchError });
     var (row, error) = await repository.PublishJobPostingAsync(id, user);
-    if (row is not null) row.PublicPortalBaseUrl = publicPortalUrls.ResolveBaseUrl(row.PublicPortalBaseUrl);
+    if (row is not null) row.PublicPortalBaseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(row.ClientId);
     return row is null ? Results.BadRequest(new { error }) : Results.Ok(row);
 });
 recruitmentOrchestration.MapPost("/job-postings/{id:long}/auto-run-ats", async (RecruitmentPipelineRepository repository, RecruitmentTalentRepository talent, PublicPortalUrlResolver publicPortalUrls, long id, UpdateRecruitmentJobPostingAtsRequest request, HttpContext context) =>
@@ -2709,7 +2738,7 @@ recruitmentOrchestration.MapPost("/job-postings/{id:long}/auto-run-ats", async (
         foreach (var applicationId in await repository.GetJobPostingApplicationIdsAsync(id, user))
             await talent.QueuePolicyScoreAsync(applicationId, user);
     }
-    row.PublicPortalBaseUrl = publicPortalUrls.ResolveBaseUrl(row.PublicPortalBaseUrl);
+    row.PublicPortalBaseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(row.ClientId);
     return Results.Ok(row);
 });
 recruitmentOrchestration.MapPost("/job-postings/{id:long}/close", async (RecruitmentPipelineRepository repository, long id, HttpContext context) =>
@@ -2719,13 +2748,14 @@ recruitmentOrchestration.MapDelete("/job-postings/{id:long}", async (Recruitment
     if (!HasPermission(context, "settings.manage")) return Results.StatusCode(403);
     var (ok, error) = await repository.DeleteJobPostingAsync(id, CurrentUser(context));
     return ok ? Results.NoContent() : Results.BadRequest(new { error });
-});
+}).WithRecruitmentDeletionReview("job-postings", CurrentUser);
 
 RecruitmentPipelineCloneEndpoints.Map(app, CurrentUser);
 RecruitmentPipelineConfigurationEndpoints.Map(app, CurrentUser);
 app.MapImportedRecruitmentJourneys(CurrentUser);
 RecruitmentRosterSetupEndpoints.Map(app, CurrentUser);
 app.MapAgenticSuggestions(CurrentUser);
+app.MapClientAssistantPolicies(CurrentUser);
 app.MapAssistantRecruitmentPipeline(CurrentUser);
 RecruitmentClientConfigurationEndpoints.Map(app, CurrentUser);
 RecruitmentJoiningEndpoints.Map(app, CurrentUser, async (context, applicationId, decision, user) =>
@@ -3968,14 +3998,27 @@ app.MapDelete("/api/travel-expense/{kind}/{id:long}", async (TravelExpenseReposi
 .WithName("DeleteTravelExpenseConfiguration")
 .WithOpenApi();
 
-app.MapGet("/api/recruitment-admin", async (RecruitmentAdminRepository repository, HttpContext context) =>
-    RecruitmentPermissions.CanConfigure(CurrentUser(context)) ? Results.Ok(await repository.GetAsync(CurrentUser(context).ClientId)) : Results.StatusCode(403))
+app.MapGet("/api/recruitment-admin", async (RecruitmentAdminRepository repository, PublicPortalUrlResolver publicPortalUrls, int? clientId, HttpContext context) =>
+{
+    var user = CurrentUser(context);
+    if (!RecruitmentPermissions.CanConfigure(user)) return Results.StatusCode(403);
+    var scope = user.ClientId ?? clientId;
+    if (scope.HasValue && !SelectedClientAccess.Allows(user, scope.Value) || !scope.HasValue && SelectedClientAccess.IsSelected(user)) return Results.StatusCode(403);
+    var setup = await repository.GetAsync(scope);
+    setup.PublicPortalBaseUrl = scope.HasValue ? await publicPortalUrls.ResolveClientBaseUrlAsync(scope.Value) : "";
+    foreach (var setting in setup.Settings) setting.PublicPortalBaseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(setting.ClientId);
+    return Results.Ok(setup);
+})
 .WithName("GetRecruitmentAdminSetup")
 .WithOpenApi();
-app.MapPost("/api/recruitment-admin/settings", async (RecruitmentAdminRepository repository, RecruitmentSetting request, HttpContext context) =>
+app.MapPost("/api/recruitment-admin/settings", async (RecruitmentAdminRepository repository, PublicPortalUrlResolver publicPortalUrls, RecruitmentSetting request, HttpContext context) =>
 {
     if (!await repository.CanManageConfigurationRecordAsync("settings", request.Id, request.ClientId, CurrentUser(context))) return Results.StatusCode(403);
-    try { return Results.Ok(await repository.SaveSettingAsync(request, CurrentUser(context).Id)); }
+    try {
+        var saved = await repository.SaveSettingAsync(request, CurrentUser(context).Id);
+        saved.PublicPortalBaseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(saved.ClientId);
+        return Results.Ok(saved);
+    }
     catch (InvalidOperationException exception) { return Results.BadRequest(exception.Message); }
 });
 app.MapPost("/api/recruitment-admin/masters", async (RecruitmentAdminRepository repository, RecruitmentMasterValue request, HttpContext context) =>

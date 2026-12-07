@@ -1,7 +1,9 @@
+import RecruitmentReportViewMenu from './RecruitmentReportViewMenu'
+import ViewMenu from './ViewMenu'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Avatar, Badge, Button, Checkbox, Drawer, Empty, Input, Pagination, Segmented, Select, Spin, Tooltip } from 'antd'
+import { Avatar, Badge, Button, Checkbox, Drawer, Empty, Input, Pagination, Select, Space, Spin, Tooltip } from 'antd'
 import { useRecruitmentPreference, useRecruitmentView, type RecruitmentView } from '../hooks/useRecruitmentPreferences'
-import { SearchOutlined } from '@ant-design/icons'
+import { FilterOutlined, SearchOutlined } from '@ant-design/icons'
 import type { TableRowSelection } from 'antd/es/table/interface'
 import DataTable, { type Column } from './DataTable'
 import './RecruitmentTalentWorkspace.css'
@@ -24,8 +26,11 @@ export function RecruitmentFilterPanel({ count, children, onReset }: { count: nu
   const view = useRecruitmentView()
   const [open, setOpen] = useState(false)
   if (view === 'Table') return null
-  const panel = <aside className="candidate-filter-panel"><header><strong>Filters</strong><Badge count={count} showZero color="#5b4ce6" /></header>{children}<Button onClick={onReset}>Reset filters</Button></aside>
-  return <><div className="recruitment-desktop-filters">{panel}</div><Button className="recruitment-mobile-filters" onClick={() => setOpen(true)}>Filters ({count})</Button><Drawer title="Filters" width="min(360px, 94vw)" open={open} onClose={() => setOpen(false)} footer={<Button type="primary" onClick={() => setOpen(false)}>Show results</Button>}>{panel}</Drawer></>
+  return <><Button className="recruitment-filter-toggle" icon={<FilterOutlined />} aria-label={`Filters (${count} active)`} aria-expanded={open} onClick={() => setOpen(true)}>Filters{count > 0 && <Badge count={count} color="#5b4ce6" />}</Button>
+    <Drawer className="recruitment-filter-drawer" title="Filters" width="min(380px, 94vw)" open={open} onClose={() => setOpen(false)} destroyOnClose
+      footer={<Space><Button onClick={onReset}>Reset filters</Button><Button type="primary" onClick={() => setOpen(false)}>Show results</Button></Space>}>
+      <aside className="candidate-filter-panel recruitment-filter-drawer-content">{children}</aside>
+    </Drawer></>
 }
 
 type RecordFilter<T> = { key: string; label: string; value: (row: T) => string; options?: string[]; selectedValue?: string; onChange?: (value: string) => void }
@@ -87,10 +92,15 @@ export default function RecruitmentRecordList<T extends { id: string | number }>
       <div className="candidate-applications-main">
         <div className="candidate-list-toolbar recruitment-record-toolbar">
           <Input allowClear prefix={<SearchOutlined />} value={search} onChange={event => { setSearch(event.target.value); setPage(1) }} placeholder={searchPlaceholder} aria-label="Search records" />
-          <span>Showing <b>{visible.length}</b> of {rows.length}</span>
+          <span>Showing <b>{visible.length}</b> of {rows.length}</span><RecruitmentReportViewMenu />
+          {view !== 'Table' && filters.length > 0 && <RecruitmentFilterPanel count={Object.values(values).filter(Boolean).length} onReset={reset}>
+        {filters.map(filter => <label key={filter.key}><span>{filter.label}</span><Select allowClear showSearch optionFilterProp="label" aria-label={filter.label} placeholder={`All ${filter.label.toLowerCase()}`} value={values[filter.key] || undefined}
+          options={(filter.options ?? [...new Set(rows.map(filter.value).filter(Boolean))].sort()).map(value => ({ value, label: value }))}
+          onChange={value => { if (filter.onChange) filter.onChange(value || ''); else setValues(current => ({ ...current, [filter.key]: value || '' })); setPage(1) }} /></label>)}
+      </RecruitmentFilterPanel>}
           {!!selected.size && <Button size="small" onClick={() => rowSelection?.onChange?.([], [], { type: 'none' })}>Clear selection</Button>}
           {rowSelection && <Tooltip title={multipleGroups ? 'Filter to one job or select one candidate first.' : selectAllDescription || 'Select all matching candidates for this job'}><Checkbox disabled={!selectable.length || Boolean(multipleGroups)} checked={!!selectable.length && selectedCount === selectable.length} indeterminate={selectedCount > 0 && selectedCount < selectable.length} onChange={event => selectAll(event.target.checked)}>Select all</Checkbox></Tooltip>}
-          {!sharedView && !requestedView && <Segmented options={['Cards', 'Table']} value={view} onChange={value => setView(String(value))} />}
+          {!sharedView && !requestedView && <ViewMenu options={['Cards', 'Table']} value={view} onChange={value => setView(String(value))} />}
         </div>
         {view === 'Table' ? <DataTable rows={visible} rowClassName={rowClassName} columns={columns} actions={actions} rowSelection={rowSelection} exportFileName={exportFileName} onExcelExport={onExcelExport} onVisibleRowsChange={onVisibleRowsChange} emptyText={emptyText} hideSearch fillHeight loading={loading} actionsWidth={actionsWidth} /> : <>
           <div className="candidate-application-list">
@@ -109,11 +119,7 @@ export default function RecruitmentRecordList<T extends { id: string | number }>
           {visible.length > 10 && <PageFooterPortal><Pagination className="recruitment-record-pagination" current={currentPage} pageSize={10} total={visible.length} showSizeChanger={false} onChange={setPage} /></PageFooterPortal>}
         </>}
       </div>
-      {view !== 'Table' && <RecruitmentFilterPanel count={Object.values(values).filter(Boolean).length} onReset={reset}>
-        {filters.map(filter => <label key={filter.key}><span>{filter.label}</span><Select allowClear showSearch optionFilterProp="label" aria-label={filter.label} placeholder={`All ${filter.label.toLowerCase()}`} value={values[filter.key] || undefined}
-          options={(filter.options ?? [...new Set(rows.map(filter.value).filter(Boolean))].sort()).map(value => ({ value, label: value }))}
-          onChange={value => { if (filter.onChange) filter.onChange(value || ''); else setValues(current => ({ ...current, [filter.key]: value || '' })); setPage(1) }} /></label>)}
-      </RecruitmentFilterPanel>}
+
     </div>
   </section>
 }

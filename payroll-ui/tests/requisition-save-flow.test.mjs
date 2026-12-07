@@ -7,6 +7,9 @@ import ts from 'typescript'
 const source = readFileSync(new URL('../src/components/RecruitmentRequisitionManager.tsx', import.meta.url), 'utf8')
 const helpers = {}
 new Function('exports', ts.transpileModule(readFileSync(new URL('../src/utils/requisitionOperationError.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(helpers)
+for (const file of ['recruitmentWorkOrderPolicy', 'requisitionEditConfirmation']) {
+  new Function('exports', ts.transpileModule(readFileSync(new URL(`../src/utils/${file}.ts`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(helpers)
+}
 const functions = source.slice(source.indexOf('  function reportSaveFailure('), source.indexOf('  async function openSubmissionReview('))
   + source.slice(source.indexOf('  async function saveRequest('), source.indexOf('  async function submitSelectedRequest('))
 
@@ -14,9 +17,13 @@ function harness(overrides = {}) {
   let values = { id: 123, clientId: 55, positionTitle: 'Synthetic role', sourceParsedJson: 'PRIVATE_SOURCE_SENTINEL', workOrderReview: { clientId: 55, receivedAtUtc: '2026-11-23T10:00:00Z', workOrderNumber: 'SYNTHETIC-WO' } }
   const state = { dialog: true }, calls = { save: 0, upload: 0, submit: 0, snapshots: [], changed: [], hiringCompletions: [], jdCompletions: [] }
   const record = { ...values, workOrderReview: undefined, rfrNumber: 'RFR-SYN-2026-00065', isReplacement: false, budgetAvailable: false, status: 'Draft' }
-  const setters = ['SaveError', 'SaveFailure', 'Saving', 'ActiveRequest', 'WatchedForm', 'ReviewDraft', 'JdOpen', 'EmbeddedJdRefreshKey', 'SourceUploadProgress', 'SourceFile', 'AttachmentRefresh', 'DialogOpen']
+  const setters = ['SaveError', 'SaveFailure', 'Saving', 'ActiveRequest', 'WatchedForm', 'ReviewDraft', 'JdOpen', 'AdvancedOpen', 'EmbeddedJdRefreshKey', 'SourceUploadProgress', 'SourceFile', 'AttachmentRefresh', 'DialogOpen']
   const context = vm.createContext({
     Error, Number, Date, ...helpers,
+    pendingJdRef: { current: null }, validateDescription: () => '', normalizeDescription: value => value,
+    workOrderProcessEnabled: true, showFieldCorrections: async () => {},
+    getRecruitmentRequisitionEditImpact: async () => ({ ok: true, data: { hasPublishedJobs: false } }),
+    Modal: { confirm: options => options.onCancel() },
     saving: false, sourceParsing: false, sourcePrefillLoading: false, requesterUnresolved: false,
     saveInFlight: { current: false }, watchedForm: { id: 123 }, embeddedJdRef: { current: null }, activeRequest: record,
     session: { user: { id: 81 } }, activeBrowserDraftKey: { current: 'old-browser-draft' }, sourceFileRef: { current: null },
@@ -36,6 +43,10 @@ function harness(overrides = {}) {
     ...Object.fromEntries(setters.map(name => ['set' + name, value => { state[name] = typeof value === 'function' ? value(state[name]) : value }])),
     ...overrides,
   })
+  if (context.embeddedJdRef.current) context.embeddedJdRef.current = {
+    getDraftDescription: () => null, hasDraftEdits: () => false, getCurrentDescription: () => null,
+    ...context.embeddedJdRef.current,
+  }
   vm.runInContext(ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context)
   return { context, state, calls, record, values: () => values }
 }
@@ -50,6 +61,20 @@ test('an unconfirmed request save retains fields/source and never proceeds to up
   assert.equal(h.calls.upload, 0); assert.equal(h.calls.submit, 0)
   assert.equal(h.context.saveInFlight.current, false)
   assert.doesNotMatch(JSON.stringify(h.state.SaveFailure), /PRIVATE_SOURCE_SENTINEL/)
+})
+
+test('a required or invalid dropdown shows its exact field error before any save request', async () => {
+  for (const [field, error] of [['clientId', 'Select the hiring client.'], ['experienceRange', 'Select an active experience for this client, or clear this optional field.']]) {
+    const h = harness()
+    let revealed
+    h.context.form.validateFields = async () => { throw { errorFields: [{ name: [field], errors: [error] }] } }
+    h.context.showFieldCorrections = async issues => { revealed = issues }
+    await h.context.saveRequest(false)
+    assert.equal(h.calls.save, 0)
+    assert.equal(h.state.SaveError, error)
+    assert.equal(revealed[0].name[0], field)
+    assert.equal(revealed[0].errors[0], error)
+  }
 })
 
 test('an attachment failure keeps the confirmed request ID and reviewed fields without a submission', async () => {
@@ -174,4 +199,42 @@ test('guided submission keeps the native approval wait and never reports the req
   assert.match(h.calls.hiringCompletions[0][0], /Pending Approval.*configured approver/)
   assert.equal(h.calls.hiringCompletions[0][2].suggestNext, false)
   assert.equal(h.state.SaveFailure, null)
+})
+
+test('published request cancellation stops JD save, request save, source upload and submission', async () => {
+  let jdSaves = 0, confirmations = 0
+  const h = harness({
+    getRecruitmentRequisitionEditImpact: async () => ({ ok: true, data: { hasPublishedJobs: true } }),
+    Modal: { confirm: options => { confirmations++; options.onCancel() } },
+    embeddedJdRef: { current: { saveDraftIfNeeded: async () => { jdSaves++; return true } } },
+  })
+  await h.context.saveRequest(true)
+  assert.equal(confirmations, 1); assert.equal(jdSaves, 0)
+  assert.equal(h.calls.save, 0); assert.equal(h.calls.upload, 0); assert.equal(h.calls.submit, 0)
+  assert.equal(h.context.saveInFlight.current, false)
+})
+
+test('each published update requires a fresh acknowledgement and never stores it in the browser draft', async () => {
+  let confirmations = 0
+  const payloads = []
+  const h = harness({
+    getRecruitmentRequisitionEditImpact: async () => ({ ok: true, data: { hasPublishedJobs: true } }),
+    Modal: { confirm: options => { confirmations++; options.onOk() } },
+    saveRecruitmentRequisition: async value => { payloads.push(value); return { ok: true, data: h.record } },
+  })
+  await h.context.saveRequest(false)
+  await h.context.saveRequest(false)
+  assert.equal(confirmations, 2); assert.equal(payloads.length, 2)
+  assert.ok(payloads.every(value => value.confirmPublishedChanges === true))
+  assert.ok(h.calls.snapshots.every(value => value.confirmPublishedChanges !== true))
+})
+
+test('failed publication lookup prevents saving while unpublished requests need no confirmation', async () => {
+  const blocked = harness({ getRecruitmentRequisitionEditImpact: async () => ({ ok: false, data: null, error: 'Lookup failed' }) })
+  await blocked.context.saveRequest(false)
+  assert.equal(blocked.calls.save, 0); assert.match(blocked.state.SaveError, /Lookup failed/)
+  let confirmations = 0
+  const open = harness({ Modal: { confirm: () => { confirmations++ } } })
+  await open.context.saveRequest(false)
+  assert.equal(confirmations, 0); assert.equal(open.calls.save, 1)
 })

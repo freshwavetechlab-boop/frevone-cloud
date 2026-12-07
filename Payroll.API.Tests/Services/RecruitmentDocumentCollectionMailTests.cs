@@ -1,18 +1,15 @@
-using Microsoft.Extensions.Configuration;
 using Payroll.API.Services;
 
 namespace Payroll.API.Tests.Services;
 
 public sealed class RecruitmentDocumentCollectionMailTests
 {
-    private static IConfiguration Config(string? url) => new ConfigurationBuilder()
-        .AddInMemoryCollection(new Dictionary<string, string?> { ["PublicPortal:BaseUrl"] = url }).Build();
-
     [Fact]
-    public void UploadLinkUsesConfiguredPortalAndOpaqueTokenOnly()
+    public void UploadLinkUsesGeneratedClientAddressAndOpaqueTokenOnly()
     {
-        Assert.Equal("https://careers.example.invalid/candidate-documents/opaque_token-19", RecruitmentDocumentCollectionMail.BuildUploadUrl(Config("https://careers.example.invalid/"), "opaque_token-19"));
-        Assert.Equal("http://127.0.0.1:5207/candidate-documents/local", RecruitmentDocumentCollectionMail.BuildUploadUrl(Config("http://127.0.0.1:5207"), "local"));
+        Assert.Equal("https://client.frevone.example.invalid/candidate-documents/opaque_token-19", RecruitmentDocumentCollectionMail.BuildUploadUrl("https://client.frevone.example.invalid/", "opaque_token-19"));
+        Assert.Equal("http://127.0.0.1:5207/candidate-documents/local", RecruitmentDocumentCollectionMail.BuildUploadUrl("http://127.0.0.1:5207", "local"));
+        Assert.Equal("http://client.localhost:5173/candidate-documents/local", RecruitmentDocumentCollectionMail.BuildUploadUrl("http://client.localhost:5173", "local"));
     }
 
     [Theory]
@@ -23,7 +20,7 @@ public sealed class RecruitmentDocumentCollectionMailTests
     [InlineData("https://example.invalid/?redirect=other")]
     [InlineData("https://example.invalid/#fragment")]
     public void UploadLinkRejectsMissingOrUnsafePortal(string? portal)
-        => Assert.Throws<InvalidOperationException>(() => RecruitmentDocumentCollectionMail.BuildUploadUrl(Config(portal), "opaque-token"));
+        => Assert.Throws<InvalidOperationException>(() => RecruitmentDocumentCollectionMail.BuildUploadUrl(portal, "opaque-token"));
 
     [Theory]
     [InlineData("")]
@@ -31,7 +28,7 @@ public sealed class RecruitmentDocumentCollectionMailTests
     [InlineData("token\" onclick=\"bad")]
     [InlineData("token?email=person@example.invalid")]
     public void UploadLinkRejectsNonOpaqueTokens(string token)
-        => Assert.Throws<InvalidOperationException>(() => RecruitmentDocumentCollectionMail.BuildUploadUrl(Config("https://example.invalid"), token));
+        => Assert.Throws<InvalidOperationException>(() => RecruitmentDocumentCollectionMail.BuildUploadUrl("https://example.invalid", token));
 
     [Fact]
     public void MailContainsDirectNoLoginLinkAndSingleSubmissionInstruction()

@@ -10,6 +10,7 @@ const walk = (node, predicate) => Array.isArray(node) ? node.flatMap(child => wa
 const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]))
 
 function provider(options = {}) {
+  let policy = options.policy || { agenticModeEnabled: true, pipelineAgentEnabled: true }
   const slots = [], preferences = new Map(), local = options.local || new Map(), session = options.session || new Map(), notifications = [], navigation = []; let cursor = 0, effects = [], dirty = true, tree, action
   const environment = { localStorage: { getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value) }, sessionStorage: { getItem: key => session.get(key) ?? null, setItem: (key, value) => session.set(key, value) } }
   let props = { clientId: 55, scope: 'actor', permissions: ['settings.manage'], clients: [{ id: 55, name: 'Synthetic client' }, { id: 70, name: 'Other client' }], onNavigate: (...args) => navigation.push(args), onClientChange() {}, children: 'Native workspace remains mounted', ...options.props }
@@ -29,6 +30,7 @@ function provider(options = {}) {
   }
   if (options.realPreferences) useSessionPreference = evaluate('hooks/useRecruitmentPreferences.ts', name => name === 'react' ? hooks : {}, environment).useSessionPreference
   const module = evaluate('components/agentic/RecruitmentAgenticContext.tsx', name => {
+    if (name === '../../hooks/useClientAssistantPolicy') return { useClientAssistantPolicy: () => policy }
     if (name === 'react') return hooks
     if (name === 'react/jsx-runtime') return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) }
     if (name === '../../utils/recruitmentAgentic') return model
@@ -42,8 +44,21 @@ function provider(options = {}) {
   const render = next => { props = { ...props, ...next }; let count = 0; do { dirty = false; cursor = 0; effects = []; tree = module.RecruitmentAgenticProvider(props); effects.forEach(fn => fn()); if (++count > 30) throw Error('Provider did not settle') } while (dirty) }
   const conversation = () => walk(tree, (_, node) => node.type === 'Conversation')[0]
   render()
-  return { notifications, navigation, preferences, local, session, render, conversation, open() { action.run(); render() }, unmount() { slots.forEach(slot => slot?.cleanup?.()) } }
+  return { notifications, navigation, preferences, local, session, render, conversation, setPolicy(value) { policy = value; render() }, action: () => action, open() { action.run(); render() }, unmount() { slots.forEach(slot => slot?.cleanup?.()) } }
 }
+
+test('client policy removes the assistant and suspends its mounted conversation without deleting drafts', () => {
+  const view = provider()
+  view.open(); view.conversation().onStart('work-order'); view.render()
+  const sessionId = view.conversation().inlineTask.sessionId
+  view.setPolicy({ agenticModeEnabled: false, pipelineAgentEnabled: true })
+  assert.equal(view.action(), null)
+  assert.equal(view.conversation(), undefined)
+  view.setPolicy({ agenticModeEnabled: true, pipelineAgentEnabled: false })
+  assert.equal(view.conversation().inlineTask.sessionId, sessionId)
+  assert.ok(!view.conversation().available.some(task => task.id === 'pipeline-setup'))
+  assert.ok(view.conversation().available.some(task => task.id === 'work-order'))
+})
 
 test('every allowed catalogue task launches inline in the same chat without navigation or legacy adapters', () => {
   for (const task of model.recruitmentAgenticTasks) {

@@ -1,3 +1,4 @@
+import { useClientAssistantPolicy } from '../hooks/useClientAssistantPolicy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Alert, Button, Drawer, Dropdown, Form, Input, InputNumber, Select, Space, Spin, Tabs, Tag } from 'antd'
@@ -32,6 +33,7 @@ type AgenticBulkRosterMode = RosterExchangeMode | 'Release'
 export default function RecruitmentDocumentRosterLauncher({ clientId, onChanged, openRequest = 0 }: { clientId: number; onChanged: () => Promise<void>; openRequest?: number }) {
   const location = useLocation()
   const session = useAuthSession()
+  const assistantPolicy = useClientAssistantPolicy(clientId)
   const permissions = rosterPermissions(session?.user.permissions || [])
   const canOpen = permissions.canImport || permissions.canManageOffers || permissions.canRelease
   const accessScope = JSON.stringify([session?.user.id, session?.user.clientAccessMode, session?.user.assignedClientIds, session?.user.recruitmentScopeMode, session?.user.recruitmentLocationIds])
@@ -67,7 +69,7 @@ export default function RecruitmentDocumentRosterLauncher({ clientId, onChanged,
   useEffect(() => {
     if (openRequest > 0 && clientId > 0 && canOpen) { setOpen(true); void loadTemplates(true) }
   }, [openRequest, clientId, canOpen, loadTemplates])
-  useRegisterAgenticAction(clientId > 0 && (permissions.canImport || permissions.canManageOffers) ? {
+  useRegisterAgenticAction(assistantPolicy.agenticModeEnabled && clientId > 0 && (permissions.canImport || permissions.canManageOffers) ? {
     id: 'recruitment-hiring-setup', title: 'Set up imported hiring', description: 'Work order, JD and hiring journey from imported offers',
     run: () => { setAssistantRequest(value => value + 1); setOpen(true); void loadTemplates(true) },
   } : null)
@@ -105,6 +107,7 @@ export default function RecruitmentDocumentRosterLauncher({ clientId, onChanged,
 function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, initialAssistant = 0, bulkRequest, onBulkComplete, onBulkReleaseComplete, onBulkCancel }: { clientId: number; templates: DocumentTemplate[]; onClose: () => void; onChanged: () => Promise<void>; initialAssistant?: number;
   bulkRequest?: { request: number; mode: AgenticBulkRosterMode } | null; onBulkComplete?: (mode: RosterExchangeMode, result: RosterExchangeResult) => void; onBulkReleaseComplete?: (text: string) => void; onBulkCancel?: () => void }) {
   const session = useAuthSession()
+  const assistantPolicy = useClientAssistantPolicy(clientId)
   const canHardDelete = canHardDeleteRecruitmentOffers(session?.user)
   const { canManageOffers, canImport, canRelease } = rosterPermissions(session?.user.permissions || [])
   const preferenceScope = `recruitment.document-roster:${session?.user.id}:${clientId}`
@@ -280,10 +283,10 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
     catch (e) { setError(e instanceof Error ? e.message : 'Unable to save document details.') }
     finally { if (alive.current) setBusy(false) }
   }
-  const assistantVisible = assistantEntry || assistantIds !== null
+  const assistantVisible = assistantPolicy.agenticModeEnabled && (assistantEntry || assistantIds !== null)
   const assistantScopeRows = tableView?.source === baseVisible ? visible : baseVisible
   return <><Drawer open={!importOpen && !correcting && !signatureOpen && !mailRequest} title="Employee lists & offer letters" className="recruitment-document-roster" width="min(1380px, 98vw)" onClose={() => { if (!busy && !signatureOpen && !assistantBusy) assistantVisible ? (setAssistantEntry(false), setAssistantIds(null)) : onClose() }} closable={!busy && !signatureOpen && !assistantBusy} maskClosable={!busy && !signatureOpen && !assistantBusy} footer={assistantVisible ? null : <Button disabled={busy || !!signatureOpen} onClick={onClose}>Close</Button>}>
-    {assistantEntry ? <AgenticAssistant title="Hiring setup assistant" questions={[{ id: 'profiles', title: 'Which profiles would you like to set up?', fields: [{ id: 'answer', label: 'Profile selection', kind: 'choice', suggestedValue: selectedRows.length ? 'Selected' : assistantScopeRows.length ? 'Visible' : 'Import', choices: [
+    {assistantPolicy.agenticModeEnabled && assistantEntry ? <AgenticAssistant title="Hiring setup assistant" questions={[{ id: 'profiles', title: 'Which profiles would you like to set up?', fields: [{ id: 'answer', label: 'Profile selection', kind: 'choice', suggestedValue: selectedRows.length ? 'Selected' : assistantScopeRows.length ? 'Visible' : 'Import', choices: [
       ...(selectedRows.length ? [{ value: 'Selected', label: `Selected profiles (${selectedRows.length})`, recommended: true }] : []),
       ...(assistantScopeRows.length ? [{ value: 'Visible', label: `${tableView?.source === baseVisible ? 'Current filtered list' : 'Client list'} (${Math.min(assistantScopeRows.length, 200)}${assistantScopeRows.length > 200 ? ' — first 200' : ''})` }] : []),
       ...(canImport ? [{ value: 'Import', label: 'Import a new employee list' }] : []),
@@ -292,7 +295,7 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
       setAssistantEntry(false)
       if (choice === 'Import') setImportOpen(true)
       else setAssistantIds((choice === 'Selected' ? selectedRows : assistantScopeRows.slice(0, 200)).map(row => row.id))
-    }} /> : assistantIds !== null ? <RecruitmentOfferSetupAssistant key={`${clientId}:${assistantIds.join(',')}`} clientId={clientId} rosterIds={assistantIds}
+    }} /> : assistantPolicy.agenticModeEnabled && assistantIds !== null ? <RecruitmentOfferSetupAssistant key={`${clientId}:${assistantIds.join(',')}`} clientId={clientId} rosterIds={assistantIds}
       onBusyChange={setAssistantBusy} onCancel={() => { if (!assistantBusy) setAssistantIds(null) }} onDone={async setup => { setAssistantIds(null); await load(); await onChanged(); setNotice(setup?.message || 'Hiring setup saved for the selected profiles.') }} /> : <>
     <div className="document-roster-toolbar"><Space wrap className={`document-roster-filter-controls${mobileFilters ? ' is-open' : ''}`}><Select aria-label="Employee list import batch" title="Import batches identify separate uploaded lists within this client." style={{ minWidth: 220, maxWidth: 360 }} value={group} options={[{ value: '', label: 'All import batches' }, ...[...new Set(rows.map(r => r.sourceGroup))].map(value => ({ value, label: value }))]} onChange={setGroup} />
       <Select aria-label="Roster work location filter" showSearch optionFilterProp="label" className="document-roster-location-select" value={workLocationFilter} options={[{ value: 0, label: 'All permitted work locations' }, { value: -1, label: 'Not linked to a work location' }, ...locations.map(location => ({ value: location.id, label: location.name }))]} onChange={setWorkLocationFilter} />
@@ -300,7 +303,7 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
       <Tag>{visible.length} shown</Tag><Tag color="green">{ready.length} letter ready</Tag><Tag color="orange">{visible.length - ready.length} need details</Tag></Space>
       <Space wrap className="document-roster-desktop-actions"><Button icon={<ReloadOutlined />} disabled={busy} onClick={() => void load()}>Refresh</Button>{canImport && <Button type="primary" icon={<UploadOutlined />} disabled={busy} onClick={() => setImportOpen(true)}>Import employee list</Button>}{canCorrectMaster && <Button disabled={busy || !rows.length} onClick={() => setCorrecting(true)}>Update Corrected Version</Button>}<Button disabled={busy || !visible.length} onClick={() => setSelected(current => [...new Set([...current, ...visible.slice(0, 200).map(row => row.id)])].slice(0, 200))}>{visible.length > 200 ? 'Select first 200' : `Select all (${visible.length})`}</Button><Button disabled={busy || !ready.length} onClick={() => setSelected(current => [...new Set([...current, ...ready.slice(0, 200).map(row => row.id)])].slice(0, 200))}>Select letter-ready ({ready.length > 200 ? 'first 200' : ready.length})</Button><Button disabled={busy || !selected.length} onClick={() => setSelected([])}>Clear selection</Button>{!!selected.length && <Tag>{selected.length} selected{selected.length !== selectedRows.length ? ` · ${selectedRows.length} in this view` : ''}</Tag>}
         {canCreateJd && <Button icon={<FileTextOutlined />} disabled={busy || !selectedJdRows.length} title="Create a simple JD for each selected position name and reuse matching roles." onClick={() => void createSelectedJds()}>Create selected JDs ({selectedJdRows.length})</Button>}
-        {(canImport || canManageOffers) && <Button icon={<RobotOutlined />} disabled={busy || loading} onClick={() => selectedRows.length ? setAssistantIds(selectedRows.map(row => row.id)) : setAssistantEntry(true)}>Agentic mode</Button>}
+        {assistantPolicy.agenticModeEnabled && (canImport || canManageOffers) && <Button icon={<RobotOutlined />} disabled={busy || loading} onClick={() => selectedRows.length ? setAssistantIds(selectedRows.map(row => row.id)) : setAssistantEntry(true)}>Agentic mode</Button>}
         {canManageOffers && <Button disabled={busy || !selectedRows.length || !locations.length} onClick={() => { setLinkLocationId(undefined); setLinkOpen(true) }}>Set work location ({selectedRows.length})</Button>}
         {canManageOffers && <Button disabled={busy} onClick={() => setSignatureOpen(true)}>Signature &amp; stamp</Button>}
         <Button icon={<DownloadOutlined />} disabled={busy || !selectedReady.length} loading={busy && !edit && !linkOpen} onClick={() => void generate(selectedReady)}>Download selected drafts ({selectedReady.length})</Button>
@@ -317,7 +320,7 @@ function RecruitmentDocumentRoster({ clientId, templates, onClose, onChanged, in
           { key: 'ready', label: `Select ready (${Math.min(ready.length, 200)})`, disabled: !ready.length, onClick: () => setSelected(current => [...new Set([...current, ...ready.slice(0, 200).map(row => row.id)])].slice(0, 200)) },
           { key: 'drafts', label: `Download selected drafts (${selectedReady.length})`, disabled: !selectedReady.length, onClick: () => void generate(selectedReady) },
           ...(canCreateJd ? [{ key: 'jds', label: `Create selected JDs (${selectedJdRows.length})`, disabled: !selectedJdRows.length, onClick: () => void createSelectedJds() }] : []),
-          ...((canImport || canManageOffers) ? [{ key: 'agentic', label: 'Agentic mode', onClick: () => selectedRows.length ? setAssistantIds(selectedRows.map(row => row.id)) : setAssistantEntry(true) }] : []),
+          ...((assistantPolicy.agenticModeEnabled && (canImport || canManageOffers)) ? [{ key: 'agentic', label: 'Agentic mode', onClick: () => selectedRows.length ? setAssistantIds(selectedRows.map(row => row.id)) : setAssistantEntry(true) }] : []),
           ...(canManageOffers ? [{ key: 'location', label: 'Set work location', disabled: !selectedRows.length, onClick: () => { setLinkLocationId(undefined); setLinkOpen(true) } }, { key: 'sign', label: 'Signature & stamp', onClick: () => setSignatureOpen(true) }] : []),
         ] }}><Button disabled={busy}>More</Button></Dropdown>
       </Space></div>

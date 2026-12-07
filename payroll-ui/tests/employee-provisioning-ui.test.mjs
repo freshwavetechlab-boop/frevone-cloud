@@ -30,6 +30,7 @@ function mount(overrides = {}, initialQuery = 'clientId=42') {
     if (name === 'react-router-dom') return { useSearchParams: () => [params, setParams] }
     if (name === 'antd') return antd
     if (name === '@ant-design/icons') return new Proxy({}, { get: (_, key) => node(String(key)) })
+    if (name === './ViewMenu') return { __esModule: true, default: node('ViewMenu') }
     if (name === './DataTable') return { __esModule: true, default: DataTable }
     if (name === './SearchSelect') return { __esModule: true, default: SearchSelect }
     if (name === './PayrollScopeSelect') return { __esModule: true, default: PayrollScopeSelect }

@@ -1,7 +1,8 @@
+import ViewMenu from './ViewMenu'
 import { clientChoice, clientSelectProps } from './ClientOption'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, Button, Checkbox, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag } from 'antd'
+import { Alert, Button, Checkbox, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tabs, Tag } from 'antd'
 import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SyncOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { useAuthSession } from './AuthGate'
 import { PageHeaderPortal } from './layout/AppPageHeader'
@@ -143,7 +144,7 @@ export default function AttendanceApiIntegrator() {
   return <RecruitmentViewContext.Provider value={{ view, scope: `${session?.user.id}:${clientId}`, namespace: 'attendance-api-adapters.ui' }}>
     <section className="recruitment-viewport attendance-adapter-workspace" data-testid="attendance-api-integrator">
       <PageHeaderPortal slot="attendance-adapters-client-controls"><Select aria-label="Attendance adapter client" value={clientId || undefined} disabled={busy} onChange={changeClient} placeholder="Select client" {...clientSelectProps(clients.map(clientChoice))} style={{ minWidth: 180, maxWidth: '100%' }} /></PageHeaderPortal>
-      <PageHeaderPortal slot="attendance-adapters-view-controls"><Segmented aria-label="Adapter view" options={['Cards', 'Table']} value={view} onChange={v => setView(v as RecruitmentView)} /></PageHeaderPortal>
+      <PageHeaderPortal slot="attendance-adapters-view-controls"><ViewMenu aria-label="Adapter view" options={['Cards', 'Table']} value={view} onChange={v => setView(v as RecruitmentView)} /></PageHeaderPortal>
       <PageHeaderPortal slot="attendance-adapters-page-controls"><Space wrap><Button aria-label="Refresh" icon={<ReloadOutlined />} disabled={!clientId || busy} onClick={() => { setLoading(true); void load().finally(() => setLoading(false)) }}>Refresh</Button><Button aria-label="Add adapter" type="primary" icon={<PlusOutlined />} disabled={!clientId || busy} onClick={() => edit(emptyAttendanceAdapter(clientId))}>Add adapter</Button><Button disabled={!clientId || busy} onClick={() => edit(idmsAttendanceAdapter(clientId))}>Use iDMS preset</Button></Space></PageHeaderPortal>
       {message && <Alert type="info" showIcon message={message} closable onClose={() => setMessage('')} />}
       {!loading && feed.clientId === clientId && clientId > 0 && devices.length === 0 && <Alert type="info" showIcon message={<>Register a punch machine for this client in <Link to={`/settings/leave-attendance/attendance?clientId=${clientId}`}>Attendance settings</Link>, then generate its key in <Link to="/workflows/api-catalog">API Catalog</Link>.</>} />}

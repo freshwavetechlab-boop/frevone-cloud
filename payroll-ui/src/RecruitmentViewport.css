@@ -191,3 +191,5 @@
   .recruitment-viewport .candidate-list-toolbar { padding: 6px; }
   .recruitment-viewport .candidate-status-strip button { min-height: 44px; padding: 4px 6px; }
 }
+
+.recruitment-page-purpose { margin: 0; flex: 0 0 auto; color: var(--text-secondary, #64748b); font-size: 12px; line-height: 1.5; }

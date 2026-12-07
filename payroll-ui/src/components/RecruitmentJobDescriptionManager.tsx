@@ -1,3 +1,4 @@
+import RecruitmentDeleteConfirm from './RecruitmentDeleteConfirm'
 import { clientChoice, clientSelectProps } from './ClientOption'
 import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -7,11 +8,12 @@ import {
 } from '@ant-design/icons'
 import {
   Alert, Button, Card, Col, Collapse, Descriptions, Empty, Form, Input, InputNumber, List,
-  Modal, Popconfirm, Progress, Radio, Row, Select, Slider, Space, Spin, Switch, Tabs, Tag, Tooltip, Typography, message,
+  Modal, Progress, Radio, Row, Select, Slider, Space, Spin, Switch, Tabs, Tag, Tooltip, Typography, message,
 } from 'antd'
 import { useAuthSession } from './AuthGate'
 import RecruitmentWorkspaceLayout from './RecruitmentWorkspaceLayout'
 import EntityAttachmentPanel from './EntityAttachmentPanel'
+import HiringSourcePreview from './HiringSourcePreview'
 import { useNavigate } from 'react-router-dom'
 import { getClients } from '../services/payrollService'
 import { getRecruitmentRequisitions, parseRecruitmentRequestDocument } from '../services/recruitmentService'
@@ -92,8 +94,8 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
   const [approvalProgressLoading, setApprovalProgressLoading] = useState(false)
   const [approvalProgressError, setApprovalProgressError] = useState('')
   const [approvalProgressRefreshKey, setApprovalProgressRefreshKey] = useState(0)
-  const [editorStep, setEditorStep] = useState<EditorStep>('role')
-  const [editorSection, setEditorSection] = useState<EditorSection>('role')
+  const [editorStep, setEditorStep] = useState<EditorStep>('screening')
+  const [editorSection, setEditorSection] = useState<EditorSection>('skills')
   const [additionalTab, setAdditionalTab] = useState('certifications')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [sourceFile, setSourceFile] = useState<File | null>(null)
@@ -386,7 +388,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
       const response = await deleteRecruitmentJobDescription(id)
       if (!response.ok) {
         setDeleteError(response.error || 'The JD version could not be deleted.')
-        return
+        throw new Error(response.error || 'The JD version could not be deleted.')
       }
       if (draft?.id === id) {
         clearSourceDraft()
@@ -452,7 +454,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
     else withDraftGuard(() => navigate(`/recruitment/requisitions?new=1${clientId ? `&clientId=${clientId}` : ''}`))
   }
 
-  async function parseSourceFile(file: File) {
+  async function parseSourceFile(file: File, suggest = false) {
     if (!draft || !selectedRequisition || editingDisabled) return
     if (!/\.(pdf|docx|txt)$/i.test(file.name)) return void message.error('Choose a PDF, DOCX or text document.')
     if (file.size > 10 * 1024 * 1024) return void message.error('Choose a document of 10 MB or smaller.')
@@ -461,6 +463,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
     setSourceReview(null)
     setSourceUploadError('')
     setSourceUploadProgress(0)
+    if (!suggest) return
     setSourceParsing(true)
     try {
       const response = await parseRecruitmentRequestDocument(file, selectedRequisition.clientId)
@@ -520,9 +523,8 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
       lastSaveFailure.current = { error, requestSent: false }
       if (silent) return false
       const lengthIssue = jdFieldLengthIssues(draft)[0]
-      if (lengthIssue && draft.title.trim() && draft.summary.trim()) reviewLengthIssue(lengthIssue)
-      else selectSection(!draft.title.trim() || !draft.summary.trim() ? 'role'
-        : !draft.responsibilities.some(row => row.responsibilityText.trim()) ? 'responsibilities' : 'skills')
+      if (lengthIssue) reviewLengthIssue(lengthIssue)
+      else selectSection(!draft.title.trim() ? 'role' : 'skills')
       message.warning(error)
       return false
     }
@@ -576,7 +578,7 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
 
   const versionHistory = <>
     {deleteError && <Alert type="error" showIcon message="JD could not be deleted" description={deleteError} />}
-    <List dataSource={versions} locale={{ emptyText: 'No saved versions yet.' }} renderItem={row => <List.Item className={draft?.id === row.id ? 'active' : ''} onClick={historyOnly || deletingId ? undefined : () => void chooseVersion(row.id)} actions={canDelete ? [<Popconfirm key="delete" title="Delete this JD version?" description="Delete linked postings first. ATS-scored versions are retained for audit." okText="Delete" okButtonProps={{ danger: true }} onConfirm={async event => { event?.stopPropagation(); await deleteVersion(row.id) }} onCancel={event => event?.stopPropagation()}><Button data-testid={`delete-jd-${row.id}`} loading={deletingId === row.id} disabled={saving || sourceParsing || Boolean(deletingId)} aria-label="Delete job description" danger size="small" icon={<DeleteOutlined />} onClick={event => event.stopPropagation()} /></Popconfirm>] : []}>
+    <List dataSource={versions} locale={{ emptyText: 'No saved versions yet.' }} renderItem={row => <List.Item className={draft?.id === row.id ? 'active' : ''} onClick={historyOnly || deletingId ? undefined : () => void chooseVersion(row.id)} actions={canDelete ? [<RecruitmentDeleteConfirm kind="job-descriptions" recordId={row.id} reference={`JD version ${row.versionNumber}`} key="delete" title="Delete this JD version?" description="Delete linked postings first. ATS-scored versions are retained for audit." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => deleteVersion(row.id)} onCancel={event => event?.stopPropagation()}><Button data-testid={`delete-jd-${row.id}`} loading={deletingId === row.id} disabled={saving || sourceParsing || Boolean(deletingId)} aria-label="Delete job description" danger size="small" icon={<DeleteOutlined />} onClick={event => event.stopPropagation()} /></RecruitmentDeleteConfirm>] : []}>
             <List.Item.Meta title={<Space><span>Version {row.versionNumber}</span><StatusTag status={row.status} /></Space>} description={row.title || 'Untitled job description'} />
           </List.Item>} />
   </>
@@ -636,9 +638,11 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
             </Space>
               {!embedded && <Button icon={<FileTextOutlined />} onClick={openSourceDocument}>Source document</Button>}
           </div>
+          <Alert type="info" showIcon message="Maintain ATS scoring criteria here" description="The uploaded document contains the detailed JD. Review skills, experience and screening requirements below. Re-entering the summary and responsibilities is optional." />
+          {sourceFile && <HiringSourcePreview file={sourceFile} />}
           <Tabs className="jd-editor-steps" activeKey={editorStep} onChange={selectStep} items={[
-            { key: 'role', label: <span data-testid="jd-step-role"><FileTextOutlined /> 1. Role details</span> },
-            { key: 'screening', label: <span data-testid="jd-step-screening"><RobotOutlined /> 2. Skills & screening</span> },
+            { key: 'role', label: <span data-testid="jd-step-role"><FileTextOutlined /> Optional description</span> },
+            { key: 'screening', label: <span data-testid="jd-step-screening"><RobotOutlined /> ATS scoring criteria</span> },
           ]} />
           <RecruitmentWorkspaceLayout className="jd-section-workspace" ariaLabel="Job description editor" activeKey={editorSection} onChange={selectSection}
             navigation={editorStep === 'role' ? [
@@ -674,18 +678,18 @@ const RecruitmentJobDescriptionManager = forwardRef<RecruitmentJobDescriptionMan
           </div>
           {editorSection === 'role' && <Card size="small" title="Role overview">
             {!embedded && !readOnly && <div className="jd-source-import" data-testid="jd-source-import">
-              <div><Typography.Text strong>Start with a hiring request or JD document</Typography.Text><Typography.Text type="secondary">Upload a PDF, DOCX or TXT. Review the suggestions; the original attaches when you save this JD.</Typography.Text></div>
+              <div><Typography.Text strong>Start with a hiring request or JD document</Typography.Text><Typography.Text type="secondary">Upload a PDF, DOCX or TXT. The original attaches when you save; ATS suggestions are optional.</Typography.Text></div>
               <label className={`jd-source-picker${editingDisabled ? ' is-disabled' : ''}`}><input data-testid="jd-source-file" type="file" accept=".pdf,.docx,.txt" disabled={editingDisabled} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void parseSourceFile(file) }} /><UploadOutlined /><span>{sourceParsing ? 'Reading document...' : sourceFile ? 'Choose another document' : 'Upload document'}</span></label>
             </div>}
-            {sourceFile && <div className="jd-source-selection"><FileTextOutlined /><span>{sourceFile.name}</span><Tag color="orange">{saving && sourceUploadProgress > 0 ? `Attaching ${sourceUploadProgress}%` : 'Pending attachment'}</Tag><Button type="text" size="small" disabled={saving || sourceParsing} onClick={clearSourceDraft}>Remove file</Button>{sourceReview && !sourceReview.fields.length && <Button size="small" icon={<ReloadOutlined />} disabled={editingDisabled} onClick={() => void parseSourceFile(sourceFile)}>Retry reading</Button>}</div>}
-            {sourceReview && <Alert className="jd-source-review" data-testid="jd-source-review" type={sourceReview.fields.length ? 'info' : 'warning'} showIcon message={sourceReview.fields.length ? `Review prefilled sections: ${sourceReview.fields.join(', ')}` : 'Complete the JD manually'} description={<><span>Review the title, summary, responsibilities and required skills before saving. Client and hiring-request identity are unchanged.</span>{sourceReview.warnings.map((warning, index) => <div key={index}>{warning}</div>)}</>} />}
-            {selectedRequisition.sourceDocumentName && <Alert className="jd-prefill-notice" type="info" showIcon message={`Source: ${selectedRequisition.sourceDocumentName}`} description="Details from the hiring request are prefilled in a new JD. Review and edit them before saving." />}
+            {sourceFile && <div className="jd-source-selection"><FileTextOutlined /><span>{sourceFile.name}</span><Tag color="orange">{saving && sourceUploadProgress > 0 ? `Attaching ${sourceUploadProgress}%` : 'Pending attachment'}</Tag><Button type="text" size="small" disabled={saving || sourceParsing} onClick={clearSourceDraft}>Remove file</Button><Button size="small" icon={<ReloadOutlined />} disabled={editingDisabled} onClick={() => void parseSourceFile(sourceFile, true)}>Suggest ATS criteria (optional)</Button></div>}
+            {sourceReview && <Alert className="jd-source-review" data-testid="jd-source-review" type={sourceReview.fields.length ? 'info' : 'warning'} showIcon message={sourceReview.fields.length ? `Review prefilled sections: ${sourceReview.fields.join(', ')}` : 'Complete the JD manually'} description={<><span>Review suggested ATS criteria before saving. The uploaded document remains the detailed JD; client and hiring-request identity are unchanged.</span>{sourceReview.warnings.map((warning, index) => <div key={index}>{warning}</div>)}</>} />}
+            {selectedRequisition.sourceDocumentName && <Alert className="jd-prefill-notice" type="info" showIcon message={`Source: ${selectedRequisition.sourceDocumentName}`} description="Use the original document for the detailed role description. Maintain only the criteria needed for resume scoring." />}
             <Form layout="vertical" disabled={editingDisabled}>
               <Row gutter={14}>
                 <Col xs={24} lg={14}><Form.Item label="Public role title" required {...lengthFeedback('title', draft.title)}><Input aria-label="Public role title" aria-invalid={Boolean(jdTextLength('title', draft.title).error)} value={draft.title} onChange={event => patch({ title: event.target.value })} /></Form.Item></Col>
                 <Col xs={24} lg={10}><Form.Item label="Internal position"><Input value={`${selectedRequisition.positionTitle} (${selectedRequisition.rfrNumber})`} disabled /></Form.Item></Col>
               </Row>
-              <Form.Item label="Role summary" required {...lengthFeedback('summary', draft.summary)}><Input.TextArea rows={3} value={draft.summary} onChange={event => patch({ summary: event.target.value })} /></Form.Item>
+              <Form.Item label="Role summary (optional)" {...lengthFeedback('summary', draft.summary)}><Input.TextArea rows={3} value={draft.summary} onChange={event => patch({ summary: event.target.value })} /></Form.Item>
               <Form.Item label="Role purpose" {...lengthFeedback('rolePurpose', draft.rolePurpose)}><Input.TextArea rows={3} value={draft.rolePurpose} onChange={event => patch({ rolePurpose: event.target.value })} /></Form.Item>
             </Form>
           </Card>}
@@ -1094,8 +1098,6 @@ function lengthFeedback(field: JdTextField, value: string) {
 
 export function validateDescription(row: RecruitmentJobDescriptionVersion) {
   if (!row.title.trim()) return 'Enter the job title.'
-  if (!row.summary.trim()) return 'Enter a candidate-facing role summary.'
-  if (!row.responsibilities.some(item => item.responsibilityText.trim())) return 'Add at least one responsibility.'
   const lengthIssue = jdFieldLengthIssues(row)[0]
   if (lengthIssue) return lengthIssue.message
   if (!row.skills.length) return 'Add at least one must-have or preferred skill.'

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Tag } from 'antd'
 import { RobotOutlined } from '@ant-design/icons'
 import { useRegisterAgenticAction } from './AgenticModeProvider'
+import { useClientAssistantPolicy } from '../../hooks/useClientAssistantPolicy'
 import { PageHeaderPortal } from '../layout/AppPageHeader'
 import { useSessionPreference } from '../../hooks/useRecruitmentPreferences'
 import { availableRecruitmentAgenticTasks, mergeRecruitmentAgenticContext, recruitmentAgenticContext,
@@ -65,6 +66,7 @@ function validReceipt(value: unknown): value is Receipt {
     && (row.suggestNext === undefined || typeof row.suggestNext === 'boolean')
 }
 export function RecruitmentAgenticProvider({ children, clientId, clients, permissions, scope, historyScope, user, allowGlobalTalent = true, onClientChange }: Props) {
+  const assistantPolicy = useClientAssistantPolicy(clientId)
   const [open, setOpen] = useState(false), [attempt, setAttempt] = useState<Attempt | null>(null)
   const conversationOwner = historyScope || (user?.id ? String(user.id) : scope)
   const historyKey = `recruitment.agentic-history:${conversationOwner}:${clientId}`
@@ -86,7 +88,7 @@ export function RecruitmentAgenticProvider({ children, clientId, clients, permis
   const [choice, setChoice] = useState<Choice | null>(null), [failedTask, setFailedTask] = useState<RecruitmentAgenticTaskId | null>(null)
   const sequence = useRef(0), current = useRef<Attempt | null>(null)
   const resolver = useRef<((value: ChoiceValue | null) => void) | null>(null)
-  const available = useMemo(() => availableRecruitmentAgenticTasks(permissions).filter(item => allowGlobalTalent || !['bulk-resume-bank', 'bulk-ats'].includes(item.id)), [permissions, allowGlobalTalent])
+  const available = useMemo(() => assistantPolicy.agenticModeEnabled ? availableRecruitmentAgenticTasks(permissions).filter(item => (assistantPolicy.pipelineAgentEnabled || item.id !== 'pipeline-setup') && (allowGlobalTalent || !['bulk-resume-bank', 'bulk-ats'].includes(item.id))) : [], [permissions, allowGlobalTalent, assistantPolicy.agenticModeEnabled, assistantPolicy.pipelineAgentEnabled])
   const closeChoice = useCallback((value: ChoiceValue | null = null) => {
     const resolve = resolver.current; resolver.current = null; setChoice(null); resolve?.(value)
   }, [])
@@ -94,7 +96,7 @@ export function RecruitmentAgenticProvider({ children, clientId, clients, permis
     ++sequence.current; current.current = null; setAttempt(null); closeChoice()
     setError(''); setFailedTask(null)
     return () => { ++sequence.current; current.current = null; resolver.current?.(null); resolver.current = null }
-  }, [clientId, scope, conversationId, closeChoice])
+  }, [clientId, scope, conversationId, closeChoice, assistantPolicy.agenticModeEnabled, assistantPolicy.pipelineAgentEnabled])
   const cancel = useCallback((token: number) => {
     if (current.current?.token !== token) return
     current.current = null; setAttempt(null); closeChoice(); setOpen(true)
@@ -166,10 +168,10 @@ export function RecruitmentAgenticProvider({ children, clientId, clients, permis
   }
   return <Context.Provider value={registry}>{children}
     {attempt && !open && <PageHeaderPortal slot="recruitment-page-controls"><Tag color="purple" icon={<RobotOutlined />} aria-live="polite">Agent · {task?.title}</Tag></PageHeaderPortal>}
-    <RecruitmentAgenticConversation key={`${conversationOwner}:${clientId}:${conversationId}`} open={open} clientId={clientId} clientName={client?.name || ''} clients={clients} scope={conversationOwner} legacyScope={scope} conversationId={conversationId} history={history} onNewConversation={newConversation} onSelectConversation={selectConversation} permissions={permissions}
+    {assistantPolicy.agenticModeEnabled && <RecruitmentAgenticConversation key={`${conversationOwner}:${clientId}:${conversationId}`} open={open && assistantPolicy.agenticModeEnabled} clientId={clientId} clientName={client?.name || ''} clients={clients} scope={conversationOwner} legacyScope={scope} conversationId={conversationId} history={history} onNewConversation={newConversation} onSelectConversation={selectConversation} permissions={permissions}
       context={context} available={available} attempt={attempt} choice={choice} latestReceipt={receipts.at(-1)} error={error} retryTask={failedTask}
       inlineTask={inlineTask && available.some(row => row.id === inlineTask.id) ? inlineTask : null} pausedTasks={pausedTasks} onResumePausedTask={resumePausedTask} user={user} onInlineDone={finishInline} onInlineCancel={() => setInlineTask(previous => previous ? { ...previous, suspended: true } : null)} onResumeTask={() => setInlineTask(previous => previous ? { ...previous, suspended: false } : null)} onExitTask={parkTask}
       onStart={start} onPatch={patch => { setContext(previous => mergeRecruitmentAgenticContext(previous, patch)); setInlineTask(previous => previous ? { ...previous, context: mergeRecruitmentAgenticContext(previous.context, patch) } : previous) }} onClientChange={onClientChange}
-      onClose={() => setOpen(false)} onCancelTask={() => { if (attempt) cancel(attempt.token) }} onAnswerChoice={value => { if (!choice?.choices.some(item => item.value === value)) return; setOpen(false); closeChoice(value) }} />
+      onClose={() => setOpen(false)} onCancelTask={() => { if (attempt) cancel(attempt.token) }} onAnswerChoice={value => { if (!choice?.choices.some(item => item.value === value)) return; setOpen(false); closeChoice(value) }} />}
   </Context.Provider>
 }

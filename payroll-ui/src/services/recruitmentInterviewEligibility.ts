@@ -8,6 +8,7 @@ export function interviewReady(application: RecruitmentCandidateApplication, int
 }
 
 export function hasInterviewEligibility(application: RecruitmentCandidateApplication) {
+  if (application.manualAtsApproved && application.atsScore == null) return true
   return recruitmentEligibility(application).isEligible && application.atsScore != null
     && application.atsScore >= (application.atsShortlistThreshold || 60)
 }

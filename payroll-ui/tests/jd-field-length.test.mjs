@@ -18,10 +18,10 @@ function visit(node) {
 visit(source)
 assert.equal(functions.length, 4)
 
-const draft = () => ({ id: 0, title: 'Synthetic role', summary: 'Synthetic summary', rolePurpose: '', responsibilities: [{ responsibilityText: 'Synthetic duty' }], skills: [{ skillName: 'Research', minimumProficiency: 'Intermediate', isRequired: true, weightPercent: 100 }], qualifications: [{ qualificationName: 'a'.repeat(230), specialization: '' }], certifications: [], languages: [], benefits: [] })
+const draft = () => ({ id: 0, requisitionId: 41, title: 'Synthetic role', summary: 'Synthetic summary', rolePurpose: '', responsibilities: [{ responsibilityText: 'Synthetic duty' }], skills: [{ skillName: 'Research', minimumProficiency: 'Intermediate', isRequired: true, weightPercent: 100 }], qualifications: [{ qualificationName: 'a'.repeat(230), specialization: '' }], certifications: [], languages: [], benefits: [] })
 function harness(row) {
   const calls = { save: 0, sections: [], warnings: [], tabs: [] }
-  const context = vm.createContext({ draft: row, editingDisabled: false, lastSaveFailure: { current: null }, jdTextLength, jdFieldLengthIssues, skillWeightTotal: () => 100, formatPercent: value => `${value}%`, selectSection: section => calls.sections.push(section), setAdditionalTab: tab => calls.tabs.push(tab), message: { warning: value => calls.warnings.push(value) }, setSaving() {}, saveRecruitmentJobDescription: async () => { calls.save++; throw new Error('Unexpected API mutation') } })
+  const context = vm.createContext({ exports: {}, draft: row, editingDisabled: false, lastSaveFailure: { current: null }, jdTextLength, jdFieldLengthIssues, skillWeightTotal: () => 100, formatPercent: value => `${value}%`, selectSection: section => calls.sections.push(section), setAdditionalTab: tab => calls.tabs.push(tab), message: { warning: value => calls.warnings.push(value) }, setSaving() {}, saveRecruitmentJobDescription: async () => { calls.save++; throw new Error('Unexpected API mutation') } })
   vm.runInContext(compile(functions.join('\n')), context)
   return { context, calls }
 }

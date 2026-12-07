@@ -38,3 +38,12 @@ test('selected client assignments continue to restrict settings administrators',
   assert.equal(canEditHiringRequest(selected, request('Approved', { clientId: 91 })), false)
   assert.equal(canEditHiringRequest({ ...selected, assignedClientIds: [] }, request('Approved')), false)
 })
+
+test('actual creators can edit approved requests while other requesters and recruiters cannot', () => {
+  const creator = user(['recruitment.rfr.create'])
+  assert.equal(canEditHiringRequest(creator, request('Approved', { requestedByUserId: 81 })), true)
+  assert.equal(canEditHiringRequest(creator, request('Approved', { requesterUserId: 81 })), false)
+  assert.equal(canEditHiringRequest(user(['recruitment.manage']), request('Approved')), false)
+  for (const status of ['Pending Approval', 'Rejected', 'Withdrawn']) assert.equal(canEditHiringRequest(creator, request(status, { requestedByUserId: 81 })), false)
+  assert.equal(canEditHiringRequest(creator, request('Approved', { requestedByUserId: 81, clientId: 99 })), false)
+})

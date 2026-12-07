@@ -22,6 +22,7 @@ function harness({ historyOnly = false, blocked = false, draftId = 7 } = {}) {
     draft: state.draft, requisitionId: 42, requisitionsRef: { current: [{ id: 42 }] },
     embeddedAutoSaveTimer: { current: 123 }, window: { clearTimeout() {} },
     versionLoad: { current: 0 }, editableStatuses: new Set(['Draft', 'Sent Back']),
+    initialDescription: null,
     setLoading() {}, clearSourceDraft() {},
     setDeletingId(id) { context.deletingId = id },
     setDeleteError(error) { state.error = error },
@@ -58,7 +59,7 @@ test('deleting the last selected JD leaves an empty editor instead of a new draf
 
 test('ATS audit blocker keeps the JD and shows the server reason', async () => {
   const { state, context } = harness({ blocked: true })
-  await context.deleteVersion(7)
+  await assert.rejects(context.deleteVersion(7), /ATS scoring evidence/)
   assert.match(state.error, /ATS scoring evidence/)
   assert.equal(state.draft.id, 7)
   assert.equal(state.versions.length, 1)

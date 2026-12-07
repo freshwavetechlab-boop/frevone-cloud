@@ -11,7 +11,7 @@ export const canCreateHiringRequests = (user?: User | null) => hasRecruitmentPer
 export function canEditHiringRequest(user: User | null | undefined, row: RequestAccess) {
   if (!user || user.clientId != null && user.clientId !== row.clientId || !canCreateHiringRequests(user)) return false
   if (user.clientAccessMode?.toLowerCase() === 'selected' && !user.assignedClientIds?.includes(row.clientId)) return false
-  if (row.status === 'Approved') return canMaintainApprovedRequisitions(user)
+  if (row.status === 'Approved') return canMaintainApprovedRequisitions(user) || row.requestedByUserId === user.id
   if (!['Draft', 'Sent Back'].includes(row.status)) return false
   return canMaintainApprovedRequisitions(user) || has(user, 'recruitment.manage')
     || row.requestedByUserId === user.id || row.requesterUserId === user.id

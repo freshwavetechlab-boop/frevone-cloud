@@ -1,3 +1,5 @@
+import ViewMenu from './ViewMenu'
+import { useClientAssistantPolicy } from '../hooks/useClientAssistantPolicy'
 import RecruitmentOfferClientSelect from './RecruitmentOfferClientSelect'
 import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import RecruitmentEligibilityBadge from './RecruitmentEligibilityBadge'
@@ -9,7 +11,7 @@ import RecruitmentInterviewRounds from './RecruitmentInterviewRounds'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   ApartmentOutlined, ArrowLeftOutlined, ArrowRightOutlined, BranchesOutlined, ClockCircleOutlined, DeploymentUnitOutlined, HistoryOutlined,
-  FileDoneOutlined, FileTextOutlined, PauseCircleOutlined, PlayCircleOutlined, ProfileOutlined, RobotOutlined, RocketOutlined, SettingOutlined, TeamOutlined,
+  FileDoneOutlined, FileTextOutlined, PauseCircleOutlined, PlayCircleOutlined, ProfileOutlined, RobotOutlined, RocketOutlined, TeamOutlined,
 } from '@ant-design/icons'
 import { Alert, Badge, Button, Card, Drawer, Empty, Form, Input, Modal, Segmented, Select, Skeleton, Space, Tabs, Tag, Tooltip, message } from 'antd'
 import { useNavigate } from 'react-router-dom'
@@ -20,7 +22,7 @@ import type { Drop, WorkLocation } from '../types/payroll'
 import { recruitmentWorkLocationLabel } from '../utils/recruitmentWorkLocation'
 import type { RecruitmentPipelineBoardCard, RecruitmentPipelineDemandCard, RecruitmentPipelineWorkspace as PipelineWorkspaceResponse, RecruitmentUnifiedPipelineLane } from '../types/recruitmentOrchestration'
 import type { RecruitmentPipelineDisplayMode } from '../types/recruitmentPipelineView'
-import { recruitmentPipelineDisplayOptions, recruitmentPipelineDisplayStorageKey } from '../types/recruitmentPipelineView'
+import { recruitmentPipelineDisplayStorageKey } from '../types/recruitmentPipelineView'
 import { hiringTransitionLabel, isDivisionRejectionOutcome } from '../utils/recruitmentTransitions'
 import { usePipelineScroller } from '../utils/usePipelineScroller'
 import { usePipelineClock } from '../utils/usePipelineClock'
@@ -46,13 +48,15 @@ type Props = {
   canChooseClient?: boolean
   clientOptions?: Array<{ value: number; label: string; code?: string }>
   onClientChange?: (value?: number) => void
+  onDisplayModeChange?: (value: RecruitmentPipelineDisplayMode) => void
 }
 
 const emptyWorkspace: PipelineWorkspaceResponse = { clientId: 0, lanes: [], unassignedDemandCards: [] }
 const isTerminalStageType = (type: string) => ['Completed', 'Rejected', 'Withdrawn'].includes(type)
 
-export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clientScopeManaged = false, positionId = 0, initialView = 'hiring', canChooseClient = false, clientOptions = [], onClientChange }: Props) {
+export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clientScopeManaged = false, positionId = 0, initialView = 'hiring', canChooseClient = false, clientOptions = [], onClientChange, onDisplayModeChange }: Props) {
   const session = useAuthSession()
+  const assistantPolicy = useClientAssistantPolicy(initialClientId)
   const navigate = useNavigate()
   const hasClientScope = initialClientId > 0
   const canBrowse = hasClientScope || Boolean(session && !(session.originalUser || session.user).clientId)
@@ -88,7 +92,9 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
 
   const sharedView = useRecruitmentView()
   const sharedPipelineDisplay = useRecruitmentPipelineDisplay()
-  const displayMode: RecruitmentPipelineDisplayMode = sharedPipelineDisplay ?? (sharedView ? sharedView === 'Table' ? 'table' : 'pipeline' : localDisplayMode)
+  const savedDisplayMode = sharedPipelineDisplay ?? (sharedView ? sharedView === 'Table' ? 'table' : 'pipeline' : localDisplayMode)
+  const displayMode: RecruitmentPipelineDisplayMode = savedDisplayMode === 'both' ? 'pipeline' : savedDisplayMode
+  const changeDisplayMode = onDisplayModeChange ?? setDisplayMode
   useEffect(() => { setView(initialView) }, [initialView])
   useEffect(() => {
     let active = true
@@ -184,10 +190,12 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
     params.delete('manage'); params.delete('tool'); params.set('flow', 'candidates')
     navigate(`${window.location.pathname}?${params}`, { replace: true })
   }
-  const pipelineAgentAction = canManagePipeline && <Button icon={<RobotOutlined />} disabled={!initialClientId || !canBrowse || !clientOptions.some(row => row.value === initialClientId)} onClick={() => setPipelineAgentOpen(true)}>Pipeline agent</Button>
+  const displayViewControl = <ViewMenu className="pipeline-display-selector" aria-label="Pipeline display view" value={displayMode} onChange={value => changeDisplayMode(value as RecruitmentPipelineDisplayMode)} options={[{ value: 'pipeline', label: 'Board' }, { value: 'table', label: 'Table' }, { value: 'flow', label: 'Flow' }]} />
+  const pipelineAgentAction = assistantPolicy.pipelineAgentEnabled && canManagePipeline && <Button icon={<RobotOutlined />} disabled={!initialClientId || !canBrowse || !clientOptions.some(row => row.value === initialClientId)} onClick={() => setPipelineAgentOpen(true)}>Pipeline agent</Button>
   return <section className="unified-pipeline-workspace" data-testid="recruitment-unified-pipeline">
-    {sharedView && <PageHeaderPortal slot="recruitment-page-controls"><RecruitmentImportedJourneys clientId={initialClientId} workLocationId={hasClientScope ? workLocationId : 0} onCompleted={async () => { await load(true) }} />{pipelineAgentAction}{canManagePipeline && <Button data-testid="manage-hiring-pipeline" icon={<SettingOutlined />} disabled={!canBrowse} onClick={() => setPipelineManagerOpen(true)}>Manage pipeline</Button>}</PageHeaderPortal>}
+    {sharedView && <PageHeaderPortal slot="recruitment-page-controls"><RecruitmentImportedJourneys clientId={initialClientId} workLocationId={hasClientScope ? workLocationId : 0} onCompleted={async () => { await load(true) }} /></PageHeaderPortal>}
     <div className="pipeline-workspace-toolbar">
+      {displayViewControl}
       <Segmented
         aria-label="Pipeline workspace view"
         value={view}
@@ -199,14 +207,15 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
       />
       {view === 'hiring' && <Select aria-label="Configured hiring journey" className="pipeline-journey-select" disabled={!canBrowse || loading || !workspaceMatchesClient} showSearch optionFilterProp="label" value={pipelineVersionId} options={[{ value: 0, label: 'All configured journeys' }, ...pipelineChoices]} onChange={setPipelineVersionId} />}
       <Select aria-label="Hiring pipeline work location" style={{ minWidth: 220, maxWidth: 340 }} disabled={!hasClientScope} showSearch optionFilterProp="label" value={workLocationId} options={[{ value: 0, label: 'All permitted work locations' }, ...workLocations.map(row => ({ value: row.id, label: recruitmentWorkLocationLabel(row) }))]} onChange={setWorkLocationId} />
-      {!sharedView && <div className="pipeline-command-controls"><RecruitmentImportedJourneys clientId={initialClientId} workLocationId={hasClientScope ? workLocationId : 0} onCompleted={async () => { await load(true) }} />{pipelineAgentAction}{canManagePipeline && <Button data-testid="manage-hiring-pipeline" icon={<SettingOutlined />} disabled={!canBrowse} onClick={() => setPipelineManagerOpen(true)}>Manage pipeline</Button>}{canChooseClient && <RecruitmentOfferClientSelect includeSetup aria-label="Pipeline client scope" allowClear value={initialClientId || undefined} options={clientOptions} placeholder="All accessible clients" onChange={value => onClientChange?.(value)} />}<Select aria-label="Pipeline display view" value={displayMode} onChange={setDisplayMode} options={recruitmentPipelineDisplayOptions} /></div>}
+      {!sharedView && <div className="pipeline-command-controls"><RecruitmentImportedJourneys clientId={initialClientId} workLocationId={hasClientScope ? workLocationId : 0} onCompleted={async () => { await load(true) }} />{canChooseClient && <RecruitmentOfferClientSelect includeSetup aria-label="Pipeline client scope" allowClear value={initialClientId || undefined} options={clientOptions} placeholder="All accessible clients" onChange={value => onClientChange?.(value)} />}</div>}
     </div>
 
-    {canBrowse && !loading && journeyLanes.length > 0 && <div className="pipeline-owner-legend" aria-label="Stage responsibility colors">{pipelineOwnershipLegend.map(owner => <span key={owner.ownerType} title={owner.description}><i style={{ background: owner.color }} />{owner.label}</span>)}<small>Responsibility colors · access follows assigned roles and users</small></div>}
-    {canBrowse && !loading && displayMode !== 'flow' && journeyLanes.length > 0 && <section className="pipeline-complete-journey" aria-label="Complete configured hiring journey">
-      <div><strong>{journeyLanes.length} visible stages</strong><span>{journeyLanes.filter(lane => lane.cardScope === 'Position').length} hiring demand + {journeyLanes.filter(lane => lane.cardScope === 'Application').length} candidate processing. Each stage belongs to its named pipeline.</span></div>
+
+    {canBrowse && !loading && displayMode !== 'flow' && journeyLanes.length > 0 && <details className="pipeline-complete-journey" aria-label="Complete configured hiring journey">
+      <summary><strong>{journeyLanes.length} stages</strong><span>View stages and responsibilities</span></summary>
+      <div className="pipeline-owner-legend" aria-label="Stage responsibility colors">{pipelineOwnershipLegend.map(owner => <span key={owner.ownerType} title={owner.description}><i style={{ background: owner.color }} />{owner.label}</span>)}<small>Responsibility colors · access follows assigned roles and users</small></div>
       <div className="pipeline-complete-journey-stages">{journeyLanes.map(lane => { const owner = pipelineStageOwnership(lane); return <button type="button" key={`${lane.pipelineVersionId}:${lane.stageId}`} title={`${lane.clientName} · ${lane.pipelineName} · ${owner.label}`} onClick={() => setWorkspaceView(lane.cardScope === 'Application' ? 'candidates' : 'hiring')} style={{ borderColor: owner.color }}><b>{lane.displayOrder}</b><span>{lane.stageName}<small style={{ color: owner.color }}>{owner.label} · {lane.cardScope === 'Application' ? 'Candidate' : 'Hiring demand'}</small></span></button> })}</div>
-    </section>}
+    </details>}
     {!canBrowse && <Card className="pipeline-empty-card" data-testid="pipeline-client-required"><Empty description="No permitted hiring workspace is available." /></Card>}
     {canBrowse && displayMode === 'flow' && (loading
       ? <Card><Skeleton active paragraph={{ rows: 5 }} /></Card>
@@ -224,7 +233,7 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
           onOpenCandidates={() => setWorkspaceView('candidates')}
           onChanged={() => void load(true)}
         />)}
-    {canBrowse && displayMode !== 'flow' && view === 'candidates' && <RecruitmentPipelineBoard embedded availableClients={clientOptions} key={`candidate-pipeline-${initialClientId}-${positionId}-${workLocationId}`} initialClientId={initialClientId} clientScopeManaged={clientScopeManaged} positionId={positionId} workLocationId={hasClientScope ? workLocationId : 0} displayMode={displayMode} onDisplayModeChange={setDisplayMode} clientPipelineCandidateCount={candidateCount} onCandidateCountChange={setSelectedCandidateCount} clientPipelineLanes={journeyLanes.filter(lane => lane.cardScope === 'Application')} />}
+    {canBrowse && displayMode !== 'flow' && view === 'candidates' && <RecruitmentPipelineBoard embedded availableClients={clientOptions} key={`candidate-pipeline-${initialClientId}-${positionId}-${workLocationId}`} initialClientId={initialClientId} clientScopeManaged={clientScopeManaged} positionId={positionId} workLocationId={hasClientScope ? workLocationId : 0} displayMode={displayMode} onDisplayModeChange={changeDisplayMode} clientPipelineCandidateCount={candidateCount} onCandidateCountChange={setSelectedCandidateCount} clientPipelineLanes={journeyLanes.filter(lane => lane.cardScope === 'Application')} />}
     <Drawer className="recruitment-pipeline-manager-drawer" title="Manage pipeline" extra={<Space>{pipelineAgentAction}<Button icon={<TeamOutlined />} onClick={openCandidatePipeline}>Candidate pipeline</Button></Space>} open={designerOpen && canManagePipeline && canBrowse} width="100%" onClose={() => { setPipelineManagerOpen(false); processTask.cancel() }} destroyOnClose>
       <Tabs className="recruitment-automation-tabs" activeKey={managerTool} onChange={key => setPipelineManagerTool(key as PipelineManagerTool)} items={[
         { key: 'pipeline', label: <span><BranchesOutlined aria-hidden /> Pipeline design</span>, children: <RecruitmentPipelineDesigner key={`pipeline-manager-${initialClientId}-${managerRevision}`} initialClientId={initialClientId} clientScopeManaged={clientScopeManaged} initialPipelineDefinitionId={processTask.active ? processTask.context.pipelineDefinitionId : selectedDefinitionId} initialPipelineVersionId={processTask.active ? processTask.context.pipelineVersionId : selectedVersionId} dropdowns={designerDropdowns} onDropdownsChange={setDesignerDropdowns} onSaved={(definition, version) => {
@@ -237,7 +246,7 @@ export default function RecruitmentPipelineWorkspace({ initialClientId = 0, clie
         { key: 'templates', label: <span><FileTextOutlined aria-hidden /> Hiring templates</span>, children: <RecruitmentHiringTemplateManager initialClientId={initialClientId} onSaved={() => setManagerRevision(value => value + 1)} /> },
       ]} />
     </Drawer>
-    <RecruitmentPipelineAgent key={`pipeline-agent-${initialClientId}`} open={pipelineAgentOpen && canManagePipeline && hasClientScope} clientId={initialClientId} clientName={clientOptions.find(row => row.value === initialClientId)?.label || ''} onClose={() => setPipelineAgentOpen(false)} onSaved={() => { setManagerRevision(value => value + 1); void load(true) }} />
+    <RecruitmentPipelineAgent key={`pipeline-agent-${initialClientId}`} open={pipelineAgentOpen && assistantPolicy.pipelineAgentEnabled && canManagePipeline && hasClientScope} clientId={initialClientId} clientName={clientOptions.find(row => row.value === initialClientId)?.label || ''} onClose={() => setPipelineAgentOpen(false)} onSaved={() => { setManagerRevision(value => value + 1); void load(true) }} />
   </section>
 }
 

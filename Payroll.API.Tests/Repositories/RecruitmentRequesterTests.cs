@@ -24,6 +24,43 @@ public sealed class RecruitmentRequesterTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repository.GetRequestersAsync(55, approver));
     }
 
+    [Fact]
+    public async Task BudgetApproversRejectForeignClientBeforeDatabaseAccess()
+    {
+        var repository = new RecruitmentRepository(new ConfigurationBuilder().Build());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repository.GetBudgetApproversAsync(99, Manager()));
+        var scoped = Manager(); scoped.ClientId = 55;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repository.GetBudgetApproversAsync(20, scoped));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repository.GetBudgetApproversAsync(0, Manager()));
+    }
+
+    [LocalInterviewDatabaseFact]
+    public async Task BudgetApproversOnlyIncludeActiveClientMembersAndSaveRejectsForeignOrCentralUsers()
+    {
+        await using var f = await RecruitmentPipelineCloneTests.Database.CreateAsync(); await PrepareAsync(f);
+        await f.Db.ExecuteAsync("""
+INSERT INTO authusers(Id,ClientId,Email,DisplayName,IsActive,ClientAccessMode) VALUES
+(4101,20,'foreign@example.invalid','Foreign',TRUE,'Legacy'),
+(4102,NULL,'central@example.invalid','Central',TRUE,'Legacy'),
+(4103,55,'inactive@example.invalid','Inactive',FALSE,'Legacy'),
+(4104,NULL,'assigned@example.invalid','Assigned',TRUE,'Selected'),
+(4105,55,'wrong-assignment@example.invalid','Wrong assignment',TRUE,'Selected');
+INSERT INTO authuser_clients VALUES(4104,55),(4105,20);
+""");
+        var repository = new RecruitmentRepository(f.Config);
+        var rows = (await repository.GetBudgetApproversAsync(55, Manager())).ToList();
+        Assert.Contains(rows, row => row.Id == 3337);
+        Assert.Contains(rows, row => row.Id == 4104);
+        Assert.DoesNotContain(rows, row => new[] { 4101, 4102, 4103, 4105 }.Contains(row.Id));
+        foreach (var id in new[] { 4101, 4102, 4103, 4105 })
+        {
+            var request = Draft(); request.BudgetAvailable = true; request.BudgetAmount = 100000; request.BudgetApproverUserId = id;
+            var result = await repository.SaveDraftAsync(request, Manager());
+            Assert.Null(result.Row);
+            Assert.Contains("approver assigned to this client", result.Error);
+        }
+    }
+
     [LocalInterviewDatabaseFact]
     public async Task OptionsUseAuthorizedUsersEvenWithoutEmployeeLinksAndNeverFallbackToEmployees()
     {

@@ -26,6 +26,8 @@ function harness() {
     requesterSnapshot: { clientId: 42, rows: [{ userId: 7, displayName: 'Requester', email: 'requester@example.invalid', clientId: 42 }], status: 'ready', error: '' },
     recruitmentRequesterSelection: requesters.recruitmentRequesterSelection,
     initialWorkOrderId: 0, initialWorkOrderLineId: 0,
+    pendingJdRef: { current: null }, generatedDefaults: { current: null },
+    setJdAgentDraft() {}, setSaveFailure() {}, setEmbeddedJdRefreshKey() {}, canCreateHiringRequests: () => true,
     activeBrowserDraftKey: { current: '' }, sourceFileRef: { current: null }, sourceParseRef: { current: null },
     targetJoiningManual: { current: false }, readOnly: false, approvedEdit: false,
     saving: false, sourceParsing: false, clients: [], employees: [], rows: [], canDelete: false,

@@ -526,6 +526,8 @@ export type RecruitmentPipelineBoardCard = {
   candidateEmail: string
   rejectedFromStageName?: string
   rejectedAtUtc?: string | null
+  manualAtsApproved?: boolean
+  manualAtsApprovalReason?: string
   atsScore?: number | null
   eligibilityStatus?: string
   eligibilityReasons?: string[]

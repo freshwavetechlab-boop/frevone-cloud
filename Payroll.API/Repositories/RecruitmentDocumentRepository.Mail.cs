@@ -9,6 +9,13 @@ namespace Payroll.API.Repositories;
 
 public sealed partial class RecruitmentDocumentRepository
 {
+    private async Task<string> DocumentPortalBaseUrlAsync(MySqlConnection db, MySqlTransaction tx, int clientId)
+    {
+        if (publicPortalUrls is not null) return await publicPortalUrls.ResolveClientBaseUrlAsync(clientId, db, tx);
+        var subdomain = await db.ExecuteScalarAsync<string?>("SELECT Subdomain FROM clients WHERE Id=@Id AND IsActive=TRUE LIMIT 1", new { Id = clientId }, tx);
+        return PublicPortalUrlResolver.BuildClientBaseUrl(subdomain, configuration["TenantDomains:RootDomain"]);
+    }
+
     private static async Task EnsureMailSchemaAsync(MySqlConnection db)
     {
         await db.ExecuteAsync("""
@@ -110,7 +117,7 @@ VALUES('RECRUITMENT_OFFER_SEND_DEFAULT','Released offer letter','Offer letter - 
         {
             if(documentCollections is null) throw new InvalidOperationException("Document collection is unavailable. Please retry after the service is configured.");
             if(request.DocumentRequests is not {Count:>0}) throw new InvalidOperationException("Select the documents to request before sending offer letters.");
-            _=RecruitmentDocumentCollectionMail.BuildUploadUrl(configuration,"configuration-check");
+            _=RecruitmentDocumentCollectionMail.BuildUploadUrl(await DocumentPortalBaseUrlAsync(db,tx,clientId),"configuration-check");
             if(configuration.GetValue<bool>("OutboundDelivery:Suppressed")) throw new InvalidOperationException("Outbound delivery is suppressed for this application instance.");
             if(await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM notification_smtp_settings WHERE Id=1 AND IsEnabled=TRUE AND DeliveryPaused=FALSE AND Host<>'' AND FromEmail<>''",transaction:tx)!=1)
                 throw new InvalidOperationException("Email delivery is not configured or is paused. Review Settings > Notifications.");
@@ -135,7 +142,7 @@ WHERE r.Id=@Id AND r.ClientId=@ClientId
             var location=await ActiveLocationAsync(db,clientId,item.WorkLocationId!.Value,tx);
             var content=NotificationRepository.PrepareReleasedOfferEmail(template!,item,clientName,location.Name,organizationName,release.OfferNumber,values.GetValueOrDefault("joiningDate",""),values.GetValueOrDefault("positionTitle",""),firstName);
             var documentToken=await documentCollections!.EnsureLinkAsync(db,tx,clientId,row.CandidateId,item.Email,user.Id,rosterId:item.RosterId,documentRequests:request.DocumentRequests);
-            content=(content.Subject,RecruitmentDocumentCollectionMail.AppendUploadLink(content.BodyHtml,RecruitmentDocumentCollectionMail.BuildUploadUrl(configuration,documentToken)));
+            content=(content.Subject,RecruitmentDocumentCollectionMail.AppendUploadLink(content.BodyHtml,RecruitmentDocumentCollectionMail.BuildUploadUrl(await DocumentPortalBaseUrlAsync(db,tx,clientId),documentToken)));
             var checkedContent=CommunicationRepository.NormalizeOfferCompose(new(){Subject=content.Subject,Body=content.BodyHtml});
             content=(checkedContent.Subject!,checkedContent.Body!);
             var delivery=await db.ExecuteScalarAsync<long>("""

@@ -1,3 +1,8 @@
+import { reviewRequisitionEdit } from '../utils/requisitionEditConfirmation'
+import { clientHasWorkOrderProcess, withoutDisabledWorkOrderReview } from '../utils/recruitmentWorkOrderPolicy'
+import RecruitmentDeleteConfirm, { RecruitmentDeleteUnavailable } from './RecruitmentDeleteConfirm'
+import RecruitmentReportViewMenu from './RecruitmentReportViewMenu'
+import { requisitionDropdownError } from '../utils/requisitionDropdownValidation'
 import { clientChoice, clientSelectProps } from './ClientOption'
 import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import DataTable, { type Column } from './DataTable'
@@ -18,26 +23,29 @@ import { useAuthSession } from './AuthGate'
 import { getClients, getEmployees } from '../services/payrollService'
 import { getJson } from '../services/apiClient'
 import { requisitionTextError, requisitionTextErrors, type RequisitionTextLimit } from '../services/requisitionTextLimits'
+import { focusRequisitionCorrection, requisitionCorrections, type RequisitionCorrection } from '../utils/requisitionCorrections'
+import RequisitionCorrectionsModal from './RequisitionCorrectionsModal'
 import {
-  deleteRecruitmentRequisition, getRecruitmentMasterOptions, getRecruitmentRequisitions, getRecruitmentRequisitionsResult, saveRecruitmentRequisition,
+  deleteRecruitmentRequisition, getRecruitmentRequisitionEditImpact, getRecruitmentMasterOptions, getRecruitmentRequisitions, getRecruitmentRequisitionsResult, saveRecruitmentRequisition,
   parseRecruitmentRequestDocument, submitRecruitmentRequisition, getRecruitmentRequesters,
 } from '../services/recruitmentService'
 import { getEffectiveAttachmentConfigurationsResult, uploadEntityAttachment } from '../services/attachmentService'
 import { getDropdowns, getWorkLocations } from '../services/settingsService'
 import { getRecruitmentWorkOrder, getRecruitmentWorkOrders } from '../services/recruitmentCaseService'
-import { getRecruitmentPipelineVersions, getRecruitmentPipelines } from '../services/recruitmentOrchestrationService'
+import { getRecruitmentPipelineVersion, getRecruitmentPipelineVersions, getRecruitmentPipelines } from '../services/recruitmentOrchestrationService'
 import type {
   Client, Drop, Employee, RecruitmentOpenPosition, RecruitmentRequisition, RecruitmentRequestDocumentParseResult, SaveRecruitmentRequisition, WorkLocation,
 } from '../types/payroll'
 import { recruitmentStageColor } from '../utils/recruitmentStage'
 import { recruitmentRequesterOptions, recruitmentRequesterSelection, type RecruitmentRequesterSnapshot } from '../utils/recruitmentRequesters'
 import { buildRecruitmentRequisitionOptions } from '../utils/recruitmentRequisitionOptions'
-import { applyRecruitmentRequestDefaults, recruitmentRequestDefaults, type RecruitmentRequestDefaults } from '../utils/recruitmentRequestDefaults'
+import { previewRecruitmentRequisition, applyRecruitmentRequestDefaults, recruitmentRequestDefaults, type RecruitmentRequestDefaults } from '../utils/recruitmentRequestDefaults'
 import RecruitmentEditorDrawer from './RecruitmentEditorDrawer'
 import RecruitmentMasterSelect from './RecruitmentMasterSelect'
 import RecruitmentSeedPackModal from './RecruitmentSeedPackModal'
-import RecruitmentJobDescriptionManager, { normalizeDescription, validateDescription, type RecruitmentJobDescriptionManagerHandle } from './RecruitmentJobDescriptionManager'
+import RecruitmentJobDescriptionManager, { descriptionSuggestions, mergeDescriptionSuggestions, normalizeDescription, validateDescription, type RecruitmentJobDescriptionManagerHandle } from './RecruitmentJobDescriptionManager'
 import RecruitmentJobDescriptionAgent from './RecruitmentJobDescriptionAgent'
+import HiringSourcePreview from './HiringSourcePreview'
 import type { JobDescriptionConfigurationDraft } from './agentic/workflows/recruitmentPlanningWorkflow'
 import { saveRecruitmentJobDescription } from '../services/recruitmentOrchestrationService'
 import type { RecruitmentJobDescriptionVersion } from '../types/recruitmentOrchestration'
@@ -91,7 +99,7 @@ const emptyMasters: MasterOptions = {
   hiringTypes: [], positionCategories: [], experienceRanges: [], priorities: [],
 }
 
-export default function RecruitmentRequisitionManager({ initialClientId = 0, clientScopeManaged = false, initialOpen = false, initialRequisitionId = 0, initialJdHistory = false, initialWorkOrderId = 0, initialWorkOrderLineId = 0, statusScope = [], showStatusFilter = true, embedded = false, pipelinePositions = [], onOpenPipeline, onOpenRequestPipeline, onChanged, onPrepareJobDescription }: Props) {
+export default function RecruitmentRequisitionManager({ initialClientId = 0, clientScopeManaged = false, initialOpen = false, initialRequisitionId = 0, initialJdHistory = false, initialWorkOrderId = 0, initialWorkOrderLineId = 0, statusScope = [], showStatusFilter = true, embedded = false, pipelinePositions = [], onOpenPipeline, onOpenRequestPipeline, onChanged }: Props) {
   const session = useAuthSession()
   const canReviewWorkOrder = Boolean(session?.user.permissions.some(permission => ['recruitment.manage', 'settings.manage'].includes(permission)))
   const canDelete = canMaintainApprovedRequisitions(session?.user)
@@ -106,6 +114,10 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   const [masters, setMasters] = useState<MasterOptions>(emptyMasters)
   const [textLimits, setTextLimits] = useState<RequisitionTextLimit[]>([])
   const [textErrors, setTextErrors] = useState<string[]>([])
+  const [correctionsOpen, setCorrectionsOpen] = useState(false)
+  const [corrections, setCorrections] = useState<RequisitionCorrection[]>([])
+  const correctionRequest = useRef(0)
+  const correctionFocus = useRef<(string | number)[] | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState<string[]>([])
   const [jdOpen, setJdOpen] = useState<string[]>([])
   const [rows, setRows] = useState<RecruitmentRequisition[]>([])
@@ -121,6 +133,15 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   const [dialogOpen, setDialogOpen] = useState(initialOpen)
   const [readOnly, setReadOnly] = useState(false)
   const [activeRequest, setActiveRequest] = useState<RecruitmentRequisition | null>(null)
+  const [jdWorkspaceRequest, setJdWorkspaceRequest] = useState<RecruitmentRequisition | null>(null)
+  const jdWorkspaceNavigation = useRef({ dirty: false, busy: false })
+  const updateJdWorkspaceNavigation = useRef((state: { dirty: boolean; busy: boolean }) => { jdWorkspaceNavigation.current = state }).current
+  function closeJdWorkspace() {
+    if (jdWorkspaceNavigation.current.busy) return
+    const close = () => { setJdWorkspaceRequest(null); jdWorkspaceNavigation.current = { dirty: false, busy: false } }
+    if (jdWorkspaceNavigation.current.dirty) Modal.confirm({ title: 'Leave these JD edits?', content: 'Unsaved changes will be discarded. Saved JD versions will be retained.', okText: 'Discard edits', cancelText: 'Keep editing', onOk: close })
+    else close()
+  }
   const [jdHistoryRequest, setJdHistoryRequest] = useState<RecruitmentRequisition | null>(null)
   const [jdAgentDraft, setJdAgentDraft] = useState<JobDescriptionConfigurationDraft | null>(null)
   const [agenticApprovalRequest, setAgenticApprovalRequest] = useState<RecruitmentRequisition | null>(null)
@@ -162,6 +183,18 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   const sourceParseRef = useRef<RecruitmentRequestDocumentParseResult | null>(null)
   const pendingJdRef = useRef<RecruitmentJobDescriptionVersion | null>(null)
   const generatedDefaults = useRef<{ clientId: number; values: RecruitmentRequestDefaults } | null>(null)
+  const [workOrderPolicy, setWorkOrderPolicy] = useState({ clientId: 0, enabled: false })
+  const workOrderProcessEnabled = workOrderPolicy.clientId === watchedForm.clientId && workOrderPolicy.enabled
+  useEffect(() => {
+    let active = true
+    setWorkOrderPolicy({ clientId: watchedForm.clientId, enabled: false })
+    setReviewDraft(null)
+    if (dialogOpen && watchedForm.clientId > 0) {
+      void clientHasWorkOrderProcess(watchedForm.clientId, { definitions: getRecruitmentPipelines, version: getRecruitmentPipelineVersion })
+        .then(enabled => { if (active) setWorkOrderPolicy({ clientId: watchedForm.clientId, enabled }) })
+    }
+    return () => { active = false }
+  }, [watchedForm.clientId, dialogOpen])
   const selectedClientId = watchedForm.clientId
   const sourceDocumentName = Form.useWatch('sourceDocumentName', form) || ''
   const canSeedHiring = canReviewWorkOrder && canCreateHiringRequests(session?.user) && (statusScope.length === 0 || statusScope.some(status => editableStatuses.has(status)))
@@ -246,10 +279,53 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     setTextErrors(errors.flatMap(row => row.errors))
     if (errors.length) {
       form.setFields(errors)
-      if (reveal) setAdvancedOpen(['advanced'])
+      if (reveal) void showFieldCorrections()
     }
     return errors.length === 0
   }
+
+  async function showFieldCorrections(knownErrors?: ReturnType<typeof form.getFieldsError>) {
+    const token = ++correctionRequest.current
+    correctionFocus.current = null
+    setCorrections(requisitionCorrections(form.getFieldsValue(true), textLimits, knownErrors || form.getFieldsError()))
+    setCorrectionsOpen(true)
+    let validation = form.getFieldsError()
+    if (knownErrors) validation = knownErrors
+    else {
+      try { await form.validateFields(); validation = [] }
+      catch (failure) { validation = (failure as { errorFields?: typeof validation }).errorFields || validation }
+    }
+    if (token === correctionRequest.current)
+      setCorrections(requisitionCorrections(form.getFieldsValue(true), textLimits, validation))
+  }
+
+  function changeCorrection(field: string, value: string) {
+    ++correctionRequest.current
+    form.setFieldValue(field, value)
+    const rule = textLimits.find(item => item.field === field)
+    const error = rule ? requisitionTextError(value, rule) : ''
+    form.setFields([{ name: [field], errors: error ? [error] : [] }])
+    setCorrections(rows => rows.map(row => row.name[0] === field ? { ...row, errors: error ? [error] : [] } : row))
+    checkTextLengths(form.getFieldsValue(true))
+    persistBrowserDraft()
+  }
+
+  function goToCorrection(issue: RequisitionCorrection) {
+    ++correctionRequest.current
+    if (issue.section === 'advanced') setAdvancedOpen(keys => [...new Set([...keys, 'advanced'])])
+    correctionFocus.current = issue.name
+    setCorrectionsOpen(false)
+  }
+
+  function finishCorrectionNavigation() {
+    const name = correctionFocus.current
+    correctionFocus.current = null
+    if (name && dialogOpen) focusRequisitionCorrection(form, name)
+  }
+
+  useEffect(() => {
+    if (!dialogOpen) { ++correctionRequest.current; correctionFocus.current = null; setCorrectionsOpen(false) }
+  }, [dialogOpen])
 
   function scheduleAutoSave(values?: SaveRecruitmentRequisition, _delay = 1200) {
     const current = values || form.getFieldsValue(true) as SaveRecruitmentRequisition
@@ -475,13 +551,13 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     },
     {
       title: 'Actions', key: 'actions', fixed: 'right', width: 180,
-      render: (_, row) => <Space className="rfr-row-actions" size={4} wrap={false}>
+      render: (_, row) => <Space className="rfr-row-actions" size={4} wrap>
         {canEditHiringRequest(session?.user, row)
           ? <Tooltip title={row.status === 'Approved' ? 'Edit approved request' : 'Edit draft'}><Button aria-label={row.status === 'Approved' ? 'Edit approved request' : 'Edit draft'} size="small" icon={<EditOutlined />} onClick={() => openRequest(row)} /></Tooltip>
           : <Tooltip title="View request"><Button aria-label="View request" size="small" icon={<EyeOutlined />} onClick={() => openRequest(row, true)} /></Tooltip>}
         {canEditHiringRequest(session?.user, row) && editableStatuses.has(row.status) && <Tooltip title="Submit hiring request"><Button aria-label="Submit" size="small" icon={<SendOutlined />} loading={submitting && submitDraft?.id === row.id} onClick={() => { setSubmissionNotice(null); setSubmitDraft(row) }} data-mail-event="RFR.SUBMIT" data-mail-resource-type="RecruitmentRequisition" data-mail-resource-id={row.id} data-mail-client-id={row.clientId} data-mail-action-label="Submit hiring request" /></Tooltip>}
-        {(editableStatuses.has(row.status) || row.status === 'Approved') && onPrepareJobDescription && <Tooltip title={jobDescriptionActionLabel(row.jobDescriptionStatus)}><Button aria-label={jobDescriptionActionLabel(row.jobDescriptionStatus)} data-testid={`prepare-jd-${row.id}`} size="small" icon={<FilePdfOutlined />} onClick={() => onPrepareJobDescription(row)} /></Tooltip>}
-        {canDelete && <Popconfirm disabled={!!hiringRequestDeleteBlock(row)} placement="left" title="Delete this requisition?" description={<span>Delete its open position and job-description versions first. This cannot be undone.<br /><Button size="small" type="link" onClick={() => setJdHistoryRequest(row)}>Manage linked JD versions</Button></span>} okText="Delete" okButtonProps={{ danger: true }} onConfirm={async () => { const response = await deleteRecruitmentRequisition(row.id); if (response.ok) await refreshRows(); else if (/linked job[- ]description version/i.test(response.error)) setJdHistoryRequest(row) }}><Button disabled={!!hiringRequestDeleteBlock(row)} title={hiringRequestDeleteBlock(row) || "Delete requisition"} danger aria-label="Delete requisition" size="small" icon={<DeleteOutlined />} /></Popconfirm>}
+        {(editableStatuses.has(row.status) || row.status === 'Approved') && <Tooltip title={jobDescriptionActionLabel(row.jobDescriptionStatus)}><Button aria-label={jobDescriptionActionLabel(row.jobDescriptionStatus)} data-testid={`prepare-jd-${row.id}`} size="small" icon={<FilePdfOutlined />} onClick={() => { jdWorkspaceNavigation.current = { dirty: false, busy: false }; setJdWorkspaceRequest(row) }} /></Tooltip>}
+        {canDelete ? <RecruitmentDeleteConfirm kind="requisitions" recordId={row.id} placement="left" title="Delete this requisition?" description={<span>Delete its open position and job-description versions first. This cannot be undone.<br /><Button size="small" type="link" onClick={() => setJdHistoryRequest(row)}>Manage linked JD versions</Button></span>} okText="Delete" okButtonProps={{ danger: true }} onConfirm={async () => { const response = await deleteRecruitmentRequisition(row.id); if (!response.ok) throw new Error(response.error); if (response.ok) await refreshRows(); else if (/linked job[- ]description version/i.test(response.error)) setJdHistoryRequest(row) }}><Button title={hiringRequestDeleteBlock(row) || "Delete requisition"} danger aria-label="Delete requisition" size="small" icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm> : <RecruitmentDeleteUnavailable />}
       </Space>,
     },
   ]
@@ -662,7 +738,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   })
   function cancelAgenticEditor() { agenticHiring.cancel(); agenticJd.cancel(); agenticHiringReview.cancel() }
 
-  async function parseSourceFile(file: File) {
+  async function parseSourceFile(file: File, suggest = false) {
     if (!/\.(pdf|docx|txt)$/i.test(file.name)) return void message.error('Select a PDF, DOCX or text hiring document.')
     if (file.size > 10 * 1024 * 1024) return void message.error('The source document must be 10 MB or smaller.')
     const current = form.getFieldsValue(true) as SaveRecruitmentRequisition
@@ -676,8 +752,12 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     setSourceFile(file)
     sourceFileRef.current = file
     updateSourceParse(null)
-    setSourceParsing(true)
     setSourceUploadProgress(0)
+    if (!suggest) {
+      persistBrowserDraft(form.getFieldsValue(true) as SaveRecruitmentRequisition)
+      return
+    }
+    setSourceParsing(true)
     persistBrowserDraft(form.getFieldsValue(true) as SaveRecruitmentRequisition)
     try {
       const response = await parseRecruitmentRequestDocument(file, Number(current.clientId || selectedClientId || 0))
@@ -689,36 +769,40 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       const currentWithSource = form.getFieldsValue(true) as SaveRecruitmentRequisition
       const suggested = result.draft
       const detected = new Set(result.detectedFields)
+      const scoringFields = new Set(['positionTitle', 'department', 'numberOfOpenings', 'jobLocation', 'employmentType', 'experienceRange', 'qualification', 'requiredSkills', 'preferredSkills', 'certifications', 'languages', 'sourceParsedJson'])
       const patch: Partial<SaveRecruitmentRequisition> = {}
       for (const field of result.detectedFields) {
         const key = field as keyof SaveRecruitmentRequisition
-        if (['id', 'clientId', 'requesterUserId', 'requestedByEmployeeId', 'requestDate', 'branchId'].includes(field)) continue
+        if (!scoringFields.has(field)) continue
         const value = suggested[key]
         if (value !== undefined && value !== null && value !== '') Object.assign(patch, { [key]: value })
       }
       if (detected.has('experienceRange')) patch.experienceRange = matchExperienceMaster(suggested.experienceRange, experienceOptions.map(row => String(row.value))) || currentWithSource.experienceRange
-      if (detected.has('positionCategory')) patch.positionCategory = matchMaster(suggested.positionCategory, categoryOptions.map(row => String(row.value))) || suggested.positionCategory || currentWithSource.positionCategory
-      if (detected.has('hiringType')) patch.hiringType = matchMaster(suggested.hiringType, hiringOptions.map(row => String(row.value))) || currentWithSource.hiringType
       if (detected.has('employmentType')) patch.employmentType = matchMaster(suggested.employmentType, employmentOptions.map(row => String(row.value))) || currentWithSource.employmentType
-      if (detected.has('hiringPriority')) patch.hiringPriority = matchMaster(suggested.hiringPriority, priorityOptions.map(row => String(row.value))) || currentWithSource.hiringPriority
       // An oversized master suggestion must remain editable, not disappear during matching.
       for (const error of requisitionTextErrors(suggested, textLimits)) {
         const key = error.name as keyof SaveRecruitmentRequisition
-        if (detected.has(error.name)) Object.assign(patch, { [key]: suggested[key] })
+        if (scoringFields.has(error.name) && detected.has(error.name)) Object.assign(patch, { [key]: suggested[key] })
       }
-      if (detected.has('targetJoiningDate')) targetJoiningManual.current = true
       const next = { ...currentWithSource, ...patch, sourceDocumentName: file.name, sourceParsedJson: suggested.sourceParsedJson }
       form.setFieldsValue(next)
+      const currentCriteria = embeddedJdRef.current?.getDraftDescription()
+      if (currentCriteria && editableStatuses.has(currentCriteria.status)) {
+        const suggestions = descriptionSuggestions(previewRecruitmentRequisition(next), result)
+        const { skills, qualifications, certifications, languages } = suggestions.values
+        pendingJdRef.current = mergeDescriptionSuggestions(currentCriteria, { skills, qualifications, certifications, languages })
+        setEmbeddedJdRefreshKey(value => value + 1)
+      }
       setWatchedForm({ id: next.id || 0, clientId: next.clientId || 0, isReplacement: Boolean(next.isReplacement), budgetAvailable: Boolean(next.budgetAvailable) })
       updateSourceParse({
         ...result,
-        reviewFields: result.reviewFields.filter(field => !(field === 'Client' && next.clientId) && !(field === 'Requested by' && next.requesterUserId)),
+        reviewFields: result.reviewFields.filter(field => ['Client', 'Requested by', 'Position title', 'Department', 'Number of openings'].includes(field) && !(field === 'Client' && next.clientId) && !(field === 'Requested by' && next.requesterUserId)),
       })
       setAdvancedOpen(['advanced'])
       setJdOpen(['job-description'])
       scheduleAutoSave(next, 250)
-      const detectedCount = result.detectedFields.filter(field => field !== 'sourceParsedJson').length
-      if (result.status === 'Parsed') message.success(`${detectedCount} fields prefilled. Review them, then save a draft to open JD / ATS or submit when ready.`)
+      const detectedCount = result.detectedFields.filter(field => scoringFields.has(field) && field !== 'sourceParsedJson').length
+      if (result.status === 'Parsed') message.success('Review the suggested hiring essentials and ATS criteria before saving. The detailed JD stays in the original document.')
       else message.warning(`${detectedCount} fields were suggested. Review the document and complete the remaining fields manually.`)
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : 'The document could not be read automatically.'
@@ -770,6 +854,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
   }
 
   async function openSubmissionReview() {
+    if (!workOrderProcessEnabled || !canReviewWorkOrder) return
     if (requesterUnresolved) return void message.warning('Wait for the requester list or retry loading it before reviewing this request.')
     const current = form.getFieldsValue(true) as SaveRecruitmentRequisition
     if (!checkTextLengths(current, true)) {
@@ -797,9 +882,8 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
         status: linked?.status || 'Draft', remarks: linked?.remarks || 'Automatically created from the hiring request.',
       } })
     } catch (validationError) {
-      const firstField = (validationError as { errorFields?: Array<{ name?: Array<string | number> }> }).errorFields?.[0]?.name
       message.error('Correct the highlighted fields before reviewing the hiring request.')
-      if (firstField?.length) form.scrollToField(firstField, { block: 'center' })
+      void showFieldCorrections((validationError as { errorFields?: ReturnType<typeof form.getFieldsError> }).errorFields)
     } finally { setReviewLoading(false) }
   }
 
@@ -848,12 +932,14 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       await form.validateFields()
       values = form.getFieldsValue(true) as SaveRecruitmentRequisition
     } catch (validationError) {
-      const firstField = (validationError as { errorFields?: Array<{ name?: Array<string | number> }> }).errorFields?.[0]?.name
-      setAdvancedOpen(['advanced'])
-      message.error('Correct the highlighted fields before saving the hiring request.')
-      if (firstField?.length) form.scrollToField(firstField, { block: 'center' })
+      const firstError = (validationError as { errorFields?: Array<{ name?: Array<string | number>; errors?: string[] }> }).errorFields?.[0]
+      const validationMessage = firstError?.errors?.[0] || 'Correct the highlighted fields before saving the hiring request.'
+      setSaveError(validationMessage)
+      message.error(validationMessage)
+      void showFieldCorrections((validationError as { errorFields?: ReturnType<typeof form.getFieldsError> }).errorFields)
       return
     }
+    values = withoutDisabledWorkOrderReview(values, workOrderProcessEnabled)
     if (values.workOrderReview) {
       const review = values.workOrderReview
       if (review.clientId !== values.clientId) return void message.error('The request client changed. Reopen the Work Order review.')
@@ -874,9 +960,24 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     if (saveInFlight.current) return
     saveInFlight.current = true
     setSaving(true)
-    let operationStage: RequisitionOperationStage = 'linked-jd'
+    let operationStage: RequisitionOperationStage = 'save'
     let savedRequest: RecruitmentRequisition | undefined
     try {
+      // Confirmation is local to this save attempt; never reuse a browser-draft acknowledgement.
+      values = { ...values, confirmPublishedChanges: false }
+      if (values.id > 0) {
+        const review = await reviewRequisitionEdit(values.id, getRecruitmentRequisitionEditImpact, () => new Promise<boolean>(resolve => {
+          Modal.confirm({ title: 'Update a published hiring request?',
+            content: 'This request has been published. Changes update the hiring request and linked vacancy and may affect live hiring details. Existing candidates, offers and approved JD versions are retained. Revise and approve the JD separately if its content or ATS rules must change. Changed budgets still require approval.',
+            okText: 'Confirm and update', cancelText: 'Keep editing', onOk: () => { resolve(true) }, onCancel: () => { resolve(false) } })
+        }))
+        if (!review.proceed) {
+          if (review.error) reportSaveFailure('save', { error: review.error })
+          return
+        }
+        values.confirmPublishedChanges = review.confirmed
+      }
+      operationStage = 'linked-jd'
       if (!preparedDescription && watchedForm.id > 0 && embeddedJdRef.current && !await embeddedJdRef.current.saveDraftIfNeeded()) {
         reportSaveFailure('linked-jd', embeddedJdRef.current.getLastSaveFailure?.() || { error: 'The linked job description could not be saved. Review the JD message before retrying.' })
         return
@@ -892,7 +993,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       let completed = saved.data
       if (pendingJdRef.current) pendingJdRef.current = { ...pendingJdRef.current, requisitionId: saved.data.id, clientId: saved.data.clientId }
       // Retain the saved identity if attachment upload or submission needs a retry.
-      const savedValues = { ...values, ...fromRow(saved.data), workOrderReview: values.workOrderReview ? {
+      const savedValues = { ...values, confirmPublishedChanges: undefined, ...fromRow(saved.data), workOrderReview: values.workOrderReview ? {
         ...values.workOrderReview, workOrderNumber: values.workOrderReview.workOrderNumber.trim() || 'AUTO-WO-' + saved.data.rfrNumber,
       } : undefined }
       form.setFieldsValue(savedValues)
@@ -1000,22 +1101,22 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     }
   }
 
+  function optionalMasterRules(field: 'hiringType' | 'positionCategory' | 'experienceRange', label: string) {
+    return [...textRules(field), { validator: (_: unknown, value: unknown) => {
+      const error = requisitionDropdownError(value, requestOptions[field], label)
+      return error ? Promise.reject(new Error(error)) : Promise.resolve()
+    } }]
+  }
+
   const advancedFields = <div className="rfr-advanced-grid">
     <Form.Item name="businessUnit" rules={textRules('businessUnit')} label="Business unit"><AutoComplete options={businessUnitOptions} placeholder="Select or enter business unit" /></Form.Item>
     <Form.Item name="costCenter" rules={textRules('costCenter')} label="Cost center"><AutoComplete options={costCenterOptions} placeholder="Select or enter cost center" /></Form.Item>
-    <Form.Item name="workMode" rules={textRules('workMode')} label="Work mode"><RecruitmentMasterSelect masterType="Work Mode" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={workModeOptions} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} testId="rfr-work-mode" /></Form.Item>
+    <Form.Item name="workMode" rules={textRules('workMode')} label="Work mode" extra="Defaults to Office when blank."><RecruitmentMasterSelect masterType="Work Mode" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={workModeOptions} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} testId="rfr-work-mode" /></Form.Item>
     <Form.Item name="project" rules={textRules('project')} label="Project"><Input placeholder="Project or contract" /></Form.Item>
-    <Form.Item name="experienceRange" rules={textRules('experienceRange')} label="Experience"><RecruitmentMasterSelect masterType="Experience Range" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={experienceOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} allowClear testId="rfr-experience-range" /></Form.Item>
-    <Form.Item name="qualification" rules={textRules('qualification')} label="Qualification"><Input placeholder="Minimum qualification" /></Form.Item>
-    <Form.Item name="requiredSkills" rules={textRules('requiredSkills')} label="Required skills" className="rfr-span-2"><Input.TextArea rows={2} placeholder="Comma-separated must-have skills" /></Form.Item>
-    <Form.Item name="preferredSkills" rules={textRules('preferredSkills')} label="Preferred skills" className="rfr-span-2"><Input.TextArea rows={2} placeholder="Good-to-have skills" /></Form.Item>
-    <Form.Item name="certifications" rules={textRules('certifications')} label="Certifications"><Input placeholder="Add certifications" /></Form.Item>
-    <Form.Item name="languages" rules={textRules('languages')} label="Languages"><Input placeholder="Add languages" /></Form.Item>
+    <Form.Item name="experienceRange" rules={optionalMasterRules('experienceRange', 'Experience')} label="Experience" extra="Optional; leave blank when not applicable."><RecruitmentMasterSelect masterType="Experience Range" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={experienceOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} allowClear testId="rfr-experience-range" /></Form.Item>
     <Form.Item name="salaryMin" label="Salary range"><InputNumber min={0} controls={false} addonBefore="Min" style={{ width: '100%' }} /></Form.Item>
     <Form.Item name="salaryMax" label=" "><InputNumber min={0} controls={false} addonBefore="Max" style={{ width: '100%' }} /></Form.Item>
-    <Form.Item name="currency" rules={textRules('currency')} label="Currency"><RecruitmentMasterSelect masterType="Currency" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={currencyOptions} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} testId="rfr-currency" /></Form.Item>
-    <Form.Item name="benefits" rules={textRules('benefits')} label="Benefits"><Input placeholder="Benefits summary" /></Form.Item>
-    <Form.Item name="businessJustification" rules={textRules('businessJustification')} label="Business justification" className="rfr-span-2"><Input.TextArea rows={2} placeholder="Why this position is needed" /></Form.Item>
+    <Form.Item name="currency" rules={textRules('currency')} label="Currency" extra="Defaults to INR when blank."><RecruitmentMasterSelect masterType="Currency" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={currencyOptions} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} testId="rfr-currency" /></Form.Item>
     <Form.Item name="reasonForHiring" rules={textRules('reasonForHiring')} label="Hiring notes" className="rfr-span-2"><Input.TextArea rows={2} placeholder="Context for approvers" /></Form.Item>
     <Form.Item name="externalPositionCode" rules={textRules('externalPositionCode')} label="Client position code" extra="Use the exact code stated by the client. If approved, this becomes the open-position code."><Input placeholder="For example, UIDAI_BTC_0_25" /></Form.Item>
     <Form.Item name="sourceType" rules={textRules('sourceType')} label="Source type"><RecruitmentMasterSelect masterType="Recruitment Request Source Type" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={sourceTypeOptions} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} allowClear testId="rfr-source-type" /></Form.Item>
@@ -1049,7 +1150,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
     </header>}
 
     {recordView !== 'Cards' && <div className={`rfr-toolbar${clientScopeManaged ? ' is-client-scoped' : ''}${!showStatusFilter && clientScopeManaged ? ' is-status-scoped' : ''}`}>
-      <Input allowClear prefix={<SearchOutlined />} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search role, RFR or requester" />
+      <Input allowClear prefix={<SearchOutlined />} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search role, RFR or requester" /><RecruitmentReportViewMenu />
       {!clientScopeManaged && <Select allowClear value={clientFilter || undefined} onChange={value => setClientFilter(value || 0)} placeholder="All clients"
         {...clientSelectProps(clients.map(clientChoice))} />}
       {showStatusFilter && <Select allowClear value={statusFilter || undefined} onChange={value => setStatusFilter(value || '')} placeholder="All statuses" options={asOptions(statuses)} />}
@@ -1067,7 +1168,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       filters={[{ key: 'status', label: 'Status', value: row => row.status }, { key: 'department', label: 'Department', value: row => row.department || '' }, { key: 'hiringType', label: 'Hiring type', value: row => row.hiringType || '' }, ...(!clientScopeManaged ? [{ key: 'client', label: 'Client', value: (row: RecruitmentRequisition) => row.clientName || '' }] : [])]}
       quickFilters={statuses.map(status => ({ key: status, label: status, tone: status === 'Approved' ? 'green' : status === 'Rejected' ? 'red' : 'purple', matches: (row: RecruitmentRequisition) => row.status === status }))}
       emptyText="No hiring requests match the selected filters." />
-      : <DataTable<RecruitmentRequisition> fillHeight rows={filteredRows} loading={loading} hideSearch exportFileName="hiring-requests" columns={recordColumns} actions={recordActions} emptyText="No hiring requests match the selected filters." />}
+      : <DataTable<RecruitmentRequisition> fillHeight rows={filteredRows} loading={loading} hideSearch exportFileName="hiring-requests" columns={recordColumns} actions={recordActions} actionsWidth={260} emptyText="No hiring requests match the selected filters." />}
 
     <RecruitmentEditorDrawer className="rfr-dialog" open={dialogOpen} width="min(1120px, 96vw)" destroyOnClose={false}
       onClose={() => { if (!saving && !sourceParsing) { persistBrowserDraft(); setDialogOpen(false); cancelAgenticEditor() } }} kicker="Hiring request"
@@ -1082,7 +1183,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
         {!readOnly && !approvedEdit && <Button icon={<SaveOutlined />} loading={saving} disabled={sourceParsing || sourcePrefillLoading || !textLimits.length || requesterUnresolved} onClick={() => void saveRequest(false)} data-testid="save-draft-open-jd">Save draft</Button>}
         {!readOnly && (approvedEdit
           ? <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={() => void saveRequest(false)} data-testid="update-approved-requisition">Update approved request</Button>
-          : <><Button icon={<EyeOutlined />} disabled={saving || sourceParsing || sourcePrefillLoading || !textLimits.length || !canReviewWorkOrder || requesterUnresolved} loading={reviewLoading} onClick={() => void openSubmissionReview()} data-testid="review-work-order">Review Work Order</Button><Button type="primary" icon={<SendOutlined />} loading={saving} disabled={requesterUnresolved} onClick={() => void saveRequest(true)} data-testid="save-submit-requisition" data-mail-event="RFR.SUBMIT" data-mail-resource-type="RecruitmentRequisition" data-mail-client-id={watchedForm.clientId} data-mail-action-label="Save and submit hiring request">Save & submit</Button></>)}
+          : <>{workOrderProcessEnabled && <Button icon={<EyeOutlined />} disabled={saving || sourceParsing || sourcePrefillLoading || !textLimits.length || !canReviewWorkOrder || requesterUnresolved} loading={reviewLoading} onClick={() => void openSubmissionReview()} data-testid="review-work-order">Review Work Order</Button>}<Button type="primary" icon={<SendOutlined />} loading={saving} disabled={requesterUnresolved} onClick={() => void saveRequest(true)} data-testid="save-submit-requisition" data-mail-event="RFR.SUBMIT" data-mail-resource-type="RecruitmentRequisition" data-mail-client-id={watchedForm.clientId} data-mail-action-label="Save and submit hiring request">Save & submit</Button></>)}
         </div>
       </div>}>
       {readOnly && activeRequest?.status === 'Pending Approval' && <Alert
@@ -1096,12 +1197,13 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
       <Spin spinning={sourcePrefillLoading} tip="Loading the linked work order...">
       <div ref={saveFeedbackRef}>{saveError && <Alert type="error" showIcon message={saveFailure?.title || 'Hiring request needs attention'} description={<><p>{saveError}</p>{saveFailure?.diagnostics && <small style={{ overflowWrap: 'anywhere' }}>{saveFailure.diagnostics}</small>}</>} data-testid="hiring-request-save-error" style={{ marginBottom: 12 }} />}</div>
       {!readOnly && <section className="rfr-source-parser" data-testid="hiring-request-source-parser">
-        <div className="rfr-source-parser-copy"><FilePdfOutlined /><div><b>Prefill from hiring request / JD</b><span>{sourceDocumentName ? `Source filename: ${sourceDocumentName}. Check Source documents below for the uploaded file; choose a file to attach or replace it.` : 'Choose one PDF, DOCX or TXT. Suggestions stay editable and nothing is submitted automatically.'}</span></div></div>
+        <div className="rfr-source-parser-copy"><FilePdfOutlined /><div><b>Detailed job description</b><span>{sourceDocumentName ? `Source filename: ${sourceDocumentName}. Check Source documents below for the uploaded file; choose a file to attach or replace it.` : 'Upload a PDF, DOCX or TXT. The original is the detailed JD; enter only hiring essentials and ATS criteria.'}</span></div></div>
         <label className={`rfr-source-picker${sourceParsing ? ' is-busy' : ''}`}>
           <input data-testid="hiring-request-source-file" type="file" accept=".pdf,.docx,.txt" disabled={sourceParsing || saving} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void parseSourceFile(file) }} />
           {sourceParsing ? <Spin size="small" /> : <UploadOutlined />}
           <span>{sourceParsing ? 'Reading document...' : sourceFile?.name || (sourceDocumentName ? 'Attach / replace source document' : 'Choose source document')}</span>
         </label>
+        {sourceFile && <><HiringSourcePreview file={sourceFile} /><Button size="small" disabled={sourceParsing || saving} onClick={() => void parseSourceFile(sourceFile, true)}>Suggest essentials & ATS criteria (optional)</Button></>}
         {sourceParse && <div className="rfr-source-result" data-testid="hiring-request-source-result">
           <Tag color={sourceParse.status === 'Parsed' ? 'green' : 'orange'} icon={sourceParse.status === 'Parsed' ? <CheckCircleOutlined /> : undefined}>{sourceParse.status}</Tag>
           <span>{sourceParse.detectedFields.filter(field => field !== 'sourceParsedJson').length} fields suggested</span>
@@ -1110,7 +1212,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
         </div>}
         {sourceUploadProgress > 0 && <small>Securing source document: {sourceUploadProgress}%</small>}
       </section>}
-      {textErrors.length > 0 && <Alert type="warning" showIcon data-testid="requisition-text-errors" message="Review field lengths before saving" description={<div>{textErrors.map(error => <div key={error}>{error}</div>)}<Button type="link" onClick={() => setAdvancedOpen(['advanced'])}>Show fields to correct</Button></div>} />}
+      {textErrors.length > 0 && <Alert type="warning" showIcon data-testid="requisition-text-errors" message="Review field lengths before saving" description={<div>{textErrors.map(error => <div key={error}>{error}</div>)}<Button type="link" onClick={() => void showFieldCorrections()}>Show fields to correct</Button></div>} />}
       <Form form={form} layout="vertical" disabled={readOnly || sourcePrefillLoading} requiredMark className="rfr-form" onValuesChange={(changed: Partial<SaveRecruitmentRequisition>, values: SaveRecruitmentRequisition) => {
         checkTextLengths(values)
         setWatchedForm({ id: values.id || 0, clientId: values.clientId || 0, isReplacement: Boolean(values.isReplacement), budgetAvailable: Boolean(values.budgetAvailable) })
@@ -1155,10 +1257,10 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
           <Form.Item name="numberOfOpenings" label="Openings" rules={[{ required: true, type: 'number', min: 1, message: 'At least one opening is required.' }]}>
             <InputNumber min={1} max={999} style={{ width: '100%' }} />
           </Form.Item>
-          <Form.Item name="hiringType" rules={[...textRules('hiringType'), { validator: (_, value) => !value || requestOptions.hiringType.includes(value) ? Promise.resolve() : Promise.reject(new Error('Select an active hiring type for this client, or clear this optional field.')) }]} label="Hiring type"><RecruitmentMasterSelect masterType="Hiring Type" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={hiringOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} allowClear testId="rfr-hiring-type" /></Form.Item>
-          <Form.Item name="employmentType" rules={textRules('employmentType')} label="Employment type"><RecruitmentMasterSelect masterType="Employment Type" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={employmentOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} allowClear testId="rfr-employment-type" /></Form.Item>
-          <Form.Item name="positionCategory" rules={textRules('positionCategory')} label="Position category"><RecruitmentMasterSelect masterType="Position Category" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={categoryOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} allowClear testId="rfr-position-category" /></Form.Item>
-          <Form.Item name="hiringPriority" rules={textRules('hiringPriority')} label="Priority"><RecruitmentMasterSelect masterType="Assignment Priority" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={priorityOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} testId="rfr-priority" /></Form.Item>
+          <Form.Item name="hiringType" rules={optionalMasterRules('hiringType', 'Hiring type')} label="Hiring type" extra="Optional; leave blank when not applicable."><RecruitmentMasterSelect masterType="Hiring Type" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={hiringOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} allowClear testId="rfr-hiring-type" /></Form.Item>
+          <Form.Item name="employmentType" rules={textRules('employmentType')} label="Employment type" extra="Defaults to Contractual when blank."><RecruitmentMasterSelect masterType="Employment Type" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={employmentOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} allowClear testId="rfr-employment-type" /></Form.Item>
+          <Form.Item name="positionCategory" rules={optionalMasterRules('positionCategory', 'Position category')} label="Position category" extra="Optional; leave blank when not applicable."><RecruitmentMasterSelect masterType="Position Category" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={categoryOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} allowClear testId="rfr-position-category" /></Form.Item>
+          <Form.Item name="hiringPriority" rules={textRules('hiringPriority')} label="Priority" extra="Defaults to High when blank."><RecruitmentMasterSelect masterType="Assignment Priority" clientId={selectedClientId} clientName={clients.find(row => row.id === selectedClientId)?.name} values={priorityOptions.map(row => String(row.value))} dropdowns={dropdowns} onDropdownsChange={setDropdowns} canAdd={canManageMasters} testId="rfr-priority" /></Form.Item>
           <Form.Item name="jobLocation" rules={textRules('jobLocation')} label="Work location"><AutoComplete options={locationOptions} placeholder="Office, city or remote" /></Form.Item>
           <Form.Item name="targetJoiningDate" label="Target joining" extra={targetSlaDays ? `Auto-calculated from request date using the published ${targetSlaDays}-day cumulative pipeline SLA.` : undefined}><Input type="date" min={today()} /></Form.Item>
         </div>
@@ -1182,12 +1284,12 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
 
         <Form.Item name="sourceParsedJson" hidden><Input /></Form.Item>
         <Collapse ghost className="rfr-advanced" activeKey={advancedOpen} onChange={keys => setAdvancedOpen(Array.isArray(keys) ? keys : [keys])}>
-          <Collapse.Panel key="advanced" forceRender header="Advanced role, skills and approval context">{advancedFields}</Collapse.Panel>
+          <Collapse.Panel key="advanced" forceRender header="Optional hiring and approval context">{advancedFields}</Collapse.Panel>
         </Collapse>
 
       </Form>
       {!readOnly && <Collapse ghost className="rfr-advanced rfr-jd-workspace" activeKey={jdOpen} onChange={keys => setJdOpen(Array.isArray(keys) ? keys : [keys])}>
-        <Collapse.Panel key="job-description" forceRender header="Job description & ATS screening">
+        <Collapse.Panel key="job-description" forceRender header="ATS scoring criteria">
           <RecruitmentJobDescriptionManager
                 ref={embeddedJdRef}
                 key={`embedded-jd-${watchedForm.id}-${watchedForm.clientId}-${embeddedJdRefreshKey}`}
@@ -1205,9 +1307,14 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
               />
         </Collapse.Panel>
       </Collapse>}
-      {watchedForm.id > 0 && <EntityAttachmentPanel key={`${watchedForm.id}-${attachmentRefresh}`} entityType="RECRUITMENT_REQUISITION" entityId={watchedForm.id} clientId={watchedForm.clientId} moduleCode="RECRUITMENT" formCodes={['HIRING_REQUEST']} title="Original hiring request / JD" description="Saved source document. Preview or download it here; replacement is handled from the prefill control above." readOnly />}
+      {watchedForm.id > 0 && <EntityAttachmentPanel key={`${watchedForm.id}-${attachmentRefresh}`} entityType="RECRUITMENT_REQUISITION" entityId={watchedForm.id} clientId={watchedForm.clientId} moduleCode="RECRUITMENT" formCodes={['HIRING_REQUEST']} title="Original hiring request / JD" description="Saved source document. Preview or download it here; replacement is handled from the upload control above." readOnly />}
       </Spin>
     </RecruitmentEditorDrawer>
+
+    <RequisitionCorrectionsModal open={dialogOpen && correctionsOpen} issues={corrections} readOnly={readOnly || saving || sourceParsing}
+      notice={!textLimits.length ? 'Field limits could not be loaded. Refresh before saving; your browser draft is retained.' : undefined}
+      getValue={field => form.getFieldValue(field)} onChange={changeCorrection} onGoToField={goToCorrection}
+      onClose={() => { ++correctionRequest.current; setCorrectionsOpen(false) }} afterClose={finishCorrectionNavigation} />
 
     {jdAgentDraft && <RecruitmentJobDescriptionAgent open clientId={Number(jdAgentDraft.request.clientId)} clientName={clients.find(row => row.id === jdAgentDraft.request.clientId)?.name || 'Client'} initialDraft={jdAgentDraft}
       onClose={() => setJdAgentDraft(null)}
@@ -1249,6 +1356,16 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
         }} />}
     </Modal>
 
+    <Modal title={jdWorkspaceRequest ? 'Job description ? ' + jdWorkspaceRequest.rfrNumber : 'Job description'}
+      open={Boolean(jdWorkspaceRequest)} width="min(1180px, 96vw)" destroyOnClose maskClosable={false}
+      onCancel={closeJdWorkspace} footer={<Button onClick={closeJdWorkspace}>Close</Button>}>
+      {jdWorkspaceRequest && <RecruitmentJobDescriptionManager key={jdWorkspaceRequest.id}
+        initialClientId={jdWorkspaceRequest.clientId} clientScopeManaged initialRequisitionId={jdWorkspaceRequest.id}
+        onNavigationStateChange={updateJdWorkspaceNavigation}
+        onSaved={() => { void refreshRows(false) }} onApprovalChanged={() => { void refreshRows(false) }}
+        onDeleted={() => { void refreshRows(false); setEmbeddedJdRefreshKey(value => value + 1) }} />}
+    </Modal>
+
     <Modal title={jdHistoryRequest ? 'JD versions - ' + jdHistoryRequest.rfrNumber : 'JD versions'}
       open={Boolean(jdHistoryRequest)} width="min(720px, 96vw)" destroyOnClose
       onCancel={() => setJdHistoryRequest(null)} footer={<Button onClick={() => setJdHistoryRequest(null)}>Done</Button>}>
@@ -1259,7 +1376,7 @@ export default function RecruitmentRequisitionManager({ initialClientId = 0, cli
 
     <Modal
       className="rfr-final-review"
-      open={Boolean(reviewDraft)}
+      open={workOrderProcessEnabled && Boolean(reviewDraft)}
       width="min(720px, 96vw)"
       title="Review Work Order"
       closable={!saving}
@@ -1402,7 +1519,7 @@ export function normalize(row: SaveRecruitmentRequisition): SaveRecruitmentRequi
   return {
     ...row, id: Number(row.id || 0), requesterUserId: Number(row.requesterUserId || 0) || null, requestedByEmployeeId: row.id ? Number(row.requestedByEmployeeId || 0) || null : null, clientId: Number(row.clientId || 0) || undefined, workOrderId: Number(row.workOrderId || 0) || null, workOrderLineNumber: Number(row.workOrderLineNumber || 0) || null, branchId: Number(row.branchId || 0),
     positionTitle: clean(row.positionTitle), department: clean(row.department), businessUnit: clean(row.businessUnit), costCenter: clean(row.costCenter),
-    positionCategory: clean(row.positionCategory), employmentType: clean(row.employmentType), hiringType: clean(row.hiringType),
+    positionCategory: clean(row.positionCategory), employmentType: clean(row.employmentType) || 'Contractual', hiringType: clean(row.hiringType),
     numberOfOpenings: Number(row.numberOfOpenings || 1), replacementEmployeeId: row.isReplacement ? Number(row.replacementEmployeeId || 0) || null : null,
     targetJoiningDate: row.targetJoiningDate || null, jobLocation: clean(row.jobLocation), workMode: clean(row.workMode) || 'Office', project: clean(row.project),
     budgetAmount: row.budgetAvailable ? Number(row.budgetAmount || 0) : 0, hiringPriority: clean(row.hiringPriority) || 'High',

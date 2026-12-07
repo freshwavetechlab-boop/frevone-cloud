@@ -243,7 +243,7 @@ WHERE EventKey=@EventKey AND RecipientEmail=@Email", new { EventKey = eventKey +
             var token = await documentCollections.EnsureLinkAsync(db, tx, context.ClientId, context.CandidateId,
                 context.CandidateEmail, actor.Id, offerId: context.Id, applicationId: context.ApplicationId,
                 documentRequests: documentRequests);
-            var uploadUrl = RecruitmentDocumentCollectionMail.BuildUploadUrl(configuration, token);
+            var uploadUrl = RecruitmentDocumentCollectionMail.BuildUploadUrl(await publicPortalUrls.ResolveClientBaseUrlAsync(context.ClientId, db, tx), token);
             await tx.CommitAsync();
             candidateBody = RecruitmentDocumentCollectionMail.AppendUploadLink(candidateBody, uploadUrl);
         }
@@ -354,9 +354,9 @@ WHERE positionRow.Id=@PositionId", new { PositionId = positionId }));
     private async Task<string> CandidateActionUrlAsync(MySqlConnection db, int clientId, string token)
     {
         if (string.IsNullOrWhiteSpace(token)) return "";
-        var configured = await db.ExecuteScalarAsync<string?>(@"SELECT PublicPortalBaseUrl FROM recruitment_settings
-WHERE ClientId=@ClientId AND RecruitmentEnabled=TRUE AND EnableCandidatePortal=TRUE AND IsActive=TRUE LIMIT 1", new { ClientId = clientId });
-        var baseUrl = publicPortalUrls.ResolveBaseUrl(configured);
+        var enabled = await db.ExecuteScalarAsync<bool>(@"SELECT EXISTS(SELECT 1 FROM recruitment_settings
+WHERE ClientId=@ClientId AND RecruitmentEnabled=TRUE AND EnableCandidatePortal=TRUE AND IsActive=TRUE)", new { ClientId = clientId });
+        var baseUrl = enabled ? await publicPortalUrls.ResolveClientBaseUrlAsync(clientId, db) : "";
         return baseUrl.Length == 0 ? "" : $"{baseUrl}/candidate-action/{Uri.EscapeDataString(token)}";
     }
 

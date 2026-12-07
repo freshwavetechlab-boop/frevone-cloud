@@ -6,6 +6,7 @@ import type { Drop } from '../types/payroll'
 import { useAuthSession } from './AuthGate'
 
 type Props = {
+  id?: string
   masterType: string
   clientId: number
   clientName?: string
@@ -21,7 +22,7 @@ type Props = {
   testId?: string
 }
 
-export default function RecruitmentMasterSelect({ masterType, clientId, clientName, value = '', values, dropdowns, onChange = () => undefined, onDropdownsChange, emptyLabel, disabled = false, allowClear = false, canAdd, testId }: Props) {
+export default function RecruitmentMasterSelect({ id, masterType, clientId, clientName, value = '', values, dropdowns, onChange = () => undefined, onDropdownsChange, emptyLabel, disabled = false, allowClear = false, canAdd, testId }: Props) {
   const session = useAuthSession()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -67,6 +68,7 @@ export default function RecruitmentMasterSelect({ masterType, clientId, clientNa
 
   return <>
     <SearchSelect
+      id={id}
       value={value}
       onChange={onChange}
       options={selectOptions(values, emptyLabel)}

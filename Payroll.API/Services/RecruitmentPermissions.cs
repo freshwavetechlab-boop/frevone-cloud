@@ -14,7 +14,7 @@ public static class RecruitmentPermissions
     {
         if (!SelectedClientAccess.Allows(user, row.ClientId) || !CanCreateRequisitions(user)) return false;
         var settings = user.Permissions.Contains("settings.manage", StringComparer.OrdinalIgnoreCase);
-        if (row.Status == "Approved") return settings;
+        if (row.Status == "Approved") return settings || row.RequestedByUserId == user.Id;
         if (row.Status is not ("Draft" or "Sent Back")) return false;
         return settings || user.Permissions.Contains("recruitment.manage", StringComparer.OrdinalIgnoreCase)
             || row.RequestedByUserId == user.Id || row.RequesterUserId == user.Id

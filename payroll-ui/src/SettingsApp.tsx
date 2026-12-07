@@ -1,3 +1,5 @@
+import TalentAcquisitionSettingsPage from './pages/TalentAcquisitionSettingsPage'
+import { talentAcquisitionSettings, talentAcquisitionSetting, talentAcquisitionSettingsPath, type TalentAcquisitionSetting } from './utils/talentAcquisitionSettings'
 import { clientChoice, clientSelectProps, ClientOptionLabel } from './components/ClientOption'
 import ClientMetadataProvider from './components/ClientMetadataProvider'
 import { Fragment, useEffect, useRef, useState, type MouseEvent } from 'react'
@@ -66,7 +68,7 @@ type SecurityTab = (typeof securityMenus)[number]
 type AppSettingsTab = (typeof appSettingsMenus)[number]
 type PayrollTab = 'Regular Run' | 'Off-cycle Run' | 'Adjustments' | 'Employee Tax Profile' | 'Travel Advances'
 type EmployeeTab = 'Employee Master' | 'Employee Communication' | 'Org Structure'
-type SettingsSection = 'General' | 'LeaveAttendance'
+type SettingsSection = 'General' | 'LeaveAttendance' | 'TalentAcquisition'
 const allPayrollSetupMenus: SettingsTab[] = ['Tax Engine', 'Statutory Setup', 'Salary Components', 'Salary Templates', 'Payslip Templates']
 const integrationMenus: SettingsTab[] = ['Notifications', 'AI Integration', 'Attendance API Integrator']
 const compactSidebarQuery = '(max-width: 640px)'
@@ -91,13 +93,13 @@ const recruitmentNavigation: Array<{
     children: [
       { view: 'Dashboard', label: 'Overview', icon: 'dashboard' },
       { view: 'Work Orders & SLA', label: 'Work Orders', icon: 'document' },
-      { view: 'Hiring Pipeline', label: 'Pipeline', icon: 'pipeline' },
-      { key: 'hiring-requests', label: 'Hiring Requests', icon: 'request', children: [
-        { view: 'Requisitions', label: 'Requests', icon: 'request' },
+      { view: 'Hiring Pipeline', label: 'Hiring Pipeline', icon: 'pipeline' },
+      { key: 'hiring-requests', label: 'Hiring', icon: 'request', children: [
+        { view: 'Requisitions', label: 'Hiring Requests', icon: 'request' },
         { view: 'Requisitions', label: 'Pending for approval', icon: 'request', query: 'status=pending' },
-        { view: 'Open Positions', label: 'Open positions', icon: 'job' },
+        { view: 'Open Positions', label: 'Vacancies', icon: 'job' },
+        { view: 'Job Postings', label: 'Job Postings', icon: 'job' },
       ] },
-      { view: 'Job Postings', label: 'Jobs', icon: 'job' },
       {
         key: 'candidates', label: 'Candidates', icon: 'candidate', children: [
           { view: 'Applications', label: 'Applications', icon: 'application' },
@@ -138,13 +140,15 @@ const recruitmentNavigationLabel = (view: RecruitmentPageView, query = '') => {
 
 const recruitmentDescriptions: Record<string, string> = {
   Overview: 'Hiring demand, approvals, open roles and joining targets in one concise view.',
-  'Hiring Requests': 'Raise hiring demand and follow every request through approval to an open vacancy.',
+  'Hiring Requests': 'Raise and approve hiring needs.',
+  Vacancies: 'Track approved seats and remaining openings.',
+  'Job Postings': 'Publish jobs and manage application links.',
   Jobs: 'Prepare governed role profiles and publish approved openings through the right channels.',
   Candidates: 'Manage reusable talent profiles, applications and explainable ATS screening.',
   Applications: 'Review applications received through published job links and position-linked manual resume uploads.',
   'Global Talent Pool': 'Maintain reusable candidate profiles, resumes, experience and consent details.',
   'Work Orders': 'Register each client hiring order once, then create role-wise Hiring Requests from it.',
-  Pipeline: 'Follow client demand and candidates through each stage of the hiring journey.',
+  'Hiring Pipeline': 'Follow client demand and candidates through each stage of the hiring journey.',
   'Interviews & Offers': 'Schedule interviews, send invites, capture panel feedback and manage offers.',
 }
 
@@ -450,6 +454,8 @@ export default function SettingsApp() {
   const [integrationsOpen, setIntegrationsOpen] = useState(() => securityAppsTab !== null)
   const [leaveAttendanceOpen, setLeaveAttendanceOpen] = useState(false)
   const [securityAppSettingsOpen, setSecurityAppSettingsOpen] = useState(() => securityAppSettingsTab !== null)
+  const [talentSettingsOpen, setTalentSettingsOpen] = useState(false)
+  const [talentSettingsTab, setTalentSettingsTab] = useState<TalentAcquisitionSetting>('general')
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('General')
   const [securityTab, setSecurityTab] = useState<SecurityTab>(savedSecurityTab && securityMenus.includes(savedSecurityTab) ? savedSecurityTab : 'Users')
   const [employeeTab, setEmployeeTab] = useState<EmployeeTab>('Employee Master')
@@ -496,9 +502,11 @@ export default function SettingsApp() {
       navigate(item.route || '/dashboard')
     }
   }
-  const pageTitle = isProfile ? 'My Profile' : showMyTasks ? 'My Tasks' : mainModule === 'Dashboard' ? activeDashboard.name : mainModule === 'Settings' ? settingsSection === 'LeaveAttendance' ? leaveAttendanceTab : tab : mainModule === 'LeaveAttendance' ? 'Attendance Review' : mainModule === 'Employees' ? employeeTab : mainModule === 'TalentAcquisition' ? recruitmentNavigationLabel(recruitmentView, recruitmentNavQuery) : mainModule === 'Security' ? securityAppsTab ?? securityAppSettingsTab ?? securityTab : mainModule === 'Reports' ? reportingReport.name : mainModule === 'Workflows' ? workflowTab : isPayHistory ? 'Pay History' : mainModule === 'Payroll' ? payrollTab : 'Pay Run'
+  const pageTitle = isProfile ? 'My Profile' : showMyTasks ? 'My Tasks' : mainModule === 'Dashboard' ? activeDashboard.name : mainModule === 'Settings' ? settingsSection === 'TalentAcquisition' ? talentAcquisitionSettings.find(item => item.key === talentSettingsTab)!.label : settingsSection === 'LeaveAttendance' ? leaveAttendanceTab : tab : mainModule === 'LeaveAttendance' ? 'Attendance Review' : mainModule === 'Employees' ? employeeTab : mainModule === 'TalentAcquisition' ? recruitmentNavigationLabel(recruitmentView, recruitmentNavQuery) : mainModule === 'Security' ? securityAppsTab ?? securityAppSettingsTab ?? securityTab : mainModule === 'Reports' ? reportingReport.name : mainModule === 'Workflows' ? workflowTab : isPayHistory ? 'Pay History' : mainModule === 'Payroll' ? payrollTab : 'Pay Run'
   const breadcrumbItems = isProfile
     ? [{ title: 'Account' }, { title: pageTitle }]
+    : mainModule === 'Settings' && settingsSection === 'TalentAcquisition'
+      ? [{ title: 'Settings' }, { title: 'Talent Acquisition' }, { title: pageTitle }]
     : mainModule === 'Reports'
       ? [{ title: activeModule.label }, { title: reportingTab }, { title: pageTitle }]
       : mainModule === 'Security' && securityAppsTab
@@ -724,51 +732,20 @@ export default function SettingsApp() {
         }
       }
       if (parts[1] === 'recruitment-administration') {
-        const legacySection = parts[2] || ''
-        const legacyParams = new URLSearchParams(routeLocation.search)
-        if (!legacySection || legacySection === 'ats') {
-          legacyParams.set('manage', '1')
-          legacyParams.delete('tool')
-          navigate(`/recruitment/applications?${legacyParams.toString()}`, { replace: true })
-          return
-        }
-        if (legacySection === 'forms') {
-          legacyParams.delete('manage')
-          legacyParams.set('tool', 'forms')
-          navigate(`/recruitment/job-postings?${legacyParams.toString()}`, { replace: true })
-          return
-        }
-        if (legacySection === 'templates') {
-          legacyParams.set('manage', '1')
-          legacyParams.set('tool', legacySection)
-          navigate(`/recruitment/hiring-pipeline?${legacyParams.toString()}`, { replace: true })
-          return
-        }
-        if (legacySection === 'sla') {
-          navigate(`/recruitment/work-orders-and-sla${routeLocation.search}`, { replace: true })
-          return
-        }
-        if (legacySection === 'checklist') {
-          navigate(`/recruitment/open-positions${routeLocation.search}`, { replace: true })
-          return
-        }
-        if (legacySection === 'approvals') {
-          navigate('/workflows/workflow-setup', { replace: true })
-          return
-        }
-        if (legacySection === 'pipelines') {
-          legacyParams.set('manage', '1')
-          legacyParams.delete('tool')
-          navigate(`/recruitment/hiring-pipeline?${legacyParams.toString()}`, { replace: true })
-          return
-        }
-        if (['settings', 'consultants', 'vendors', 'assignment'].includes(legacySection)) {
-          navigate(`/recruitment/requisitions${routeLocation.search}`, { replace: true })
-          return
-        }
+        const legacy = parts[2] || ''
+        const section: TalentAcquisitionSetting = legacy === 'ats' ? 'ats' : legacy === 'forms' ? 'forms' : legacy === 'templates' ? 'templates' : ['pipelines', 'sla', 'checklist'].includes(legacy) ? 'pipelines' : 'general'
+        navigate(talentAcquisitionSettingsPath(section, Number(new URLSearchParams(routeLocation.search).get('clientId') || 0)), { replace: true })
+        return
       }
       if (parts[1] === 'ess-settings') {
         navigate('/security/app-settings/ess-settings', { replace: true })
+        return
+      }
+      if (parts[1] === 'talent-acquisition') {
+        setSettingsSection('TalentAcquisition')
+        setTalentSettingsTab(talentAcquisitionSetting(parts[2]))
+        setTalentSettingsOpen(true)
+        setMainModule('Settings')
         return
       }
       if (parts[1] === 'leave-attendance') {
@@ -851,8 +828,8 @@ export default function SettingsApp() {
     if (mainModule === 'Settings') {
       if (billingOnly) return menuLink('/settings/client-billing-configuration', 'Client Billing Configuration', true, () => setTab('Client Billing Configuration'), 'Billing')
       const settingsGroup = (label: string, key: string, icon: IconName, open: boolean, active: boolean, toggle: () => void, children: React.ReactNode) => {
-        const groupId = key === 'settings-leave-attendance' ? 'group:settings:leave-attendance' : 'group:settings:payroll-setup'
-        const paths = key === 'settings-leave-attendance' ? leaveAttendanceMenus.map(item => `/settings/leave-attendance/${slug(item)}`) : payrollSetupMenus.map(item => `/settings/${slug(item)}`)
+        const groupId = key === 'settings-talent-acquisition' ? 'group:settings:talent-acquisition' : key === 'settings-leave-attendance' ? 'group:settings:leave-attendance' : 'group:settings:payroll-setup'
+        const paths = key === 'settings-talent-acquisition' ? talentAcquisitionSettings.map(item => talentAcquisitionSettingsPath(item.key)) : key === 'settings-leave-attendance' ? leaveAttendanceMenus.map(item => `/settings/leave-attendance/${slug(item)}`) : payrollSetupMenus.map(item => `/settings/${slug(item)}`)
         if (!navigationVisible(groupId) || !paths.some(navigationVisible)) return null
         const expanded = navOpen ? open : collapsedFlyout === key
         return <div className={`settings-nav-group flyout-align-end ${expanded ? 'expanded' : ''} ${collapsedFlyout === key ? 'flyout-open' : ''}`}>
@@ -882,6 +859,9 @@ export default function SettingsApp() {
         {settingsGroup('Payroll Setup', 'settings-payroll', 'payruns', payrollSetupOpen, settingsSection === 'General' && payrollSetupActive,
           () => { setLeaveAttendanceOpen(false); setIntegrationsOpen(false); setPayrollSetupOpen(open => !navOpen || !open) },
           payrollSetupMenus.map(item => <Fragment key={item}>{menuLink(`/settings/${slug(item)}`, item, settingsSection === 'General' && tab === item, () => setTab(item), item === 'Salary Templates' ? 'Client-wise' : undefined, payrollSetupIcons[item])}</Fragment>))}
+        {canManageApps && settingsGroup('Talent Acquisition', 'settings-talent-acquisition', 'job', talentSettingsOpen, settingsSection === 'TalentAcquisition',
+          () => { setPayrollSetupOpen(false); setLeaveAttendanceOpen(false); setTalentSettingsOpen(open => !navOpen || !open) },
+          talentAcquisitionSettings.map(item => <Fragment key={item.key}>{menuLink(talentAcquisitionSettingsPath(item.key), item.label, settingsSection === 'TalentAcquisition' && talentSettingsTab === item.key, () => navigate(talentAcquisitionSettingsPath(item.key, Number(new URLSearchParams(routeLocation.search).get('clientId') || 0))))}</Fragment>))}
         {attendanceGroup}
       </>
     }
@@ -954,6 +934,7 @@ export default function SettingsApp() {
     if (mainModule === 'Reports') return <ReportingPage activeMenu={reportingTab} activeReport={reportingReport} />
     if (mainModule === 'Workflows') return <WorkflowPage activeMenu={hasAnyPermission('workflow.manage') ? workflowTab : 'API Catalog'} />
     if (billingOnly) return <SettingsPage tab="Client Billing Configuration" onMessage={() => undefined} />
+    if (settingsSection === 'TalentAcquisition') return <TalentAcquisitionSettingsPage section={talentSettingsTab} />
     return settingsSection === 'LeaveAttendance'
       ? <LeaveAttendancePage activeMenu={leaveAttendanceTab} onSelectMenu={setLeaveAttendanceSettingsTab} />
       : tab === 'Client Config Check'
@@ -968,7 +949,7 @@ export default function SettingsApp() {
     : clientScopedAdmin && scopedClient ? <span className="scoped-client-chip" data-testid="scoped-client-chip"><ClientOptionLabel choice={clientChoice(scopedClient)} selected /></span> : undefined
   const shellClassName = ['hrms-shell', navOpen ? '' : 'rail-collapsed', appDrawerOpen ? 'drawer-open' : '', mobileShell && navOpen ? 'mobile-nav-open' : ''].filter(Boolean).join(' ')
 
-  return <AgenticModeProvider><PayrollAgenticProvider enabled={!showMyTasks && !isProfile && ['Settings', 'Employees', 'LeaveAttendance', 'Payroll'].includes(mainModule)}><ClientMetadataProvider><div className={shellClassName}>
+  return <AgenticModeProvider><PayrollAgenticProvider enabled={!showMyTasks && !isProfile && !(mainModule === 'Settings' && settingsSection === 'TalentAcquisition') && ['Settings', 'Employees', 'LeaveAttendance', 'Payroll'].includes(mainModule)}><ClientMetadataProvider><div className={shellClassName}>
     <MailAutomationProvider enabled={!selectedClientAccess && Boolean(currentUser?.permissions.includes('settings.manage'))} />
     {mobileShell && navOpen && <button className="hrms-sidebar-scrim" type="button" aria-label="Close sidebar" onClick={() => setNavOpen(false)} />}
     <aside className="hrms-sidebar" ref={sidebarRef}>
@@ -987,6 +968,7 @@ export default function SettingsApp() {
         </div>
         <div className="hrms-topbar-tools">
           <div className="hrms-topbar-primary-actions" role="group" aria-label="Workspace controls">
+          <div id="workspace-client-controls" className="hrms-topbar-client-picker" data-shell-client-scope={clientScopeControl ? 'true' : 'false'}>{clientScopeControl}</div>
           <AgenticModeButton />
           {dashboardAccess.length > 1 && <Dropdown menu={dashboardMenu} trigger={['click']} placement="bottomRight">
             <button className="dashboard-switcher" type="button" aria-label="Switch dashboard" title={activeDashboard.name}>
@@ -1008,7 +990,7 @@ export default function SettingsApp() {
           </Dropdown>
           </div>
         </div>
-        <AppPageHeader workspace={!showMyTasks && !isProfile ? mainModule === 'Security' && securityAppsTab === 'Attendance API Integrator' ? 'attendance-adapters' : mainModule === 'Security' && !securityAppsTab && !securityAppSettingsTab ? 'security' : mainModule === 'Workflows' && workflowTab === 'API Catalog' ? 'workflows' : mainModule === 'Settings' && settingsSection === 'LeaveAttendance' ? 'attendance-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Statutory Setup' ? 'statutory-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Salary Templates' ? 'salary-templates' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Payslip Templates' ? 'payslip-settings' : mainModule === 'Dashboard' ? 'dashboard' : mainModule === 'LeaveAttendance' ? 'attendance-review' : mainModule === 'Payroll' && isPayHistory ? 'pay-history' : mainModule === 'Payroll' && !isPayHistory && payrollTab === 'Regular Run' ? 'regular-payroll' : mainModule === 'Employees' && employeeTab === 'Employee Master' ? 'employees' : mainModule === 'Reports' && reportingReport.code === 'payslip-register' ? 'payslips' : mainModule === 'Reports' && reportingReport.code === 'excel-payslips' ? 'excel-payslips' : undefined : undefined} recruitment={mainModule === 'TalentAcquisition' && !showMyTasks && !isProfile} title={pageTitle} description={pageDescription} icon={<AppIcon name={pageIconName} />} breadcrumbs={breadcrumbItems} actions={clientScopeControl} externalClientScope={selectedClientAccess} />
+        <AppPageHeader workspace={!showMyTasks && !isProfile ? mainModule === 'Security' && securityAppsTab === 'Attendance API Integrator' ? 'attendance-adapters' : mainModule === 'Security' && !securityAppsTab && !securityAppSettingsTab ? 'security' : mainModule === 'Workflows' && workflowTab === 'API Catalog' ? 'workflows' : mainModule === 'Settings' && settingsSection === 'LeaveAttendance' ? 'attendance-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Statutory Setup' ? 'statutory-settings' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Salary Templates' ? 'salary-templates' : mainModule === 'Settings' && settingsSection === 'General' && tab === 'Payslip Templates' ? 'payslip-settings' : mainModule === 'Dashboard' ? 'dashboard' : mainModule === 'LeaveAttendance' ? 'attendance-review' : mainModule === 'Payroll' && isPayHistory ? 'pay-history' : mainModule === 'Payroll' && !isPayHistory && payrollTab === 'Regular Run' ? 'regular-payroll' : mainModule === 'Employees' && employeeTab === 'Employee Master' ? 'employees' : mainModule === 'Reports' && reportingReport.code === 'payslip-register' ? 'payslips' : mainModule === 'Reports' && reportingReport.code === 'excel-payslips' ? 'excel-payslips' : undefined : undefined} recruitment={mainModule === 'TalentAcquisition' && !showMyTasks && !isProfile} title={pageTitle} description={pageDescription} icon={<AppIcon name={pageIconName} />} breadcrumbs={breadcrumbItems} externalClientScope />
       </div>
       <div className="hrms-content">
         <div className="hrms-page-body">{renderPage()}</div>

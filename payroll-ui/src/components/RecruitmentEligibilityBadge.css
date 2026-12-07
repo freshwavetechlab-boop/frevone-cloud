@@ -1,4 +1,7 @@
 .recruitment-eligibility { display: inline-flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; vertical-align: middle; }
+.recruitment-eligibility > .ant-space,
+.recruitment-eligibility .ant-space-item { min-width: 0; max-width: 100%; }
+.recruitment-eligibility .ant-tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .recruitment-eligibility-details { min-width: 0; font-size: 12px; }
 .recruitment-eligibility-details > summary { width: fit-content; color: #475467; cursor: pointer; }
 .recruitment-eligibility-details > summary:focus-visible { outline: 2px solid #1579c5; outline-offset: 3px; border-radius: 2px; }

@@ -565,12 +565,10 @@ WHERE RequisitionId=@Id ORDER BY VersionNumber DESC,Id DESC LIMIT 1", new { Id =
     {
         if (request.RequisitionId <= 0) return (null, "Recruitment requisition is required.");
         if (string.IsNullOrWhiteSpace(request.Title)) return (null, "Job-description title is required.");
-        if (string.IsNullOrWhiteSpace(request.Summary)) return (null, "Job-description summary is required.");
         var qualificationError = ValidateJobDescriptionQualifications(request);
         if (qualificationError.Length > 0) return (null, qualificationError);
         var fieldLengthError = ValidateJobDescriptionFieldLengths(request);
         if (fieldLengthError.Length > 0) return (null, fieldLengthError);
-        if (request.Responsibilities.Count == 0 || request.Responsibilities.All(x => string.IsNullOrWhiteSpace(x.ResponsibilityText))) return (null, "Add at least one responsibility.");
         if (request.Skills.Count == 0 || request.Skills.Any(skill => string.IsNullOrWhiteSpace(skill.SkillName)))
             return (null, "Add at least one skill and complete every skill name.");
         if (!request.Skills.Any(skill => skill.IsRequired))
@@ -603,7 +601,7 @@ WHERE RequisitionId=@Id ORDER BY VersionNumber DESC,Id DESC LIMIT 1", new { Id =
             id = await db.ExecuteScalarAsync<long>(@"INSERT INTO recruitment_job_description_versions
 (RequisitionId,ClientId,VersionNumber,Title,Summary,RolePurpose,Status,CreatedByUserId)
 VALUES (@RequisitionId,@ClientId,@VersionNumber,@Title,@Summary,@RolePurpose,'Draft',@UserId);SELECT LAST_INSERT_ID();",
-                new { request.RequisitionId, ClientId = clientId.Value, VersionNumber = version, Title = request.Title.Trim(), Summary = request.Summary.Trim(), RolePurpose = request.RolePurpose.Trim(), UserId = user.Id }, tx);
+                new { request.RequisitionId, ClientId = clientId.Value, VersionNumber = version, Title = request.Title.Trim(), Summary = (request.Summary ?? string.Empty).Trim(), RolePurpose = (request.RolePurpose ?? string.Empty).Trim(), UserId = user.Id }, tx);
         }
         else
         {
@@ -612,7 +610,7 @@ WHERE Id=@Id AND RequisitionId=@RequisitionId AND ClientId=@ClientId AND Status 
             if (editable == 0) return (null, "Only a draft or sent-back job-description version can be edited.");
             await db.ExecuteAsync(@"UPDATE recruitment_job_description_versions SET Title=@Title,Summary=@Summary,RolePurpose=@RolePurpose,
 Status='Draft',WorkflowInstanceId=NULL,ApprovedByUserId=NULL,ApprovedAtUtc=NULL,UpdatedAtUtc=UTC_TIMESTAMP() WHERE Id=@Id",
-                new { Id = id, Title = request.Title.Trim(), Summary = request.Summary.Trim(), RolePurpose = request.RolePurpose.Trim() }, tx);
+                new { Id = id, Title = request.Title.Trim(), Summary = (request.Summary ?? string.Empty).Trim(), RolePurpose = (request.RolePurpose ?? string.Empty).Trim() }, tx);
             await DeleteJobDescriptionChildrenAsync(db, tx, id);
         }
 
@@ -1918,7 +1916,7 @@ WHERE a.Id=@ApplicationId", new { ApplicationId = applicationId, request.Transit
         if (!dispositionTransition)
         {
             var eligibility = (await RecruitmentTalentRepository.ApplicationEligibilityByIdAsync(db, [applicationId])).GetValueOrDefault(applicationId);
-            if (eligibility is null || !RecruitmentEligibility.CanEnterPipeline(eligibility.EligibilityStatus, eligibility.AtsScore, eligibility.AtsShortlistThreshold))
+            if (eligibility is null || !RecruitmentEligibility.CanProceed(eligibility))
                 return (null, "Review mandatory eligibility requirements or approve explicit exceptions, and meet the ATS cutoff before moving this candidate forward.");
             var stageRequirementError = await ValidateStageExitRequirementsAsync(db, applicationId, context.CurrentStageId, request.TransitionId);
             if (stageRequirementError.Length > 0) return (null, stageRequirementError);
@@ -2346,7 +2344,7 @@ WHERE r.Id=@Id FOR UPDATE", new { Id = requestId }, tx);
         if (request.Status is not ("Approved" or "Pending Approval")) return (null, "Transition request is not approved.");
         var disposition = request.ToStageType is "Rejected" or "Withdrawn"
             || request.OutcomeCode.Contains("REJECT", StringComparison.OrdinalIgnoreCase) || request.OutcomeCode.Contains("WITHDRAW", StringComparison.OrdinalIgnoreCase);
-        if (!disposition && (eligibility is null || !RecruitmentEligibility.CanEnterPipeline(eligibility.EligibilityStatus, eligibility.AtsScore, eligibility.AtsShortlistThreshold)))
+        if (!disposition && (eligibility is null || !RecruitmentEligibility.CanProceed(eligibility)))
             return (null, "Candidate eligibility or ATS cutoff no longer permits this transition. Review the current assessment before proceeding.");
         var current = await db.QueryFirstOrDefaultAsync<StageLockRow>(@"SELECT s.*,stageDefinition.PauseBehavior,p.CurrentStageInstanceId,p.Id PipelineInstanceId
 FROM recruitment_application_stage_instances s JOIN recruitment_application_pipeline_instances p ON p.Id=s.ApplicationPipelineInstanceId
@@ -2423,7 +2421,9 @@ WHERE flow.ApplicationId=@ApplicationId",new { ApplicationId=applicationId });
                 case "ATS_SCORE":
                     var ats = await db.ExecuteScalarAsync<decimal?>(@"SELECT COALESCE(OverrideScore,TotalScore) FROM recruitment_application_scores
 WHERE ApplicationId=@Id AND IsCurrent=TRUE ORDER BY ScoredAt DESC,Id DESC LIMIT 1", new { Id = applicationId });
-                    passed = ats is not null && Compare(ats.Value, rule.DecimalValue ?? (decimal)(rule.IntegerValue ?? 0), rule.ComparisonOperator);
+                    var manualAts = ats is null
+                        ? (await RecruitmentTalentRepository.ApplicationEligibilityByIdAsync(db, [applicationId])).GetValueOrDefault(applicationId)?.ManualAtsApproved == true : false;
+                    passed = manualAts || (ats is not null && Compare(ats.Value, rule.DecimalValue ?? (decimal)(rule.IntegerValue ?? 0), rule.ComparisonOperator));
                     break;
                 case "MANDATORY_DOCUMENTS_COMPLETE":
                     var incomplete = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM recruitment_candidate_checklist_items WHERE ApplicationId=@Id AND Mandatory=TRUE AND Status<>'Completed'", new { Id = applicationId });
@@ -2490,14 +2490,16 @@ AND NOT " + RecruitmentInterviewRounds.CompleteFor("a","currentFlow.CurrentStage
 FROM recruitment_candidate_applications WHERE Id=@Id", new { Id = applicationId });
         if (stageInstanceId.HasValue)
         {
+            var manualAts = (await RecruitmentTalentRepository.ApplicationEligibilityByIdAsync(db, [applicationId])).GetValueOrDefault(applicationId)?.ManualAtsApproved == true;
             var pendingBlockingActions = await db.ExecuteScalarAsync<int>(@"SELECT COUNT(*)
 FROM recruitment_pipeline_stage_actions action
 WHERE action.PipelineStageId=@StageId AND action.IsActive=TRUE AND action.IsBlocking=TRUE
+AND (@ManualAts=FALSE OR action.ActionCode<>'RUN_ATS_SCORE')
 AND action.TriggerEvent IN ('OnEntry','OnSubmission')
 AND NOT EXISTS (SELECT 1 FROM recruitment_stage_action_executions execution
     WHERE execution.StageInstanceId=@StageInstanceId AND execution.StageActionId=action.Id
       AND execution.TriggerEvent=action.TriggerEvent AND execution.Status='Completed')",
-                new { StageId = stageId, StageInstanceId = stageInstanceId.Value });
+                new { StageId = stageId, StageInstanceId = stageInstanceId.Value, ManualAts = manualAts });
             if (pendingBlockingActions > 0) return "Complete all blocking stage actions and approvals before moving this candidate.";
         }
         var requirements = await db.QueryAsync<RecruitmentStageAttachmentRequirement>("SELECT * FROM recruitment_stage_attachment_requirements WHERE PipelineStageId=@Id AND IsRequired=TRUE ORDER BY DisplayOrder,Id", new { Id = stageId });
@@ -2936,12 +2938,9 @@ VALUES (@ConfigId,@CompetencyId,@WeightPercent,@MinimumScore,@DisplayOrder)", ne
         return row;
     }
 
-    private static string ValidateJobDescriptionCompleteness(RecruitmentJobDescriptionVersion row)
+    internal static string ValidateJobDescriptionCompleteness(RecruitmentJobDescriptionVersion row)
     {
         if (string.IsNullOrWhiteSpace(row.Title)) return "Job-description title is required before approval.";
-        if (string.IsNullOrWhiteSpace(row.Summary)) return "Job-description summary is required before approval.";
-        if (row.Responsibilities.Count == 0 || row.Responsibilities.All(item => string.IsNullOrWhiteSpace(item.ResponsibilityText)))
-            return "Add at least one responsibility before approval.";
         if (row.Skills.Count == 0 || row.Skills.Any(item => string.IsNullOrWhiteSpace(item.SkillName)))
             return "Add at least one skill and complete every skill name before approval.";
         if (!row.Skills.Any(item => item.IsRequired)) return "Mark at least one skill as must-have before approval.";

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import type { RecruitmentPipelineDisplayMode } from '../types/recruitmentPipelineView'
 
 export type RecruitmentView = 'Cards' | 'Table'
-export const RecruitmentViewContext = createContext<{ view: RecruitmentView; scope: string; namespace?: string; pipelineDisplay?: RecruitmentPipelineDisplayMode } | null>(null)
+export const RecruitmentViewContext = createContext<{ view: RecruitmentView; scope: string; namespace?: string; pipelineDisplay?: RecruitmentPipelineDisplayMode; onViewChange?: (view: RecruitmentView) => void } | null>(null)
 export const useRecruitmentView = () => useContext(RecruitmentViewContext)?.view
 export const useRecruitmentPipelineDisplay = () => useContext(RecruitmentViewContext)?.pipelineDisplay
 

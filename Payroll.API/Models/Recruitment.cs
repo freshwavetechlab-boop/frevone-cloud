@@ -82,6 +82,7 @@ public class RecruitmentRequisition
 
 public class SaveRecruitmentRequisition
 {
+    public bool ConfirmPublishedChanges { get; set; }
     public RecruitmentWorkOrderReview? WorkOrderReview { get; set; }
     public int? BudgetApproverUserId { get; set; }
     public long Id { get; set; }

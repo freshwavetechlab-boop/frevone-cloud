@@ -1,7 +1,8 @@
+import RecruitmentDeleteConfirm from './RecruitmentDeleteConfirm'
 import { clientChoice, clientSelectProps } from './ClientOption'
 import { useRecruitmentPreference, useRecruitmentView } from '../hooks/useRecruitmentPreferences'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Badge, Button, Card, Drawer, Dropdown, Empty, Input, Modal, Popconfirm, Select, Space, Spin, Tabs, Tag, Typography } from 'antd'
+import { Alert, Badge, Button, Card, Drawer, Dropdown, Empty, Input, Modal, Select, Space, Spin, Tabs, Tag, Typography } from 'antd'
 import { ArrowLeftOutlined, DeleteOutlined, DownloadOutlined, EyeOutlined, FileAddOutlined, FileSearchOutlined, FolderOpenOutlined, MoreOutlined, ReloadOutlined, RobotOutlined, SettingOutlined, UploadOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useAuthSession } from './AuthGate'
@@ -231,7 +232,7 @@ export default function RecruitmentAtsWorkspace({ initialClientId = 0, clientSco
   }
   const removeApplication = async (row: RecruitmentCandidateApplication) => {
     const response = await deleteApplication(row.id)
-    if (!response.ok) return
+    if (!response.ok) throw new Error(response.error)
     if (selection?.applicationId === row.id) closeDetail()
     await load()
   }
@@ -277,7 +278,7 @@ export default function RecruitmentAtsWorkspace({ initialClientId = 0, clientSco
               <Button size="small" icon={<EyeOutlined />} onClick={() => void openEvidence(row)}>Evidence</Button>
               <Button size="small" loading={scoringId === row.id} disabled={!row.resumeId || Boolean(scoringId && scoringId !== row.id)} onClick={() => void recalculate(row)}>Score</Button>
               <Button size="small" icon={<UploadOutlined />} onClick={() => launchIntake('single', row)}>Resume</Button>
-              {canDelete && <Popconfirm title="Delete this application?" description="ATS scores and safe pipeline data will be removed. Interviews, offers and joined records are protected." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => removeApplication(row)}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></Popconfirm>}
+              {canDelete && <RecruitmentDeleteConfirm kind="applications" recordId={row.id} title="Delete this application?" description="The application and ATS data are deleted; the candidate profile and resume are retained." okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => removeApplication(row)}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm>}
             </Space>}
             columns={[
               { key: 'candidateName', label: 'Candidate', width: '220px', render: row => <div className="ats-primary-cell"><b>{row.candidateName}</b><span>{row.candidateEmail || row.candidatePhone || row.candidateCode}</span></div>, value: row => row.candidateName },

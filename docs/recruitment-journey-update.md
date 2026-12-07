@@ -74,3 +74,34 @@ The Users modal applies one chosen ESS/MSS role set and one temporary-password p
 The bulk actions do not call offer-letter email release/resend and do not change existing payroll, salary templates or source workbooks. Configured pipeline automations retain their existing behavior. Existing single-candidate offer/conversion actions remain available. No new database table is needed; roster acceptance uses the existing release/audit tables and explicit import reuses the existing employee-link routine.
 
 Verification (20 November 2026): 112 focused backend tests and 19 frontend behavior tests passed; Payroll UI and ESS UI production builds passed. The two isolated joining database scenarios were skipped because the dedicated test database was not configured. Browser verification used the real components with a synthetic in-memory API: 13 selected released offers imported in one request without an acceptance write, the same 13 employees reached Users preselected, one selected ESS/MSS role and shared temporary password applied to all 13, and the downloaded XLSX contained 13 unique login IDs and first-login instructions. Client switching discarded the prior scope, and controls remained reachable at desktop, 390px mobile and 769px tablet widths. No production employee, password or email was changed by these browser checks.
+
+## Upload-first hiring requests and ATS criteria
+
+New hiring requests accept the original PDF, DOCX or TXT without invoking the parser. PDFs and text can be previewed locally; DOCX files can be downloaded with their original formatting. Saving persists the original through the existing private RECRUITMENT_REQUEST_SOURCE attachment configuration. Attachment setup or upload failures retain the saved request identity and selected file for retry; submission does not advance after an attachment failure.
+
+Maintain the client/requester, role title, department, openings, location, hiring dates, replacement and budget/approval details as operational fields. Skills, minimum experience, required/preferred status, weights, qualifications, certifications and languages are maintained in the ATS editor rather than duplicated in the hiring form. Optional document suggestions require an explicit action. Suggestions remain editable draft content and do not approve criteria or activate scoring.
+
+The ATS editor starts with screening criteria. Narrative summary, role purpose, responsibilities and benefits remain available for legacy records or optional public posting text, but summary/responsibilities no longer gate saving or approval. The original document remains the detailed internal JD and is accessible through the existing authorized attachment preview/download. Private source documents are not automatically made public by this change.
+
+Reviewed criteria still use the existing JD version and approval workflow. Candidate scoring and publishing continue to use the approved version; required skills, skill experience/weights, qualification validation and candidate-proof bindings remain enforced. Existing narrative records and attachment history are retained. Public job pages already omit empty narrative sections and display the approved structured screening requirements. Existing hiring approval, budget approval, offer gates and ATS profile cutoffs are unchanged. No schema migration is required; deploy API and payroll UI together.
+
+### Client assistant controls and compact pipeline
+
+Unrestricted Settings administrators can use Settings ? Clients ? Edit ? Assistant access to save Agentic mode and Pipeline agent independently for each saved client. These settings have their own Save assistant settings action. Client-linked and selected-client administrators cannot update this policy. Existing clients retain both assistants until configured; a policy loading failure hides assistant entry points rather than assuming access. Normal hiring APIs keep their existing permissions and remain available for manual work.
+
+Policy reads and API startup do not create tables. The first explicit administrator policy save initializes `client_assistant_policies`; installations without CREATE permission can pre-provision it with `Payroll.API/Database/Migrations/20261204_client_assistant_policies.sql`. No production policy was changed during implementation.
+
+The Pipeline header uses its breadcrumb instead of repeating the page title. Stage references are collapsed by default and expand into a wrapping grid. The Flow view wraps stage cards within the available width and scrolls vertically, leaving more viewport space for operational records.
+
+
+### Talent Acquisition admin Settings
+
+Settings contains a dedicated Talent Acquisition submenu for recruitment settings, pipelines, ATS and skills, hiring templates, candidate forms, lifecycle email triggers, and assistants. Client selection is stored in the URL and retained when changing sections. Configuration requires an unrestricted Settings administrator. The manual Manage pipeline and Pipeline agent buttons were removed from the operational header; Pipeline agent remains available inside the pipeline designer when enabled. Assistant switches are maintained here rather than Client Edit. Legacy recruitment-administration links redirect to the new Settings destinations. Email triggers retain their existing global scope.
+
+### Transaction deletion review
+
+Talent Acquisition transaction deletion uses a shared dependency-review dialog for hiring requests, open positions, jobs, JD versions, candidates, applications, interviews, offers, employee-list offer inputs, work orders and hiring journeys. Existing delete permissions remain unchanged; offer hard deletion still requires an unrestricted Superadmin.
+
+The read-only review reports all detected blocking dependencies with counts, remedies and client-scoped links. Signed, approval-linked, joined, submitted-offer and other audit-bearing records are retained; remedies may be cancellation, closure, archiving or retaining history rather than deleting children. Unused records require an explicit irreversible-delete acknowledgement. Review failure does not enable deletion, and delete errors remain visible with a retry action. The API repeats dependency validation immediately before the delete handler; a successful preview never bypasses server checks. Restrictive-FK failures return a dependency conflict rather than a generic server error.
+
+Application deletion now removes only the application and its owned intake/ATS/unused pipeline data. Candidate profiles and resumes require their own independently validated delete action. No database migration is needed. Deploy API and UI together. Verification uses policy/dialog tests and read-only schema queries; destructive integration tests require a separate disposable database and must never target production.

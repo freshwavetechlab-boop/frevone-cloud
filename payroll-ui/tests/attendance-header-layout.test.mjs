@@ -19,15 +19,59 @@ function load(file) {
   return exports
 }
 
-test('only Attendance Review adds a title-row navigation slot and retains one heading and the right client slot', () => {
+test('all headers use breadcrumbs without duplicate titles and preserve the Attendance navigation and client slots', () => {
   const Header = load('components/layout/AppPageHeader.tsx').default
   for (const workspace of ['attendance-review', 'employees', 'recruitment', undefined]) {
-    const tree = Header({ workspace, title: 'Attendance Review', description: '', breadcrumbs: [], icon: null })
-    assert.equal(all(tree, node => node.type === 'h1').length, 1)
+    const tree = Header({ workspace, title: 'Attendance Review', description: 'Review attendance', breadcrumbs: [{ title: 'Attendance Review' }], icon: null })
+    assert.equal(all(tree, node => node.type === 'h1').length, 0)
+    assert.equal(tree.props['aria-label'], 'Attendance Review')
+    assert.equal(tree.props['aria-description'], 'Review attendance')
+    assert.equal(all(tree, node => node.props.className === 'hrms-page-breadcrumb').length, 1)
     assert.equal(all(tree, node => node.props.id === 'attendance-review-navigation-controls').length, workspace === 'attendance-review' ? 1 : 0)
     if (workspace) assert.equal(all(tree, node => node.props.id === `${workspace}-client-controls`).length, 1)
-    if (workspace === 'attendance-review') assert.equal(text(all(tree, node => node.props.className === 'attendance-review-title-row')[0]), 'Attendance Review ')
+    if (workspace) {
+      assert.equal(all(tree, node => node.props.id === `${workspace}-view-controls`).length, 1)
+      assert.equal(all(tree, node => node.props.id === `${workspace}-page-controls`).length, 1)
+    }
   }
+})
+
+test('shell-managed client selection does not create a duplicate header client picker', () => {
+  const Header = load('components/layout/AppPageHeader.tsx').default
+  const tree = Header({ recruitment: true, externalClientScope: true, title: 'Overview', breadcrumbs: [{ title: 'Overview' }] })
+  assert.equal(all(tree, node => node.props.id === 'recruitment-client-controls').length, 0)
+  assert.equal(all(tree, node => node.props.id === 'recruitment-page-controls').length, 1)
+})
+
+test('pipeline actions share the breadcrumb row instead of creating a lower action row', () => {
+  const Header = load('components/layout/AppPageHeader.tsx').default
+  const tree = Header({ recruitment: true, externalClientScope: true, title: 'Pipeline', breadcrumbs: [{ title: 'Pipeline' }] })
+  const context = all(tree, node => node.props.className === 'hrms-page-context-row')[0]
+  assert.equal(all(context, node => node.props.id === 'recruitment-page-controls').length, 1)
+  assert.equal(all(tree, node => node.props.className === 'recruitment-title-controls').length, 0)
+})
+
+test('workspace client controls use the top bar while assigned-client and assistant scopes stay separate', () => {
+  const { resolveHeaderPortalTarget } = load('components/layout/AppPageHeader.tsx')
+  const local = { id: 'recruitment-client-controls' }, assistant = { id: 'tool:recruitment-client-controls' }
+  let external = false
+  const shell = { getAttribute: () => external ? 'true' : 'false' }
+  const find = id => ({ 'workspace-client-controls': shell, 'recruitment-client-controls': local, 'tool:recruitment-client-controls': assistant })[id] ?? null
+  assert.equal(resolveHeaderPortalTarget('recruitment-client-controls', '', find), shell)
+  assert.equal(resolveHeaderPortalTarget('recruitment-client-controls', 'tool', find), assistant)
+  external = true
+  assert.equal(resolveHeaderPortalTarget('recruitment-client-controls', '', find), null)
+  assert.equal(resolveHeaderPortalTarget('recruitment-client-controls', 'tool', find), assistant)
+  assert.equal(resolveHeaderPortalTarget('recruitment-client-controls', '', id => id === 'recruitment-client-controls' ? local : null), local)
+})
+
+test('view menus stay in their page and assistant controls remain isolated', () => {
+  const { resolveHeaderPortalTarget } = load('components/layout/AppPageHeader.tsx')
+  const shell = {}, local = {}, assistant = {}
+  const find = id => ({ 'workspace-view-controls': shell, 'recruitment-view-controls': local, 'tool:recruitment-view-controls': assistant })[id] ?? null
+  assert.equal(resolveHeaderPortalTarget('recruitment-view-controls', '', find), local)
+  assert.equal(resolveHeaderPortalTarget('recruitment-view-controls', 'tool', find), assistant)
+  assert.equal(resolveHeaderPortalTarget('recruitment-view-controls', '', id => id === 'recruitment-view-controls' ? local : null), local)
 })
 
 test('navigation portals both actions together and keeps the unsaved confirmation outside the header slot', () => {

@@ -43,7 +43,7 @@ function mount(clientId = 42, options = {}) {
     useEmployeeProfileCompletion: () => ({}), useSessionPreference: (_, value) => [value, () => {}],
     useMemo: build => build(), useRef: value => ({ current: value }), useState: value => [value, () => {}], useEffect() {},
     createEmployeeDocumentCheck: () => () => [], currentSalaryTemplateLabel: () => '',
-    ...Object.fromEntries(['PageHeaderPortal', 'PayrollScopeSelect', 'Space', 'Segmented', 'Checkbox', 'Button', 'Tag', 'Dropdown', 'DownOutlined', 'EmployeeResignationAction', 'TalentAcquisitionEmployeeImport', 'RecruitmentRecordList', 'EmployeeMissingInformation'].map(name => [name, name])),
+    ...Object.fromEntries(['ViewMenu', 'PageHeaderPortal', 'PayrollScopeSelect', 'Space', 'Segmented', 'Checkbox', 'Button', 'Tag', 'Dropdown', 'DownOutlined', 'EmployeeResignationAction', 'TalentAcquisitionEmployeeImport', 'RecruitmentRecordList', 'EmployeeMissingInformation'].map(name => [name, name])),
     RecruitmentViewContext: { Provider: 'Provider' },
   }
   const actualDirectory = load(directory.getText(ast), componentDependencies, 'EmployeeDirectory')

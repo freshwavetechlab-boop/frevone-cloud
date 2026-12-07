@@ -12,7 +12,7 @@ public sealed partial class RecruitmentFormRepository
         // All-client access is intentional for this public projection only.
         // No employee, candidate, approval, budget or contact table is returned.
         var rows = (await db.QueryAsync<PublicJobDirectoryRow>(new CommandDefinition(@"
-SELECT j.Id PostingId,j.PositionId,j.JobDescriptionVersionId,j.PublicSlug,j.PublicTitle,j.Status PostingStatus,
+SELECT j.ClientId,j.Id PostingId,j.PositionId,j.JobDescriptionVersionId,j.PublicSlug,j.PublicTitle,j.Status PostingStatus,
 j.OpensAtUtc,j.ClosesAtUtc,j.PublishedAtUtc,j.MaximumApplications,j.ApplicationCount,c.IsActive ClientActive,
 p.PositionCode,p.PositionTitle,c.Name ClientName,p.Department,p.EmploymentType,p.Status PositionStatus,
 p.NumberOfPositions,p.RemainingPositions,r.Status RequisitionStatus,
@@ -48,7 +48,7 @@ UNION ALL SELECT JobDescriptionVersionId,'languages',CONCAT_WS(' - ',NULLIF(Lang
 UNION ALL SELECT JobDescriptionVersionId,'benefits',CONCAT_WS(': ',NULLIF(BenefitName,''),NULLIF(Description,'')),DisplayOrder,FALSE FROM recruitment_jd_benefits WHERE JobDescriptionVersionId IN @Ids
 ORDER BY JobDescriptionVersionId,Kind,DisplayOrder", new { Ids = ids }, cancellationToken: cancellationToken))).ToLookup(detail => detail.JobDescriptionVersionId);
         var result = new List<PublicRecruitmentJobSummary>();
-        var baseUrl = publicPortalUrls.ResolveBaseUrl(configuration["PublicPortal:BaseUrl"]);
+        var clientBaseUrls = new Dictionary<int, string>();
         foreach (var row in eligible)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -56,6 +56,11 @@ ORDER BY JobDescriptionVersionId,Kind,DisplayOrder", new { Ids = ids }, cancella
             // misconfigured proof/form cannot become an actionable board advert.
             if (details[row.JobDescriptionVersionId].Any(detail => detail.RequiresProof)
                 && (await pipelines.GetCandidateProofValidationErrorAsync(row.PostingId)).Length > 0) continue;
+            if (!clientBaseUrls.TryGetValue(row.ClientId, out var baseUrl))
+            {
+                baseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(row.ClientId, db);
+                clientBaseUrls[row.ClientId] = baseUrl;
+            }
             var summary = ToPublicDirectoryJob(row, baseUrl);
             if (summary.PublicUrl.Length == 0) continue;
             List<string> Values(string kind) => details[row.JobDescriptionVersionId].Where(item => item.Kind == kind)
@@ -96,6 +101,7 @@ ORDER BY JobDescriptionVersionId,Kind,DisplayOrder", new { Ids = ids }, cancella
 
     internal sealed class PublicJobDirectoryRow
     {
+        public int ClientId { get; set; }
         public long PostingId { get; set; }
         public long PositionId { get; set; }
         public long JobDescriptionVersionId { get; set; }

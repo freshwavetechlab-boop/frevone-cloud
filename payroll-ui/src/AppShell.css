@@ -1500,3 +1500,47 @@ body.portal-shell-mounted .ant-select-dropdown {
 .employee-classification-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; }
 .employee-classification-counts button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #e3e8f2; background: #f8faff; border-radius: 10px; text-align: left; }
 .employee-classification-counts strong { color: #6546e8; font-size: 22px; }
+
+/* Keep page context and controls in separate compact rows; breadcrumbs never
+   compete with the full action toolbar for a few remaining pixels. */
+.hrms-topbar .hrms-page-header.is-compact{padding:8px 0 0}
+.hrms-topbar .hrms-page-header.is-compact .hrms-page-heading{align-items:flex-start;gap:10px}
+.hrms-topbar .hrms-page-header.is-compact .hrms-page-copy{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;gap:6px;width:100%;min-width:0}
+.hrms-topbar .hrms-page-header.is-compact .hrms-page-context-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:0;min-width:0}
+.hrms-topbar .hrms-page-header.is-compact .hrms-page-breadcrumb{flex:1 1 240px;min-width:0;margin:0;font-size:12px;line-height:1.5}
+.hrms-topbar .hrms-page-header.is-compact .hrms-page-breadcrumb li{white-space:nowrap}
+.hrms-topbar .hrms-page-header.is-compact .hrms-page-actions{flex:0 1 auto;min-width:0;max-width:100%;margin-left:auto}
+.hrms-topbar .hrms-page-header.is-compact .hrms-page-actions .ant-select{width:300px;min-width:0;max-width:100%;height:34px}
+.hrms-topbar .hrms-page-header.is-compact .recruitment-title-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:0;min-width:0}
+.hrms-topbar .hrms-page-header.is-compact .recruitment-title-controls:not(:has(>span:not(:empty))){display:none}
+.hrms-topbar .hrms-page-header.is-compact .recruitment-title-controls>span{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;max-width:100%}
+.hrms-topbar .hrms-page-header.is-compact .recruitment-title-controls>span:last-child{margin-left:auto}
+.hrms-topbar .hrms-page-header.is-compact .recruitment-title-controls .ant-space{flex-wrap:wrap;row-gap:8px!important}
+.hrms-topbar .hrms-page-header.is-compact .ant-btn{height:32px;padding-inline:10px;font-size:12px;white-space:nowrap}
+.hrms-topbar .hrms-page-header.is-compact .ant-segmented{padding:3px}
+.hrms-topbar .hrms-page-header.is-compact .ant-segmented-item-label{min-height:28px;line-height:28px;padding:0 10px;font-size:12px}
+@media(max-width:700px){
+  .hrms-topbar .hrms-page-header.is-compact .hrms-page-context-row{align-items:flex-start}
+  .hrms-topbar .hrms-page-header.is-compact .hrms-page-breadcrumb{flex-basis:100%}
+  .hrms-topbar .hrms-page-header.is-compact .hrms-page-actions{flex:1 1 100%;margin-left:0;justify-content:flex-start}
+  .hrms-topbar .hrms-page-header.is-compact .recruitment-title-controls>span:last-child{margin-left:0}
+}
+.hrms-page-view-menu:empty{display:none}
+.hrms-page-view-menu{display:flex;align-items:center;min-width:0}
+.hrms-topbar .hrms-page-header.is-compact .hrms-page-heading{align-items:center}
+.hrms-page-inline-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;max-width:100%}
+.hrms-page-inline-controls:empty{display:none}
+.hrms-page-inline-controls>.ant-space{flex-wrap:wrap;justify-content:flex-end}
+
+
+/* One compact client scope picker in the persistent top bar. */
+.hrms-topbar-client-picker{display:flex;align-items:center;min-width:0;max-width:240px}
+.hrms-topbar-client-picker:empty{display:none}
+.hrms-topbar-client-picker>*,.hrms-topbar-client-picker label{min-width:0;max-width:100%;margin:0}
+.hrms-topbar-client-picker label{display:flex;align-items:center;gap:0}
+.hrms-topbar-client-picker .ant-select{width:240px!important;min-width:0!important;max-width:100%!important}
+.hrms-topbar-client-picker .scoped-client-chip{max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.hrms-topbar-client-picker :is(.salary-workspace-client,.regular-header-client,.security-header-client,.payslip-settings-client-control)>span:first-child{display:none}
+.hrms-topbar-client-picker .ant-select-selection-item{overflow:hidden;text-overflow:ellipsis}
+.hrms-topbar-client-picker .ant-select-selector{font-size:12px}
+@media(max-width:700px){.hrms-topbar-client-picker{max-width:180px}.hrms-topbar-client-picker .ant-select{width:180px!important}.hrms-topbar-primary-actions{flex-wrap:wrap}}

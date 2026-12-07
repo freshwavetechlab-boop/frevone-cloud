@@ -73,6 +73,7 @@ function harness({ answer, overrides = {}, requests = [request], jdVersions = []
     '../../../services/requisitionTextLimits': limits,
     '../../../utils/requisitionAccess': { canEditHiringRequest: () => true },
     '../../../utils/apiDateTime': apiTime,
+    '../../../utils/jdFieldLength': load('utils/jdFieldLength.ts'),
     ...Object.fromEntries(['recruitmentCaseService', 'recruitmentService', 'recruitmentOrchestrationService', 'attachmentService', 'settingsService', 'payrollService', 'recruitmentTalentService', 'recruitmentApplicationDecisionService', 'apiClient'].map(name => [`../../../services/${name}`, service])),
   })
   const ctx = { clientId: 55, context: { clientId: 55, ...context }, permissions, operation, user: { id: 81, permissions }, alive: () => true, status: () => {}, say: (text, tone) => messages.push({ text, tone }), ask: async q => {
@@ -99,7 +100,9 @@ test('work order records and role lines are collected in chat, reviewed, and sav
   assert.ok(app.questions.some(q => q.title === 'Review every role line in this work order.' && q.rows[0].value.numberOfPositions === 3))
   assert.equal(result.patch.workOrderId, 31)
   const source = readFileSync(new URL('../src/components/agentic/workflows/recruitmentPlanningWorkflow.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /navigate\(|window\.location|<Recruitment|createElement\(|Drawer|Modal/)
+  // Check executable code: Promise<RecruitmentRequisition> is a type, not a rendered component.
+  const executable = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
+  assert.doesNotMatch(executable, /navigate\(|window\.location|<Recruitment|createElement\(|Drawer|Modal/)
 })
 
 test('an ineligible application remains selectable for its configured Reject decision inside the same chat', async () => {
@@ -206,6 +209,7 @@ test('JD parses with native suggestions/merge/validation, permits an inline corr
   const file = new File(['synthetic JD'], 'research-jd.txt', { type: 'text/plain' })
   let edited = false
   const app = harness({ answer: q => {
+    if (q.title === 'Would you like optional ATS suggestions from a document?') return 'yes'
     if (q.kind === 'file') return file
     if (q.title === 'Review every prefilled JD section before saving.' && !edited) { edited = true; return 'edit' }
     if (q.title === 'Which JD section should we correct?') return 'summary'
@@ -223,6 +227,18 @@ test('JD parses with native suggestions/merge/validation, permits an inline corr
   assert.equal(result.patch.jobDescriptionId, 61)
   assert.equal(result.pending, true)
   assert.deepEqual(app.calls.find(row => row.name === 'uploadSource').args.slice(0, 3), [47, 'RECRUITMENT_REQUISITION', 41])
+})
+
+test('guided ATS setup can save without parsing or requiring narrative JD fields', async () => {
+  const app = harness({ requests: [{ ...request, businessJustification: '', reasonForHiring: '' }] })
+  const result = await app.run('jd')
+  const payload = app.calls.find(row => row.name === 'saveJD').args[0]
+  assert.equal(payload.summary, '')
+  assert.equal(payload.responsibilities.length, 0)
+  assert.ok(payload.skills.some(row => row.isRequired))
+  assert.equal(app.calls.some(row => row.name === 'parse'), false)
+  assert.equal(app.questions.some(row => row.title === 'What is the candidate-facing role summary?'), false)
+  assert.equal(result.patch.jobDescriptionId, 61)
 })
 
 test('publication asks configured parser/AI/ATS flags and reviews actual payload before assigning process and publishing saved ID', async () => {

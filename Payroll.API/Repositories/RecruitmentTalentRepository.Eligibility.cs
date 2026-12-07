@@ -31,6 +31,8 @@ WHERE applicationRow.Id IN @Ids", new { Ids = ids })).ToList();
         foreach (var card in cards)
         {
             if (!assessments.TryGetValue(card.ApplicationId, out var row)) continue;
+            card.ManualAtsApproved = row.ManualAtsApproved;
+            card.ManualAtsApprovalReason = row.ManualAtsApprovalReason;
             card.AtsScore = row.AtsScore;
             card.AtsShortlistThreshold = row.AtsShortlistThreshold;
             card.EligibilityStatus = row.EligibilityStatus;
@@ -41,6 +43,7 @@ WHERE applicationRow.Id IN @Ids", new { Ids = ids })).ToList();
     private static async Task ApplyApplicationEligibilityAsync(MySqlConnection db, IReadOnlyCollection<RecruitmentCandidateApplication> rows)
     {
         if (rows.Count == 0) return;
+        var manualApprovals = await ManualAtsApprovalsAsync(db, rows.Select(x => x.Id).ToArray());
         var reviewReasons = await MandatoryApplicationReviewAsync(db, rows.Select(x => x.Id).ToArray());
         var evidence = (await db.QueryAsync<ApplicationEligibilitySkill>(@"SELECT score.ApplicationId,skill.*
 FROM recruitment_application_scores score
@@ -59,6 +62,9 @@ WHERE score.IsCurrent=TRUE AND score.ApplicationId IN @Ids", new { Ids = rows.Se
         var manualEvidence = await ReadManualEligibilityEvidenceAsync(db, rows.Select(x => x.Id).ToArray());
         foreach (var row in rows)
         {
+            var manualApproval = manualApprovals.GetValueOrDefault(row.Id);
+            row.ManualAtsApproved = !row.AtsScore.HasValue && manualApproval?.Approved == true;
+            row.ManualAtsApprovalReason = row.ManualAtsApproved ? manualApproval!.Reason : "";
             var skills = evidence.GetValueOrDefault(row.Id) ?? [];
             var identity = scoreIdentities.GetValueOrDefault(row.Id);
             var hash = identity is null ? "" : RecruitmentEligibilityReviewPolicy.ContextHash(identity.ResumeId, identity.PositionSnapshotHash, skills);

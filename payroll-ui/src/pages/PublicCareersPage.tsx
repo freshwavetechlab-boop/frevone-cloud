@@ -1,3 +1,4 @@
+import PublicApplicationSuccess from '../components/PublicApplicationSuccess'
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRightOutlined, BankOutlined, CheckCircleOutlined, CheckOutlined, ClearOutlined, ClockCircleOutlined, EnvironmentOutlined, FileTextOutlined, LaptopOutlined, LockOutlined, MailOutlined, PhoneOutlined, SafetyCertificateOutlined, TeamOutlined } from '@ant-design/icons'
 import { Alert, Button, Card, Checkbox, Form, Input, Modal, Popconfirm, Result, Skeleton, Space, Tag } from 'antd'
@@ -6,11 +7,11 @@ import { useToast } from '../components/ToastProvider'
 import CandidateTrackerStatus from '../components/CandidateTrackerStatus'
 import { getPublicOrganizationBrand } from '../services/settingsService'
 import {
-  createPublicApplicationSession, createPublicApplicationTrackingSession, deletePublicApplicationFile, fetchPublicApplicationFile, getPublicApplicationProcessingStatus, getPublicApplicationTracker, getPublicCareerJobResult, loadPublicSelectOptions, requestPublicApplicationVerification, savePublicApplicationValues,
+  createPublicApplicationSession, createPublicApplicationTrackingSession, deletePublicApplicationFile, fetchPublicApplicationFile, getPublicApplicationTracker, getPublicCareerJobResult, loadPublicSelectOptions, requestPublicApplicationVerification, savePublicApplicationValues,
   submitPublicApplication, uploadPublicApplicationFile,
 } from '../services/recruitmentOrchestrationService'
 import type {
-  DynamicFormField, PublicApplicationProcessingStatus, PublicApplicationSession, PublicApplicationVerification, PublicCandidateApplicationTracker, PublicFormValue, PublicRecruitmentJob, PublicUploadedFile, PublicUploadMetadata,
+  DynamicFormField, PublicApplicationSession, PublicApplicationVerification, PublicCandidateApplicationTracker, PublicFormValue, PublicRecruitmentJob, PublicUploadedFile, PublicUploadMetadata,
 } from '../types/recruitmentOrchestration'
 import { formatApiDateTime } from '../utils/apiDateTime'
 import { organizationInitials, publicCareersEmployerFallback, publicRecruitmentJobView } from '../utils/publicRecruitmentPresentation'
@@ -44,7 +45,6 @@ export default function PublicCareersPage({ slug: suppliedSlug }: Props) {
   const [resumePrefill, setResumePrefill] = useState<{ status: string; message: string } | null>(null)
   const [filePreview, setFilePreview] = useState<{ name: string; text: string } | null>(null)
   const [result, setResult] = useState<{ applicationCode: string; message: string; status?: string } | null>(null)
-  const [processingStatus, setProcessingStatus] = useState<PublicApplicationProcessingStatus | null>(null)
   const [trackingOpen, setTrackingOpen] = useState(false)
   const [idempotencyKey] = useState(() => typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `application-${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
@@ -65,24 +65,6 @@ export default function PublicCareersPage({ slug: suppliedSlug }: Props) {
     const timer = window.setInterval(() => setResendRemaining(value => Math.max(0, value - 1)), 1000)
     return () => window.clearInterval(timer)
   }, [resendRemaining])
-
-  useEffect(() => {
-    if (!result || !session?.sessionToken) return
-    let active = true
-    let timer = 0
-    let attempts = 0
-    const poll = async () => {
-      const response = await getPublicApplicationProcessingStatus(session.sessionToken)
-      if (!active) return
-      if (response.ok && response.data) setProcessingStatus(response.data)
-      attempts += 1
-      if ((!response.data || response.data.status === 'Processing') && attempts < 40)
-        timer = window.setTimeout(() => void poll(), 1500)
-    }
-    setProcessingStatus({ applicationCode: result.applicationCode, status: 'Processing', resumeStatus: 'Pending', atsStatus: 'Waiting', message: 'Your application is saved. Resume processing is continuing.' })
-    void poll()
-    return () => { active = false; window.clearTimeout(timer) }
-  }, [result, session?.sessionToken])
 
   const sendVerificationCode = async () => {
     if (!email.trim()) { notify('Enter your email address.', 'warning'); return }
@@ -118,9 +100,9 @@ export default function PublicCareersPage({ slug: suppliedSlug }: Props) {
       setFiles(current => [...current, { ...response.data, fieldId: response.data.fieldId || field.id }])
       if (response.data.suggestedValues?.length) {
         setValues(current => mergeResumeSuggestions(current, response.data!.suggestedValues!))
-        setResumePrefill({ status: 'success', message: 'Resume parsed. Please review the prefilled details before submitting.' })
+        setResumePrefill({ status: 'success', message: 'Details filled from your resume. Please review them before submitting.' })
       } else if (response.data.parsingStatus && !['Parsed', 'NotApplicable'].includes(response.data.parsingStatus)) {
-        setResumePrefill({ status: 'warning', message: response.data.parsingError || 'Resume uploaded. Complete the remaining details manually.' })
+        setResumePrefill({ status: 'info', message: 'Resume uploaded. Please complete any remaining application details.' })
       }
       setValidationError('')
     }
@@ -198,7 +180,7 @@ export default function PublicCareersPage({ slug: suppliedSlug }: Props) {
   const branding = <CareersBrand name={organizationName} logo={brand?.logoDataUrl} />
   if (loading) return <main className="public-career-page careers-page"><div className="public-career-shell">{branding}<Card><Skeleton active paragraph={{ rows: 12 }} /></Card></div></main>
   if (!job) return <main className="public-career-page careers-page"><div className="public-career-shell">{branding}<div className="public-success"><Result status={loadFailure === 'unavailable' ? 'error' : '404'} title={loadFailure === 'unavailable' ? 'Unable to load this job' : 'Job posting not found'} subTitle={loadFailure === 'unavailable' ? 'The recruitment service is temporarily unavailable. Please try again shortly.' : 'This link may be incorrect, closed or no longer public.'} /></div></div></main>
-  if (result) return <main className="public-career-page careers-page"><div className="public-career-shell">{branding}<div className="public-success"><Result status="success" title={result.status === 'ResumeUpdated' ? 'Resume updated' : 'Application submitted'} subTitle={result.message || `Your application reference is ${result.applicationCode}.`} extra={<Space direction="vertical" size={12}><Tag color="green" icon={<CheckCircleOutlined />}>{result.applicationCode}</Tag><Alert showIcon type={processingStatus?.status === 'NeedsReview' ? 'warning' : processingStatus?.status === 'Completed' ? 'success' : 'info'} message={processingStatus?.status === 'NeedsReview' ? 'Processing issue detected' : processingStatus?.status === 'Completed' ? 'Processing complete' : 'Processing resume'} description={processingStatus?.message || 'Your application is saved. Resume processing is continuing.'} /><Button onClick={() => setTrackingOpen(true)}>View complete application status</Button><p>Keep this APP reference and your 6-digit tracking PIN to check this application later.</p></Space>} /></div></div><PublicApplicationTrackerModal open={trackingOpen} slug={slug} initialApplicationCode={result.applicationCode} initialPin={verificationCode} onClose={() => setTrackingOpen(false)} /></main>
+  if (result) return <main className="public-career-page careers-page"><div className="public-career-shell">{branding}<div className="public-success"><PublicApplicationSuccess applicationCode={result.applicationCode} resumeUpdated={result.status === 'ResumeUpdated'} canTrack={job?.requiresEmailVerification !== false} onTrack={() => setTrackingOpen(true)} /></div></div><PublicApplicationTrackerModal open={trackingOpen} slug={slug} initialApplicationCode={result.applicationCode} initialPin="" onClose={() => setTrackingOpen(false)} /></main>
 
   const closed = job.availabilityStatus === 'Closed'
   const unavailable = !job.isAcceptingApplications || !job.applicationForm
@@ -276,7 +258,7 @@ export default function PublicCareersPage({ slug: suppliedSlug }: Props) {
           </> : job.applicationForm && <>
             <div className="public-apply-heading public-application-heading"><div><span className="careers-section-eyebrow">Tell us about yourself</span><h2>Application details</h2></div><Space wrap><Popconfirm title="Clear this form?" description="Entered values and selected uploads will be reset. Verified contact details stay filled." okText="Clear" cancelText="Keep editing" onConfirm={clearApplication}><Button icon={<ClearOutlined />} disabled={submitting}>Clear form</Button></Popconfirm><Tag color="green" icon={<CheckCircleOutlined />}>{needsVerification ? 'Email verified' : 'Contact captured'}</Tag></Space></div>
             {session.message && <Alert data-testid="existing-candidate-message" showIcon type="info" message={session.existingApplicationCode ? 'Already registered' : 'Existing profile found'} description={session.message} style={{ marginBottom: 16 }} />}
-            {resumePrefill && <Alert showIcon type={resumePrefill.status === 'success' ? 'success' : 'warning'} message={resumePrefill.message} style={{ marginBottom: 16 }} />}
+            {resumePrefill && <Alert showIcon type={resumePrefill.status === 'success' ? 'success' : 'info'} message={resumePrefill.message} style={{ marginBottom: 16 }} />}
             <RecruitmentDynamicForm form={job.applicationForm} values={values} files={files} lockedSemanticCodes={['EMAIL', 'PHONE']} prioritizedSemanticCodes={['RESUME']} onChange={next => { setValues(next); setValidationError('') }} onUpload={upload} onPreviewFile={previewFile} onRemoveFile={removeFile} onLoadOptions={(field, search) => loadPublicSelectOptions(session.sessionToken, field.id, search)} />
             {validationError && <Alert data-testid="public-application-validation" type="error" showIcon message="Please review your application" description={validationError} style={{ marginTop: 16 }} />}
             <Button className="public-submit-button" block size="large" type="primary" loading={submitting} onClick={() => void submit()}>Submit application <ArrowRightOutlined /></Button>
@@ -340,9 +322,9 @@ function PublicApplicationTrackerModal({ open, slug, initialApplicationCode, ini
   const close = () => { setError(''); setTracker(null); onClose() }
   return <Modal className="public-tracker-modal" open={open} title="Track your applications" footer={null} onCancel={close} width="min(920px, 96vw)" destroyOnClose>
     {!tracker ? <Form layout="vertical" onFinish={() => void login()}>
-      <Alert showIcon type="info" message="Track your application" description="Use the APP reference shown after submission and the 6-digit tracking PIN sent during your first verification." style={{ marginBottom: 16 }} />
+      <Alert showIcon type="info" message="Track your application" description="Use your APP reference and the 6-digit code from your first verification email. That code is your tracking PIN. If you have applied before, use your original PIN." style={{ marginBottom: 16 }} />
       <Form.Item label="Application reference" required><Input prefix={<FileTextOutlined />} autoComplete="off" placeholder="Enter your application reference" value={applicationCode} onChange={event => setApplicationCode(event.target.value.toUpperCase())} /></Form.Item>
-      <Form.Item label="Tracking PIN" required><Input.Password prefix={<LockOutlined />} inputMode="numeric" autoComplete="current-password" maxLength={6} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} /></Form.Item>
+      <Form.Item label="Tracking PIN" required extra="This is the code from your first verification email, not a newly resent code."><Input.Password prefix={<LockOutlined />} inputMode="numeric" autoComplete="current-password" maxLength={6} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} /></Form.Item>
       {error && <Alert showIcon type="error" message={error} style={{ marginBottom: 16 }} />}
       <Button block type="primary" htmlType="submit" loading={busy}>View application status</Button>
     </Form> : <><CandidateTrackerStatus tracker={tracker} /></>}

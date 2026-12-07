@@ -1,0 +1,12 @@
+.setting-info-label{display:inline-flex;align-items:center;gap:4px;max-width:100%;white-space:normal;line-height:1.5}
+button.setting-info-button.ant-btn{flex:0 0 auto;width:26px;min-width:26px;height:26px;padding:0;color:#456b95}
+.setting-info-content{width:340px;max-width:calc(100vw - 64px);font-size:13px;line-height:1.6}
+.setting-info-content p{margin:0 0 10px}
+.setting-info-content dl{display:grid;grid-template-columns:32px minmax(0,1fr);gap:8px;margin:0}
+.setting-info-content dt{font-weight:700;color:#216b55}
+.setting-info-content dt:nth-of-type(2){color:#6b7280}
+.setting-info-content dd{margin:0}
+.setting-info-content .setting-info-note{margin:12px 0 0;padding-top:10px;border-top:1px solid #e5eaf2;color:#596579}
+.ta-settings-guide{margin:0 0 18px;padding:12px 14px;border:1px solid #e2e8f0;border-radius:10px;background:#f8faff;font-size:13px;line-height:1.6}
+.ta-settings-guide summary{cursor:pointer;font-weight:600;color:#304c6b}
+.ta-settings-guide p{margin:8px 0 0}

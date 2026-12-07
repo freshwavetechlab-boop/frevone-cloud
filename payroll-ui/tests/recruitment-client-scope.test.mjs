@@ -36,3 +36,10 @@ test('invalid and stale client selections never become a first-client fallback',
   for (const value of ['', 'NaN', '-1', '20.5', '999']) assert.equal(scope.recruitmentClientSelection(user, value, 55, true), 0)
   assert.equal(scope.recruitmentClientSelection(user, null, 999, false), 0)
 })
+
+test('tenant-scoped selected-client sessions open their single assigned workspace', () => {
+  const user = { clientId: 75, clientAccessMode: 'Selected', assignedClientIds: [75] }
+  assert.equal(scope.recruitmentClientSelection(user, null, 0, true), 75)
+  assert.equal(scope.recruitmentClientSelection(user, null, 999, false), 75)
+  assert.equal(scope.recruitmentClientSelection(user, '999', 0, true), 0)
+})

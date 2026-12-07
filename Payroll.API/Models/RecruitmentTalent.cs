@@ -186,6 +186,8 @@ public class RecruitmentCandidateApplication
     public DateTime? RejectedAt { get; set; }
     public DateTime? WithdrawnAt { get; set; }
     public int? JoinedEmployeeId { get; set; }
+    public bool ManualAtsApproved { get; set; }
+    public string ManualAtsApprovalReason { get; set; } = "";
     public decimal? AtsScore { get; set; }
     public decimal AtsShortlistThreshold { get; set; } = 60;
     public string EligibilityStatus { get; set; } = "";

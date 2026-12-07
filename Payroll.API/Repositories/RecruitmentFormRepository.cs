@@ -784,7 +784,7 @@ SELECT LAST_INSERT_ID();", new
         });
         var safeTitle = WebUtility.HtmlEncode(posting.PositionTitle);
         var safeCode = WebUtility.HtmlEncode(code);
-        var portalBaseUrl = publicPortalUrls.ResolveBaseUrl(null);
+        var portalBaseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(posting.ClientId, db);
         var publicLink = string.IsNullOrWhiteSpace(portalBaseUrl) ? "" : $"{portalBaseUrl}/careers/{Uri.EscapeDataString(slug)}";
         var safePublicLink = WebUtility.HtmlEncode(publicLink);
         var body = $@"<div style='font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#17243d'>
@@ -1965,7 +1965,7 @@ VALUES (@Code,@CandidateId,@PositionId,@ClientId,'Public Job',@PostingId,@Postin
             await EventAsync(db, transaction, submission.SubmissionId, applicationReused ? "RESUME_REPLACED" : "SUBMITTED",
                 applicationReused ? $"Latest resume submitted for existing application {applicationCode}." : $"Application {applicationCode} submitted.", session.ExternalSubjectId, ipAddress, userAgent);
             await transaction.CommitAsync();
-            var portalBaseUrl = publicPortalUrls.ResolveBaseUrl(null);
+            var portalBaseUrl = await publicPortalUrls.ResolveClientBaseUrlAsync(submission.ClientId, db);
             var publicLink = string.IsNullOrWhiteSpace(portalBaseUrl) ? "" : $"{portalBaseUrl}/careers/{Uri.EscapeDataString(submission.PublicSlug)}";
             var safeApplicationCode = WebUtility.HtmlEncode(applicationCode);
             var safePositionTitle = WebUtility.HtmlEncode(submission.PositionTitle);
@@ -2060,8 +2060,12 @@ LIMIT 1", new { TokenHash = Hash(token) });
         slug = (slug ?? "").Trim();
         var applicationCode = (request?.ApplicationCode ?? "").Trim().ToUpperInvariant();
         var pin = (request?.Pin ?? "").Trim();
-        if (!ValidPublicSlug(slug) || applicationCode.Length is < 6 or > 80 || !Regex.IsMatch(applicationCode, @"^[A-Z0-9-]+$") || !Regex.IsMatch(pin, @"^\d{6}$"))
-            return (null, "Enter your APP reference number and 6-digit tracking PIN.");
+        if (!ValidPublicSlug(slug))
+            return (null, "Application tracking is unavailable for this link.");
+        if (!IsValidPublicTrackingReference(applicationCode))
+            return (null, "Enter the APP reference exactly as shown after submission (letters, numbers, hyphens or underscores).");
+        if (!Regex.IsMatch(pin, @"^\d{6}$"))
+            return (null, "Enter the 6-digit tracking PIN from your verification email.");
 
         await using var db = Db();
         await db.OpenAsync();
@@ -2545,6 +2549,13 @@ WHERE table_schema=DATABASE() AND table_name='recruitment_job_postings' AND colu
         if (string.IsNullOrWhiteSpace(value) || value.Length > 190) return false;
         var at = value.IndexOf('@');
         return at > 0 && at == value.LastIndexOf('@') && at < value.Length - 3 && value.IndexOf('.', at + 2) > at + 1;
+    }
+
+    internal static bool IsValidPublicTrackingReference(string? value)
+    {
+        var reference = (value ?? "").Trim().ToUpperInvariant();
+        // Client codes in generated APP references can contain underscores.
+        return reference.Length is >= 6 and <= 80 && Regex.IsMatch(reference, @"^[A-Z0-9_-]+$");
     }
 
     private static bool ValidPublicSlug(string value) => value.Length == 32 && value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');

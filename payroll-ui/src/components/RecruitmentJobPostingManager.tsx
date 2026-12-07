@@ -1,3 +1,5 @@
+import RecruitmentDeleteConfirm, { RecruitmentDeleteUnavailable } from './RecruitmentDeleteConfirm'
+import RecruitmentReportViewMenu from './RecruitmentReportViewMenu'
 import { clientChoice, clientSelectProps } from './ClientOption'
 import { useRecruitmentRefresh } from '../hooks/useRecruitmentRefresh'
 import DataTable from './DataTable'
@@ -14,14 +16,14 @@ import {
 } from '@ant-design/icons'
 import {
   Alert, Avatar, Badge, Button, Card, Col, DatePicker, Descriptions, Empty, Form, Input,
-  Modal, Popconfirm, Row, Select, Space, Spin, Switch, Tag, Tooltip, Typography,
+  Modal, Row, Select, Space, Spin, Switch, Tag, Tooltip, Typography,
 } from 'antd'
 import { useAuthSession } from './AuthGate'
 import { useRecruitmentAgenticTask } from './agentic/RecruitmentAgenticContext'
 import { useToast, type ToastType } from './ToastProvider'
 import { getClients } from '../services/payrollService'
 import {
-  closeRecruitmentJobPosting, deleteRecruitmentJobPosting, getRecruitmentJobDescriptions,
+  closeRecruitmentJobPosting, deleteRecruitmentJobDescription, deleteRecruitmentJobPosting, getRecruitmentJobDescriptions,
   getRecruitmentJobPosting, getRecruitmentJobPostings, getRecruitmentOrchestrationLookups, getPublicCareerJob,
   normalizePublicCareerUrl, publishRecruitmentJobPosting, saveRecruitmentJobPosting, updateRecruitmentJobPostingAutomation,
 } from '../services/recruitmentOrchestrationService'
@@ -287,7 +289,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
     setQuickPublishingId(row.id)
     const detailed = await getRecruitmentJobPosting(row.id)
     setQuickPublishingId(0)
-    if (!detailed) return void report('error', 'Job could not be loaded', 'Refresh the Jobs page and try again.')
+    if (!detailed) return void report('error', 'Job could not be loaded', 'Refresh the Job Postings page and try again.')
     const scopedForms = lookups.forms.some(row => formDefinitionBelongsToClient(row, detailed.clientId))
       ? lookups.forms
       : (await getRecruitmentOrchestrationLookups(detailed.clientId)).forms
@@ -451,7 +453,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
   }
 
   async function copyLink() {
-    if (!publicUrl) { report('warning', 'Public link unavailable', 'Configure and enable the candidate portal, then save or publish this posting.'); return }
+    if (!publicUrl) { report('warning', 'Public link unavailable', 'Configure the client subdomain in Settings > Clients, then save or publish this posting.'); return }
     try {
       await copyText(publicUrl)
       setActionFeedback({ type: 'success', message: 'Public careers link copied.', description: publicUrl })
@@ -463,7 +465,14 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
   }
 
   const postingActions = (row: RecruitmentJobPosting) => rosterDraftRequest(row)
-    ? <Space direction="vertical"><Tag color="orange">Draft JD · Unpublished</Tag><Button icon={<EditOutlined />} onClick={event => { event.stopPropagation(); void choosePosting(row) }}>Open hiring request</Button></Space>
+    ? <Space direction="vertical"><Tag color="orange">Draft JD · Unpublished</Tag><Space wrap>
+        <Button icon={<EditOutlined />} onClick={event => { event.stopPropagation(); void choosePosting(row) }}>Open hiring request</Button>
+        {canDelete ? <RecruitmentDeleteConfirm kind="job-descriptions" recordId={row.jobDescriptionVersionId} reference={row.publicTitle || row.positionTitle} title="Delete this unpublished JD version?" onConfirm={async () => {
+          const response = await deleteRecruitmentJobDescription(row.jobDescriptionVersionId)
+          if (!response.ok) throw new Error(response.error)
+          await loadClient(row.clientId)
+        }}><Button danger size="small" icon={<DeleteOutlined />}>Delete JD</Button></RecruitmentDeleteConfirm> : <RecruitmentDeleteUnavailable />}
+      </Space></Space>
     : (<div className="candidate-card-actions" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
                   <Space size={6}>
                     {row.status === 'Published' && <Tooltip title="Copy public link"><Button aria-label="Copy public link" size="small" shape="circle" icon={<CopyOutlined />} onClick={event => { event.stopPropagation(); void copyPostingLink(row) }} /></Tooltip>}
@@ -471,6 +480,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
                   </Space>
                   <Space wrap>
                   <Button icon={<EditOutlined />} onClick={event => { event.stopPropagation(); void choosePosting(row) }}>{canPublish && row.status === 'Draft' ? 'Edit' : 'View'}</Button>
+                  {canDelete ? <RecruitmentDeleteConfirm kind="job-postings" recordId={row.id} reference={row.publicTitle || row.positionTitle} title="Delete this job posting?" onConfirm={async () => { const response = await deleteRecruitmentJobPosting(row.id); if (!response.ok) throw new Error(response.error); if (editor?.id === row.id) setEditor(null); await loadClient(row.clientId) }}><Button danger size="small" icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm> : <RecruitmentDeleteUnavailable />}
                   {canPublish && row.status === 'Draft' && <Button type="primary" icon={<RocketOutlined />} loading={quickPublishingId === row.id} onClick={event => { event.stopPropagation(); void publishFromCard(row) }}>Publish</Button>}
                   {canAddCandidate && row.status === 'Published' && <Button type="primary" icon={<UserAddOutlined />} onClick={event => { event.stopPropagation(); navigate(`/recruitment/applications?clientId=${row.clientId}&upload=single&positionId=${row.positionId}&jobPostingId=${row.id}`) }}>Add candidate</Button>}
                 </Space></div>)
@@ -479,7 +489,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
     {!clientScopeManaged && <div className="orchestration-toolbar">
       <div>
         <span className="orchestration-kicker">Approved JD to external careers page</span>
-        <h2 className="orchestration-title">Jobs</h2>
+        <h2 className="orchestration-title">Job Postings</h2>
         <p className="orchestration-subtitle">Publish approved roles and manage their public candidate intake.</p>
       </div>
       <Space wrap>
@@ -500,12 +510,17 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
             ]} />
           <div className="candidate-applications-layout">
            <div className="candidate-applications-main">
-            <div className="candidate-list-toolbar job-list-toolbar">
+            <div className="candidate-list-toolbar job-list-toolbar"><RecruitmentReportViewMenu /><RecruitmentFilterPanel count={Object.values(jobFilters).filter(Boolean).length} onReset={() => { setJobFilters({}); setListStatus('All'); setSearch(''); setSortOrder('recent') }}>
+             {jobFilterDefinitions.map(filter => <label key={filter.key}><span>{filter.label}</span><Select allowClear showSearch optionFilterProp="label" aria-label={filter.label}
+               placeholder={`All ${filter.label.toLowerCase()}`} value={jobFilters[filter.key] || undefined}
+               options={[...new Set(currentPostings.map(filter.value).filter(Boolean))].sort().map(value => ({ value, label: value }))}
+               onChange={value => setJobFilters(current => ({ ...current, [filter.key]: value || '' }))} /></label>)}
+           </RecruitmentFilterPanel>
               <Input allowClear prefix={<SearchOutlined />} value={search} onChange={event => setSearch(event.target.value)} placeholder="Search jobs by name or ID" aria-label="Search jobs" />
               <span>Showing <b>{visiblePostings.length}</b> of {currentPostings.length} jobs</span>
               <Select value={sortOrder} onChange={setSortOrder} options={[{ value: 'recent', label: 'Updated: recent first' }, { value: 'oldest', label: 'Updated: oldest first' }]} />
             </div>
-            {recordView === 'Table' ? <DataTable fillHeight rows={visiblePostings} hideSearch exportFileName="recruitment-jobs" actions={postingActions} columns={[
+            {recordView === 'Table' ? <DataTable fillHeight rows={visiblePostings} hideSearch exportFileName="recruitment-jobs" actionsWidth={280} actions={postingActions} columns={[
               { key: 'publicTitle', label: 'Job', value: row => row.publicTitle || row.positionTitle }, { key: 'positionCode', label: 'Job reference' },
               { key: 'clientName', label: 'Client' }, { key: 'status', label: 'Status', render: row => <PostingStatus status={row.status} /> },
               { key: 'applicationCount', label: 'Candidates' }, { key: 'autoRunAts', label: 'Automatic ATS', render: row => row.autoRunAts ? 'Enabled' : 'Disabled' },
@@ -537,12 +552,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
               </article>
             })}</div>}
            </div>
-           <RecruitmentFilterPanel count={Object.values(jobFilters).filter(Boolean).length} onReset={() => { setJobFilters({}); setListStatus('All'); setSearch(''); setSortOrder('recent') }}>
-             {jobFilterDefinitions.map(filter => <label key={filter.key}><span>{filter.label}</span><Select allowClear showSearch optionFilterProp="label" aria-label={filter.label}
-               placeholder={`All ${filter.label.toLowerCase()}`} value={jobFilters[filter.key] || undefined}
-               options={[...new Set(currentPostings.map(filter.value).filter(Boolean))].sort().map(value => ({ value, label: value }))}
-               onChange={value => setJobFilters(current => ({ ...current, [filter.key]: value || '' }))} /></label>)}
-           </RecruitmentFilterPanel>
+
           </div>
           {!!historicalPostings.length && <details data-testid="job-posting-history"><summary>Earlier postings / history ({historicalPostings.length})</summary><p>Earlier records and their applications are retained. Pipeline updates do not change published URLs.</p><Space direction="vertical">{historicalPostings.map(row => <Button key={row.id} onClick={() => void choosePosting(row)}>{row.publicTitle || row.positionTitle} · Posting #{row.id} · {row.status}</Button>)}</Space></details>}
         </section>}
@@ -557,7 +567,7 @@ export default function RecruitmentJobPostingManager({ initialClientId = 0, clie
                 {editor.status === 'Published' && publicUrl && <Button icon={<GlobalOutlined />} href={publicUrl} target="_blank" rel="noreferrer">Open public page</Button>}
                 {canPublish && editor.status === 'Published' && <Button danger icon={<CloseCircleOutlined />} disabled={actionBusy} onClick={unpublishPosting}>Unpublish</Button>}
                 {canPublish && (editor.status === 'Draft' || editor.status === 'Closed') && <Button data-testid="job-posting-publish-button" type="primary" icon={<RocketOutlined />} loading={actionBusy && confirmationAction === 'publish'} disabled={actionBusy} onClick={publish}>Publish</Button>}
-                {canDelete && editor.id > 0 && <Popconfirm title="Delete this job posting?" description="Delete linked applications first. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={async () => { const response = await deleteRecruitmentJobPosting(editor.id); if (response.ok) { setEditor(null); await loadClient(clientId) } }}><Button danger icon={<DeleteOutlined />}>Delete</Button></Popconfirm>}
+                {canDelete && editor.id > 0 && <RecruitmentDeleteConfirm kind="job-postings" recordId={editor.id} title="Delete this job posting?" description="Delete linked applications first. This cannot be undone." okText="Delete" okButtonProps={{ danger: true }} onConfirm={async () => { const response = await deleteRecruitmentJobPosting(editor.id); if (!response.ok) throw new Error(response.error); if (response.ok) { setEditor(null); await loadClient(clientId) } }}><Button danger icon={<DeleteOutlined />}>Delete</Button></RecruitmentDeleteConfirm>}
               </Space>
             </div>
             {actionFeedback && <Alert data-testid="job-posting-action-feedback" style={{ marginBottom: 12 }} closable showIcon type={actionFeedback.type} message={actionFeedback.message} description={actionFeedback.description} onClose={() => setActionFeedback(null)} />}
@@ -705,7 +715,7 @@ function validatePublishing(
   if (!row.applicationFormVersionId) issues.push('Select a published candidate application form.')
   if (row.opensAtUtc && row.closesAtUtc && !dayjs(row.closesAtUtc).isAfter(dayjs(row.opensAtUtc))) issues.push('Closing date must be after the opening date.')
   if (row.closesAtUtc && !dayjs(row.closesAtUtc).isAfter(dayjs())) issues.push('Closing date must be in the future.')
-  if (!row.candidatePortalReady || !publicUrl) issues.push('Enable the candidate portal and configure a valid public HTTP or HTTPS base URL.')
+  if (!row.candidatePortalReady || !publicUrl) issues.push('Configure the client subdomain in Settings > Clients before publishing.')
   if (row.candidateProofReady === false) issues.push(row.candidateProofValidationMessage || 'Add each configured certification proof upload to exactly one published candidate form.')
   return issues
 }
