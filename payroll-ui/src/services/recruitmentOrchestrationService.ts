@@ -329,3 +329,9 @@ export async function loadPublicSelectOptions(sessionToken: string, fieldId: num
 export async function publicRequestError(response: Response) {
   return response.ok ? '' : await readError(response)
 }
+
+export type TrackingPinResetChallenge = { resetToken: string; expiresAtUtc: string; resendAfterSeconds: number; message: string }
+export const requestTrackingPinReset = (slug: string, applicationCode: string, email: string) =>
+  postJson(`${publicBase}/jobs/${encodeURIComponent(slug)}/tracking-pin-reset`, { applicationCode, email }, null as TrackingPinResetChallenge | null, { toast: false, loader: false })
+export const confirmTrackingPinReset = (slug: string, resetToken: string, code: string, newPin: string, confirmPin: string) =>
+  postJson(`${publicBase}/jobs/${encodeURIComponent(slug)}/tracking-pin-reset/confirm`, { resetToken, code, newPin, confirmPin }, null as { message: string } | null, { toast: false, loader: false })

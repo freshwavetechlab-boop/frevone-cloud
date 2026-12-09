@@ -2421,8 +2421,7 @@ WHERE flow.ApplicationId=@ApplicationId",new { ApplicationId=applicationId });
                 case "ATS_SCORE":
                     var ats = await db.ExecuteScalarAsync<decimal?>(@"SELECT COALESCE(OverrideScore,TotalScore) FROM recruitment_application_scores
 WHERE ApplicationId=@Id AND IsCurrent=TRUE ORDER BY ScoredAt DESC,Id DESC LIMIT 1", new { Id = applicationId });
-                    var manualAts = ats is null
-                        ? (await RecruitmentTalentRepository.ApplicationEligibilityByIdAsync(db, [applicationId])).GetValueOrDefault(applicationId)?.ManualAtsApproved == true : false;
+                    var manualAts = (await RecruitmentTalentRepository.ApplicationEligibilityByIdAsync(db, [applicationId])).GetValueOrDefault(applicationId)?.ManualAtsApproved == true;
                     passed = manualAts || (ats is not null && Compare(ats.Value, rule.DecimalValue ?? (decimal)(rule.IntegerValue ?? 0), rule.ComparisonOperator));
                     break;
                 case "MANDATORY_DOCUMENTS_COMPLETE":

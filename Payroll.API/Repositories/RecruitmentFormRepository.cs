@@ -19,6 +19,7 @@ public sealed partial class RecruitmentFormRepository(IConfiguration configurati
     {
         await using var db = Db();
         await db.OpenAsync();
+        await InitializeTrackingPinResetSchemaAsync(db);
         await db.ExecuteAsync(@"
 CREATE TABLE IF NOT EXISTS form_definitions (
     Id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -791,7 +792,7 @@ SELECT LAST_INSERT_ID();", new
 <h2 style='margin-bottom:8px'>Verify your application</h2>
 <p>Use this code to continue your application for <strong>{safeTitle}</strong>.</p>
 <div style='font-size:32px;font-weight:800;letter-spacing:8px;padding:18px 22px;background:#f1f5ff;border-radius:12px;text-align:center'>{safeCode}</div>
-<p><strong>Keep this code safely.</strong> After this first verification, the same 6-digit code is your application-tracking password/PIN. Sign in later with your APP reference number and this PIN. If you already registered earlier, your original tracking PIN remains valid.</p>
+<p><strong>Keep this code safely.</strong> After this first verification, the same 6-digit code is your application-tracking password/PIN. Sign in later with your APP reference number and this PIN. If you already registered earlier, your current tracking PIN remains valid. If you reset it, use your new PIN.</p>
 {(publicLink.Length > 0 ? $"<p><a href='{safePublicLink}' style='display:inline-block;padding:11px 18px;background:#087ab8;color:#fff;text-decoration:none;border-radius:8px'>Open job and track application</a></p><p style='font-size:12px;color:#64748b'>{safePublicLink}</p>" : "")}
 <p style='color:#64748b'>Verification access expires in {Math.Max(3, (int)(expires - DateTime.UtcNow).TotalMinutes)} minutes. Your tracking PIN remains valid. If you did not request it, you can ignore this email.</p></div>";
         var (sent, sendError) = await notifications.SendDirectAsync(email, $"{code} is your application verification code", body, new NotificationEvent

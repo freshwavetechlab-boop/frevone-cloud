@@ -57,8 +57,7 @@ WHERE a.Id IN @Ids ORDER BY e.Id DESC", new { Ids = ids, Event = ManualAtsEvent 
         if (context is null) return null;
         var approval = (await ManualAtsApprovalsAsync(db, [id])).GetValueOrDefault(id) ?? new();
         approval.ContextKey = context.Key;
-        approval.Approved &= !app.AtsScore.HasValue;
-        approval.CanApprove = RecruitmentEligibilityReviewPolicy.CanApproveExceptions(user) && !app.AtsScore.HasValue && context.ResumeId > 0;
+        approval.CanApprove = RecruitmentEligibilityReviewPolicy.CanApproveExceptions(user) && context.ResumeId > 0;
         return approval;
     }
     public async Task<(RecruitmentManualAtsApproval? Row, string Error)> SaveManualAtsApprovalAsync(long id, SaveRecruitmentManualAtsApproval request, AuthUser user, CancellationToken ct)

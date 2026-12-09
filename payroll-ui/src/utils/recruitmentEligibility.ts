@@ -17,7 +17,7 @@ export function recruitmentEligibility(row: RecruitmentEligibilityRecord) {
       : row.eligibilityStatus === 'Eligible' || row.atsScore != null || row.totalScore != null ? 'eligible' : 'pending'
   return {
     status,
-    label: row.manualAtsApproved && row.atsScore == null ? 'Manually approved - ATS unavailable' : status === 'ineligible' ? 'Not eligible' : status === 'review' ? 'Needs review' : status === 'eligible' ? 'Eligible' : 'Not assessed',
+    label: row.manualAtsApproved ? 'ATS overridden' : status === 'ineligible' ? 'Not eligible' : status === 'review' ? 'Needs review' : status === 'eligible' ? 'Eligible' : 'Not assessed',
     color: status === 'ineligible' ? 'red' : status === 'review' ? 'gold' : status === 'eligible' ? 'green' : 'default',
     showScore: status === 'eligible' || status === 'review',
     isEligible: status === 'eligible',
@@ -30,7 +30,7 @@ export function recruitmentEligibility(row: RecruitmentEligibilityRecord) {
 export function isRecruitmentPipelineCandidate(row: RecruitmentEligibilityRecord & {
   currentStage?: string; currentStatus?: string; atsShortlistThreshold?: number
 }) {
-  return ((row.manualAtsApproved && row.atsScore == null) || (row.eligibilityStatus === 'Eligible' && row.atsScore != null
+  return ((row.manualAtsApproved) || (row.eligibilityStatus === 'Eligible' && row.atsScore != null
     && row.atsScore >= (row.atsShortlistThreshold || 60)))
     && !/new|application|intake/i.test(row.currentStage || '')
     && !/reject|withdraw/i.test(`${row.currentStage || ''} ${row.currentStatus || ''}`)

@@ -318,6 +318,13 @@ if (args.Any(arg => arg.Equals("--migrate-recruitment-roster-jds", StringCompari
     return;
 }
 
+if (args.Any(arg => arg.Equals("--migrate-tracking-pin-reset", StringComparison.OrdinalIgnoreCase)))
+{
+    await app.Services.GetRequiredService<RecruitmentFormRepository>().InitializeTrackingPinResetAsync();
+    app.Logger.LogInformation("Tracking PIN reset schema is ready. Existing PINs and application records were preserved; no emails sent.");
+    return;
+}
+
 if (args.Any(arg => arg.StartsWith("--migrate", StringComparison.OrdinalIgnoreCase)
     && !arg.Equals("--migrate", StringComparison.OrdinalIgnoreCase)
     && !arg.Equals("--migrate-database", StringComparison.OrdinalIgnoreCase)))
@@ -2986,6 +2993,18 @@ app.MapPost("/api/public/recruitment/jobs/{slug}/sessions", async (RecruitmentFo
 {
     var (row, error) = await repository.StartPublicSessionAsync(slug, request, context.Connection.RemoteIpAddress?.ToString() ?? "", context.Request.Headers.UserAgent.ToString());
     return row is null ? Results.BadRequest(new { error }) : Results.Ok(row);
+});
+app.MapPost("/api/public/recruitment/jobs/{slug}/tracking-pin-reset", async (RecruitmentFormRepository repository, string slug, RequestTrackingPinReset request, HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var (row, error) = await repository.RequestTrackingPinResetAsync(slug, request, context.Connection.RemoteIpAddress?.ToString() ?? "", context.RequestAborted);
+    return row is null ? Results.BadRequest(new { error }) : Results.Ok(row);
+});
+app.MapPost("/api/public/recruitment/jobs/{slug}/tracking-pin-reset/confirm", async (RecruitmentFormRepository repository, string slug, ConfirmTrackingPinReset request, HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var error = await repository.ConfirmTrackingPinResetAsync(slug, request, context.RequestAborted);
+    return error.Length > 0 ? Results.BadRequest(new { error }) : Results.Ok(new { message = "Your tracking PIN has been reset. Sign in with your APP reference and new PIN." });
 });
 app.MapPost("/api/public/recruitment/jobs/{slug}/tracking-sessions", async (RecruitmentFormRepository repository, string slug, PublicApplicationTrackingLoginRequest request, HttpContext context) =>
 {

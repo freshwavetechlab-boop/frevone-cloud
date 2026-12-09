@@ -24,7 +24,7 @@ public class RecruitmentManualAtsApprovalTests
     {
         Assert.NotEmpty(RecruitmentManualAtsPolicy.Validate(Admin, Request, "changed", false, 10));
         Assert.NotEmpty(RecruitmentManualAtsPolicy.Validate(Admin, Request, "current", false, 0));
-        Assert.NotEmpty(RecruitmentManualAtsPolicy.Validate(Admin, Request, "current", true, 10));
+        Assert.Empty(RecruitmentManualAtsPolicy.Validate(Admin, Request, "current", true, 10));
         Assert.Empty(RecruitmentManualAtsPolicy.Validate(Admin, Request, "current", false, 10));
     }
     [Fact]
@@ -59,13 +59,13 @@ public class RecruitmentManualAtsApprovalTests
         Assert.NotEmpty(RecruitmentEligibility.InterviewSchedulingBlockReason(app));
     }
     [Fact]
-    public void NewScoreRestoresNormalEligibilityAndCutoffEvenIfOldApprovalIsPresent()
+    public void ExplicitOverrideClearsBothEligibilityAndScoreBlockers()
     {
         var app = new RecruitmentCandidateApplication { EligibilityStatus = "NeedsReview", ManualAtsApproved = true, AtsScore = 99 };
-        Assert.False(RecruitmentEligibility.CanProceed(app));
-        Assert.NotEmpty(RecruitmentEligibility.InterviewSchedulingBlockReason(app));
+        Assert.True(RecruitmentEligibility.CanProceed(app));
+        Assert.Empty(RecruitmentEligibility.InterviewSchedulingBlockReason(app));
         app.EligibilityStatus = "Eligible"; app.AtsScore = 40;
-        Assert.False(RecruitmentEligibility.CanProceed(app));
+        Assert.True(RecruitmentEligibility.CanProceed(app));
         app.AtsScore = 60;
         Assert.True(RecruitmentEligibility.CanProceed(app));
     }

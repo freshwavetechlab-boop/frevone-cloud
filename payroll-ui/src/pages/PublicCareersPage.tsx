@@ -1,3 +1,4 @@
+import TrackingPinReset from '../components/TrackingPinReset'
 import PublicApplicationSuccess from '../components/PublicApplicationSuccess'
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRightOutlined, BankOutlined, CheckCircleOutlined, CheckOutlined, ClearOutlined, ClockCircleOutlined, EnvironmentOutlined, FileTextOutlined, LaptopOutlined, LockOutlined, MailOutlined, PhoneOutlined, SafetyCertificateOutlined, TeamOutlined } from '@ant-design/icons'
@@ -293,6 +294,8 @@ function PublicApplicationTrackerModal({ open, slug, initialApplicationCode, ini
   const [pin, setPin] = useState(initialPin)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetSuccess, setResetSuccess] = useState(false)
   const [tracker, setTracker] = useState<PublicCandidateApplicationTracker | null>(null)
 
   useEffect(() => {
@@ -319,14 +322,16 @@ function PublicApplicationTrackerModal({ open, slug, initialApplicationCode, ini
     setTracker(trackerResponse.data)
   }
 
-  const close = () => { setError(''); setTracker(null); onClose() }
+  const close = () => { setError(''); setPin(''); setResetOpen(false); setResetSuccess(false); setTracker(null); onClose() }
   return <Modal className="public-tracker-modal" open={open} title="Track your applications" footer={null} onCancel={close} width="min(920px, 96vw)" destroyOnClose>
-    {!tracker ? <Form layout="vertical" onFinish={() => void login()}>
-      <Alert showIcon type="info" message="Track your application" description="Use your APP reference and the 6-digit code from your first verification email. That code is your tracking PIN. If you have applied before, use your original PIN." style={{ marginBottom: 16 }} />
+    {!tracker && resetOpen ? <TrackingPinReset slug={slug} initialApplicationCode={applicationCode} onBack={() => setResetOpen(false)} onReset={reference => { setApplicationCode(reference); setPin(''); setError(''); setResetOpen(false); setResetSuccess(true) }} /> : !tracker ? <Form layout="vertical" onFinish={() => void login()}>
+      <Alert showIcon type="info" message="Track your application" description="Use your APP reference and tracking PIN. Initially, your PIN is the code from your first verification email. If you reset it, use your new PIN." style={{ marginBottom: 16 }} />
+      {resetSuccess && <Alert showIcon type="success" message="Tracking PIN reset successfully. Sign in with your new PIN." style={{ marginBottom: 16 }} />}
       <Form.Item label="Application reference" required><Input prefix={<FileTextOutlined />} autoComplete="off" placeholder="Enter your application reference" value={applicationCode} onChange={event => setApplicationCode(event.target.value.toUpperCase())} /></Form.Item>
-      <Form.Item label="Tracking PIN" required extra="This is the code from your first verification email, not a newly resent code."><Input.Password prefix={<LockOutlined />} inputMode="numeric" autoComplete="current-password" maxLength={6} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} /></Form.Item>
+      <Form.Item label="Tracking PIN" required extra="Use your current PIN. Resending an application verification code does not change it."><Input.Password prefix={<LockOutlined />} inputMode="numeric" autoComplete="current-password" maxLength={6} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} /></Form.Item>
       {error && <Alert showIcon type="error" message={error} style={{ marginBottom: 16 }} />}
       <Button block type="primary" htmlType="submit" loading={busy}>View application status</Button>
+      <Button type="link" disabled={busy} onClick={() => { setError(''); setResetSuccess(false); setResetOpen(true) }}>Forgot / reset tracking PIN</Button>
     </Form> : <><CandidateTrackerStatus tracker={tracker} /></>}
   </Modal>
 }

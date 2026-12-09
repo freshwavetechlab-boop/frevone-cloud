@@ -63,7 +63,7 @@ WHERE score.IsCurrent=TRUE AND score.ApplicationId IN @Ids", new { Ids = rows.Se
         foreach (var row in rows)
         {
             var manualApproval = manualApprovals.GetValueOrDefault(row.Id);
-            row.ManualAtsApproved = !row.AtsScore.HasValue && manualApproval?.Approved == true;
+            row.ManualAtsApproved = manualApproval?.Approved == true;
             row.ManualAtsApprovalReason = row.ManualAtsApproved ? manualApproval!.Reason : "";
             var skills = evidence.GetValueOrDefault(row.Id) ?? [];
             var identity = scoreIdentities.GetValueOrDefault(row.Id);

@@ -29,7 +29,7 @@ public static class RecruitmentManualAtsPolicy
         if (!RecruitmentEligibilityReviewPolicy.CanApproveExceptions(user)) return "Recruitment administration permission is required.";
         if (request.ContextKey != contextKey) return "The resume or role changed. Reopen the manual review.";
         if ((request.Reason ?? "").Trim().Length is < 15 or > 800) return "Enter a reason of 15 to 800 characters, including the evidence reviewed and any eligibility exceptions.";
-        if (request.Approve && (hasScore || resumeId <= 0)) return "This option requires a resume and no current ATS score. Use eligibility review and score override when a score exists.";
+        if (request.Approve && (resumeId <= 0)) return "Attach the current resume before overriding ATS.";
         if (request.Approve && !request.RequirementsReviewed) return "Confirm that you reviewed the resume and mandatory requirements, including any explicit exceptions.";
         return "";
     }
